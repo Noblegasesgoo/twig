@@ -1,0 +1,50 @@
+/** API 层：全部 fetch 封装集中于此，视图层不直接写 URL。 */
+
+async function getJSON(url) {
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+async function postJSON(url) {
+  const res = await fetch(url, { method: "POST" });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+export function fetchOverview() {
+  return getJSON("/api/overview");
+}
+
+export function runHandoff(project) {
+  return postJSON("/api/handoff/" + encodeURIComponent(project));
+}
+
+export function runSync(project) {
+  return postJSON("/api/sync/" + encodeURIComponent(project));
+}
+
+export function fetchHandoffHistory(project, limit = 50) {
+  return getJSON(`/api/handoff-history/${encodeURIComponent(project)}?limit=${limit}`);
+}
+
+export function fetchFileList(project) {
+  return getJSON("/api/files/" + encodeURIComponent(project));
+}
+
+export function fetchFile(project, path) {
+  return getJSON(`/api/file/${encodeURIComponent(project)}?path=${encodeURIComponent(path)}`);
+}
+
+export async function saveFileContent(project, path, content) {
+  const res = await fetch(`/api/file/${encodeURIComponent(project)}?path=${encodeURIComponent(path)}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path, content }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data;
+}

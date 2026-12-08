@@ -4,11 +4,13 @@
 
 ## 界面
 
-**功能看板**（`devguard web`，默认 http://127.0.0.1:8577）：全部项目一屏总览——功能状态徽章（阻塞/排队/开发中/验证中/已完成）、子分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检与反向同步、按项目过滤、30 秒自动刷新。
+**功能看板**（`devguard web`，默认 http://127.0.0.1:8577）：全部项目一屏总览——功能状态徽章（阻塞/排队/开发中/验证中/已完成）、子分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检与反向同步、按项目过滤、亮/暗双主题切换（localStorage 持久化，`?theme=light|dark` 可深链指定）、30 秒自动刷新。
 
-![功能看板](docs/images/dashboard-board.png)
+![功能看板（暗色）](docs/images/dashboard-board.png)
 
-**档案文件**（看板页签，支持 `#files` 深链）：浏览所有项目的过程文件（规范/开发索引/六件套），点击即载入等宽编辑器，保存即原子写入 + 自动暂存 + 刷新同步基线（不产生漂移告警）。
+![功能看板（亮色）](docs/images/dashboard-light.png)
+
+**档案文件**（看板页签，支持 `#files` 深链）：项目下拉切换，文件夹树形浏览（可折叠）所有项目的过程文件（规范/开发索引/六件套），点击即载入等宽编辑器，保存即原子写入 + 自动暂存 + 刷新同步基线（不产生漂移告警）。
 
 ![档案文件](docs/images/dashboard-files.png)
 
@@ -122,8 +124,18 @@ src/
 ├── mcp/server.ts            # MCP 协议层（低层 Server API，7 个工具注册）
 templates/
 ├── spec/通用开发工作流规范.md   # 通用化规范模板（{{archive_root}} 占位符）
-└── archive/*.md             # 六件套模板
-tests/                       # vitest：repositories + handoff/穿透（tmp git 仓库实测）
+├── archive/*.md             # 六件套模板
+└── web/                     # 看板前端（零构建原生 ES Modules，无外部依赖）
+    ├── index.html           # 纯标记 + SVG 图标库
+    ├── css/main.css         # 双主题设计令牌（:root 亮色 / [data-theme="dark"]）
+    └── js/
+        ├── main.js          # 入口：路由/页签/事件绑定/自动刷新
+        ├── api.js           # 全部 fetch 封装
+        ├── ui.js            # 共享工具（esc/cssId/icon/状态渲染）
+        ├── board.js         # 功能看板视图（表格/自检/趋势图）
+        ├── files.js         # 档案文件视图（项目切换/文件夹树/编辑器）
+        └── theme.js         # 亮/暗主题切换与持久化
+tests/                       # vitest：repositories + handoff/穿透 + sync/lock/diff + branch + web API
 ```
 
 ## 迭代指南

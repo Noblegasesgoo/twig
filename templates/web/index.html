@@ -4,196 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>devguard · 开发约束看板</title>
-<style>
-  :root {
-    --space: 8px;
-    --bg: #0a0c10;
-    --surface: #11161d;
-    --surface-2: #161c25;
-    --border: #1f2630;
-    --border-strong: #2b3442;
-    --text: #e6ebf1;
-    --dim: #8a94a3;
-    --faint: #5b6572;
-    --green: #3fb950;
-    --blue: #58a6ff;
-    --orange: #d29922;
-    --red: #f85149;
-    --purple: #bc8cff;
-    --glow-green: rgba(63, 185, 80, 0.25);
-    --glow-blue: rgba(88, 166, 255, 0.18);
-    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
-    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-  }
-  * { box-sizing: border-box; margin: 0; }
-  html { color-scheme: dark; }
-  body {
-    background:
-      radial-gradient(900px 380px at 70% -120px, rgba(88, 166, 255, 0.07), transparent 70%),
-      linear-gradient(rgba(255,255,255,0.022) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255,255,255,0.022) 1px, transparent 1px),
-      var(--bg);
-    background-size: auto, 40px 40px, 40px 40px, auto;
-    color: var(--text);
-    font: 14px/1.65 var(--sans);
-    min-height: 100vh;
-  }
-  svg.icon { width: 15px; height: 15px; vertical-align: -2.5px; flex-shrink: 0; }
-
-  /* ---- 顶栏 ---- */
-  header {
-    position: sticky; top: 0; z-index: 10;
-    display: flex; align-items: center; gap: calc(var(--space) * 2);
-    padding: 0 calc(var(--space) * 3.5);
-    height: 58px;
-    background: rgba(10, 12, 16, 0.82);
-    backdrop-filter: blur(14px);
-    border-bottom: 1px solid var(--border);
-  }
-  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: 0.01em; }
-  .logo .mark {
-    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
-    background: linear-gradient(135deg, rgba(63,185,80,.22), rgba(88,166,255,.18));
-    border: 1px solid var(--border-strong); color: var(--green);
-  }
-  .logo .mark svg { width: 16px; height: 16px; }
-  .tagline { color: var(--faint); font-size: 12px; letter-spacing: 0.02em; }
-  .tabs { display: flex; gap: 2px; margin-left: calc(var(--space) * 2); position: relative; }
-  .tabs button {
-    display: flex; align-items: center; gap: 7px;
-    background: transparent; color: var(--dim); border: none; border-radius: 8px;
-    padding: 7px 14px; font: 500 13px var(--sans); cursor: pointer;
-    transition: color .18s ease, background .18s ease;
-  }
-  .tabs button:hover { color: var(--text); }
-  .tabs button.active { color: var(--text); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-strong); }
-  .spacer { flex: 1; }
-  .search {
-    display: flex; align-items: center; gap: 8px;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
-    padding: 6px 12px; width: 200px; color: var(--faint);
-    transition: border-color .18s ease, box-shadow .18s ease;
-  }
-  .search:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px var(--glow-blue); color: var(--dim); }
-  .search input { background: transparent; border: none; outline: none; color: var(--text); font: 13px var(--sans); width: 100%; }
-  .updated { color: var(--faint); font-size: 12px; font-family: var(--mono); white-space: nowrap; }
-  .btn {
-    display: inline-flex; align-items: center; gap: 7px;
-    background: var(--surface-2); color: var(--text);
-    border: 1px solid var(--border-strong); border-radius: 8px;
-    padding: 6px 13px; cursor: pointer; font: 500 13px var(--sans);
-    transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
-  }
-  .btn:hover { transform: translateY(-1px); border-color: var(--blue); box-shadow: 0 4px 18px -6px var(--glow-blue); }
-  .btn:active { transform: translateY(0); }
-  .btn.primary { background: var(--green); border-color: var(--green); color: #06130a; font-weight: 600; }
-  .btn.primary:hover { box-shadow: 0 4px 20px -4px var(--glow-green); border-color: var(--green); }
-  .btn.primary:disabled { background: var(--faint); border-color: var(--faint); cursor: default; box-shadow: none; }
-  .btn.ghost { background: transparent; color: var(--dim); }
-  .btn.ghost:hover { color: var(--text); }
-
-  main { padding: calc(var(--space) * 3) calc(var(--space) * 3.5); display: flex; flex-direction: column; gap: calc(var(--space) * 3); max-width: 1440px; margin: 0 auto; width: 100%; }
-
-  /* ---- 项目卡片 ---- */
-  .project {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
-    animation: fadeUp .5s ease both;
-    transition: border-color .2s ease;
-  }
-  .project:hover { border-color: var(--border-strong); }
-  .p-head { padding: 14px 18px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
-  .p-head h2 { font-size: 15px; font-weight: 650; letter-spacing: 0.01em; }
-  .p-head .path { color: var(--faint); font-size: 12px; font-family: var(--mono); }
-  .p-head .meta { color: var(--dim); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
-  .p-head .actions { display: flex; gap: 8px; }
-
-  /* ---- 趋势图 ---- */
-  .chart { padding: 12px 18px 8px; border-bottom: 1px solid var(--border); }
-  .chart .title { color: var(--faint); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 8px; display: flex; gap: 10px; align-items: baseline; }
-  .chart .title .stats { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--dim); }
-  .chart .title .stats b { color: var(--green); font-weight: 600; }
-  .chart svg { display: block; width: 100%; height: 54px; }
-  .chart .grid-line { stroke: rgba(255,255,255,0.05); stroke-width: 1; }
-  .chart .bar-ok { fill: var(--green); opacity: .8; transition: opacity .15s ease; }
-  .chart .bar-fail { fill: var(--red); }
-  .chart .bar-ok:hover, .chart .bar-fail:hover { opacity: 1; }
-  .chart .empty-hist { color: var(--faint); font-size: 12px; padding: 10px 0 6px; }
-
-  /* ---- 功能表 ---- */
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 860px; }
-  th, td { text-align: left; padding: 9px 16px; white-space: nowrap; }
-  th {
-    color: var(--faint); font-weight: 500; font-size: 11px;
-    letter-spacing: 0.12em; text-transform: uppercase;
-    border-bottom: 1px solid var(--border); background: var(--surface-2);
-  }
-  td { border-bottom: 1px solid var(--border); transition: background .14s ease; }
-  tbody tr { transition: background .14s ease, box-shadow .14s ease; }
-  tbody tr:hover td { background: rgba(88, 166, 255, 0.045); }
-  tbody tr:last-child td { border-bottom: none; }
-  tr.queued td { background: rgba(188, 140, 255, 0.05); }
-  tr.blocked td { background: rgba(248, 81, 73, 0.055); }
-  .fkey { font-weight: 600; font-size: 13px; }
-  .ftitle { color: var(--faint); font-size: 12px; }
-  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
-  .d-已完成 { background: var(--green); box-shadow: 0 0 8px var(--glow-green); }
-  .d-开发中 { background: var(--blue); }
-  .d-验证中 { background: var(--orange); }
-  .d-排队中 { background: var(--purple); }
-  .d-阻塞 { background: var(--red); box-shadow: 0 0 8px rgba(248,81,73,.4); }
-  .d-待确认, .d-待澄清, .d-未建档 { background: var(--faint); }
-  .status-label { font-size: 12.5px; color: var(--text); }
-  .branch { font-family: var(--mono); font-size: 12px; color: var(--blue); display: inline-flex; align-items: center; gap: 5px; }
-  .lock { font-size: 12px; color: var(--orange); display: inline-flex; align-items: center; gap: 5px; }
-  .dep { display: inline-block; margin-right: 4px; padding: 1px 8px; border-radius: 9px; background: rgba(188,140,255,.1); color: var(--purple); font-size: 11px; border: 1px solid rgba(188,140,255,.22); }
-  .num { font-family: var(--mono); font-size: 12.5px; }
-  .dim-cell { color: var(--faint); font-size: 12px; font-family: var(--mono); }
-  .dash { color: var(--faint); }
-
-  .issues { padding: 12px 18px; font: 12px/1.8 var(--mono); white-space: pre-wrap; border-top: 1px solid var(--border); }
-  .issues .err { color: var(--red); }
-  .issues .wrn { color: var(--orange); }
-  .issues .ok { color: var(--green); }
-  .empty { padding: 40px 20px; text-align: center; color: var(--faint); }
-
-  /* ---- 档案文件视图 ---- */
-  .files-wrap { display: flex; min-height: 62vh; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; animation: fadeUp .5s ease both; }
-  .files-side { width: 330px; flex-shrink: 0; border-right: 1px solid var(--border); overflow-y: auto; max-height: 76vh; padding: 10px 0; }
-  .files-side .proj { padding: 8px 18px 4px; font-weight: 650; font-size: 13px; display: flex; align-items: center; gap: 8px; }
-  .files-side .proj .count { color: var(--faint); font-weight: 400; font-size: 11px; font-family: var(--mono); }
-  .files-side .file {
-    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
-    background: transparent; border: none; color: var(--dim);
-    padding: 5px 18px 5px 28px; font: 12px var(--mono); cursor: pointer;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    transition: color .14s ease, background .14s ease;
-  }
-  .files-side .file:hover { color: var(--text); background: rgba(88,166,255,.05); }
-  .files-side .file.active { color: var(--blue); background: rgba(88,166,255,.1); box-shadow: inset 2px 0 0 var(--blue); }
-  .files-editor { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .files-editor .bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--dim); background: var(--surface-2); }
-  .files-editor .bar .path { font-family: var(--mono); color: var(--text); font-size: 12.5px; }
-  .files-editor .bar .saved { color: var(--green); }
-  .files-editor .bar .error { color: var(--red); }
-  .files-editor textarea {
-    flex: 1; background: var(--bg); color: var(--text); border: none; outline: none; resize: none;
-    padding: 16px 18px; font: 13px/1.75 var(--mono); min-height: 56vh;
-    tab-size: 2;
-  }
-  .files-editor .placeholder { flex: 1; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; color: var(--faint); }
-
-  @keyframes fadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
-  .files-view-wrap { padding: calc(var(--space) * 3) calc(var(--space) * 3.5); max-width: 1440px; margin: 0 auto; }
-
-  @media (max-width: 768px) {
-    .tagline, .updated { display: none; }
-    .search { width: 130px; }
-    .files-wrap { flex-direction: column; }
-    .files-side { width: 100%; max-height: 40vh; border-right: none; border-bottom: 1px solid var(--border); }
-    .p-head .actions { width: 100%; }
-  }
-</style>
+<link rel="stylesheet" href="/css/main.css">
 </head>
 <body>
 
@@ -209,6 +20,10 @@
     <symbol id="i-sync" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9a7.5 7.5 0 0 1 13-2.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M19.5 15a7.5 7.5 0 0 1-13 2.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
     <symbol id="i-branch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="5.5" r="2.3"/><circle cx="6.5" cy="18.5" r="2.3"/><circle cx="17.5" cy="8" r="2.3"/><path d="M6.5 7.8v8.4"/><path d="M17.5 10.3c0 3.6-2.6 5.4-8.7 5.7"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v8A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17V6.5z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M19.1 4.9l-1.6 1.6M6.5 17.5l-1.6 1.6"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13.5A8 8 0 0 1 10.5 4a8 8 0 1 0 9.5 9.5z"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5L19.5 7"/></symbol>
   </defs>
 </svg>
@@ -220,30 +35,39 @@
   </div>
   <span class="tagline">本地开发约束看板 · 数据全部在本地 · 仅监听 127.0.0.1</span>
   <nav class="tabs">
-    <button id="tab-board" class="active" onclick="switchView('board')"><svg class="icon"><use href="#i-grid"/></svg>功能看板</button>
-    <button id="tab-files" onclick="switchView('files')"><svg class="icon"><use href="#i-file"/></svg>档案文件</button>
+    <button id="tab-board" class="active" type="button"><svg class="icon"><use href="#i-grid"/></svg>功能看板</button>
+    <button id="tab-files" type="button"><svg class="icon"><use href="#i-file"/></svg>档案文件</button>
   </nav>
   <span class="spacer"></span>
   <label class="search" id="search-box">
     <svg class="icon"><use href="#i-search"/></svg>
-    <input class="filter" id="filter" placeholder="按项目名过滤…" oninput="applyFilter()">
+    <input class="filter" id="filter" placeholder="按项目名过滤…">
   </label>
   <span class="updated" id="updated"></span>
-  <button class="btn ghost" onclick="load()"><svg class="icon"><use href="#i-refresh"/></svg>刷新</button>
+  <button class="btn ghost" id="theme-toggle" data-role="theme" type="button" title="切换主题">
+    <svg class="icon theme-icon-dark"><use href="#i-moon"/></svg>
+    <svg class="icon theme-icon-light"><use href="#i-sun"/></svg>
+  </button>
+  <button class="btn ghost" data-role="refresh" type="button"><svg class="icon"><use href="#i-refresh"/></svg>刷新</button>
 </header>
 
 <main id="main"><div class="empty">加载中…</div></main>
 
 <div id="files-view" class="files-view-wrap" style="display:none;">
   <div class="files-wrap">
-    <div class="files-side" id="files-side"><div class="empty">加载中…</div></div>
+    <div class="files-side">
+      <div class="side-head">
+        <select id="file-project" aria-label="切换项目"></select>
+      </div>
+      <div id="file-tree"><div class="empty">加载中…</div></div>
+    </div>
     <div class="files-editor">
       <div class="bar">
         <svg class="icon" style="color:var(--faint)"><use href="#i-file"/></svg>
         <span class="path" id="editor-path">（从左侧选择一个文件）</span>
         <span class="spacer"></span>
         <span id="editor-status"></span>
-        <button class="btn primary" id="editor-save" onclick="saveFile()" disabled><svg class="icon"><use href="#i-save"/></svg>保存</button>
+        <button class="btn primary" id="editor-save" type="button" disabled><svg class="icon"><use href="#i-save"/></svg>保存</button>
       </div>
       <div class="placeholder" id="editor-placeholder">
         <svg class="icon" style="width:34px;height:34px;color:var(--faint)"><use href="#i-file"/></svg>
@@ -254,219 +78,6 @@
   </div>
 </div>
 
-<script>
-const STATUS_ORDER = { "阻塞": 0, "排队中": 1, "开发中": 2, "验证中": 3, "待确认": 4, "待澄清": 5, "已完成": 6, "未建档": 7 };
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const icon = (name, cls = "icon") => `<svg class="${cls}"><use href="#i-${name}"/></svg>`;
-const PROJECTS = [];
-const cssId = s => String(s).replace(/[^a-zA-Z0-9_-]/g, "_");
-
-function applyFilter() {
-  const q = document.getElementById("filter").value.trim().toLowerCase();
-  for (const name of PROJECTS) {
-    const el = document.getElementById("project-" + cssId(name));
-    if (el) el.style.display = !q || name.toLowerCase().includes(q) ? "" : "none";
-  }
-}
-
-async function load() {
-  try {
-    const data = await (await fetch("/api/overview")).json();
-    document.getElementById("updated").textContent = "更新于 " + new Date(data.generatedAt).toLocaleTimeString("zh-CN");
-    const main = document.getElementById("main");
-    PROJECTS.length = 0;
-    if (!data.projects.length) {
-      main.innerHTML = '<div class="empty">尚未登记任何项目。<br>在目标仓库执行 <code>devguard init</code> 后回到此页。</div>';
-      return;
-    }
-    main.innerHTML = data.projects.map(p => projectHtml(p)).join("");
-    data.projects.forEach((p, i) => { PROJECTS.push(p.name); loadHistory(p.name); });
-    applyFilter();
-  } catch (e) {
-    document.getElementById("main").innerHTML = '<div class="empty">加载失败：' + esc(e.message) + "</div>";
-  }
-}
-
-function statusCell(status) {
-  return `<span class="dot d-${esc(status)}"></span><span class="status-label">${esc(status)}</span>`;
-}
-
-function projectHtml(p) {
-  const feats = [...p.features].sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || a.key.localeCompare(b.key));
-  const rows = feats.map(f => `
-    <tr class="${f.status === "排队中" ? "queued" : ""}${f.status === "阻塞" ? "blocked" : ""}">
-      <td><span class="fkey">${esc(f.key)}</span>${f.title ? `<br><span class="ftitle">${esc(f.title)}</span>` : ""}</td>
-      <td>${statusCell(f.status)}</td>
-      <td>${f.branch ? `<span class="branch">${icon("branch")}${esc(f.branch)}</span>` : '<span class="dash">—</span>'}</td>
-      <td>${f.lock ? `<span class="lock">${icon("lock")}${esc(f.lock.sessionId)}</span>` : '<span class="dash">—</span>'}</td>
-      <td>${f.blockedBy && f.blockedBy.length ? f.blockedBy.map(d => `<span class="dep">等 ${esc(d)}</span>`).join("") : '<span class="dash">—</span>'}</td>
-      <td><span class="num">${f.openChecklistItems ? f.openChecklistItems.length : 0}</span></td>
-      <td class="dim-cell">${esc(f.mainSession || "—")}</td>
-      <td class="dim-cell">${f.updatedAt ? new Date(f.updatedAt.replace(" ", "T")).toLocaleString("zh-CN") : "—"}</td>
-    </tr>`).join("");
-  return `
-  <section class="project" id="project-${cssId(p.name)}">
-    <div class="p-head">
-      <h2>${esc(p.name)}</h2>
-      <span class="path">${esc(p.rootPath)}</span>
-      <span class="meta">${icon("file")} 规范 ${esc(p.specVersion)}（${p.specVersionCount} 个版本） · ${p.features.length} 个功能</span>
-      <span class="spacer"></span>
-      <span class="actions">
-        <button class="btn" onclick="runCheck('${esc(p.name)}')">${icon("shield")}运行交接自检</button>
-        <button class="btn ghost" onclick="runSync('${esc(p.name)}')">${icon("sync")}反向同步基线</button>
-      </span>
-    </div>
-    <div class="chart" id="chart-${cssId(p.name)}"><div class="title">交接自检趋势<span class="stats">加载中…</span></div></div>
-    ${p.features.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>功能</th><th>状态</th><th>分支</th><th>主处理锁</th><th>依赖</th><th>未勾验收</th><th>主 Session</th><th>更新时间</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table></div>` : '<div class="empty">无功能档案</div>'}
-    <div class="issues" id="issues-${cssId(p.name)}" style="display:none"></div>
-  </section>`;
-}
-
-async function runCheck(name) {
-  const el = document.getElementById("issues-" + cssId(name));
-  el.style.display = "block";
-  el.textContent = "自检中…";
-  try {
-    const r = await (await fetch("/api/handoff/" + encodeURIComponent(name), { method: "POST" })).json();
-    const lines = r.issues.map(i => `<span class="${i.level === "error" ? "err" : "wrn"}">[${i.level === "error" ? "FAIL" : "WARN"}] ${esc(i.message)}</span>`);
-    lines.push(`<span class="${r.ok ? "ok" : "err"}">---- ${r.ok ? "通过" : "未通过"}：${r.errors} 错误 / ${r.warnings} 警告</span>`);
-    el.innerHTML = lines.join("\n");
-    loadHistory(name);
-  } catch (e) { el.textContent = "自检失败：" + e.message; }
-}
-
-/** 历史自检趋势：SVG 柱状图（绿=通过，红=失败，高度∝错误数，悬停看详情） */
-async function loadHistory(name) {
-  const el = document.getElementById("chart-" + cssId(name));
-  if (!el) return;
-  try {
-    const data = await (await fetch("/api/handoff-history/" + encodeURIComponent(name) + "?limit=50")).json();
-    const runs = data.runs;
-    if (!runs.length) {
-      el.innerHTML = '<div class="title">交接自检趋势</div><div class="empty-hist">暂无自检记录——点「运行交接自检」产生第一条</div>';
-      return;
-    }
-    const W = 1000, H = 54, n = runs.length;
-    const bw = Math.max(2, Math.min(20, (W - 10) / n - 2));
-    const step = (W - 10) / n;
-    const bars = runs.map((r, i) => {
-      const h = r.ok ? 8 : Math.min(H - 6, 10 + r.errors * 8 + r.warnings * 2);
-      const x = 5 + i * step + (step - bw) / 2;
-      const y = H - h;
-      const time = r.createdAt.replace(" ", "T");
-      const tip = new Date(time).toLocaleString("zh-CN") + (r.ok ? ` · 通过（${r.warnings} 警告）` : ` · 未通过（${r.errors} 错误 / ${r.warnings} 警告）`);
-      return `<rect class="${r.ok ? "bar-ok" : "bar-fail"}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h}"><title>${esc(tip)}</title></rect>`;
-    }).join("");
-    const passRate = Math.round(runs.filter(r => r.ok).length / n * 100);
-    const latest = runs[runs.length - 1];
-    el.innerHTML = `<div class="title">交接自检趋势<span class="stats">最近 ${n} 次 · 通过率 <b>${passRate}%</b> · 最新 ${latest.createdAt}：${latest.ok ? "通过" : "未通过"}</span></div>
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-        <line class="grid-line" x1="0" y1="${H - 1}" x2="${W}" y2="${H - 1}"/>
-        ${bars}
-      </svg>`;
-  } catch (e) {
-    el.innerHTML = '<div class="title">交接自检趋势</div><div class="empty-hist">历史加载失败：' + esc(e.message) + "</div>";
-  }
-}
-
-async function runSync(name) {
-  const el = document.getElementById("issues-" + cssId(name));
-  el.style.display = "block";
-  el.textContent = "同步中…";
-  try {
-    const r = await (await fetch("/api/sync/" + encodeURIComponent(name), { method: "POST" })).json();
-    el.innerHTML = `<span class="ok">已同步 ${r.scanned} 个档案文件（${r.changed} 更新基线 / ${r.unchanged} 无变化）</span>`;
-  } catch (e) { el.textContent = "同步失败：" + e.message; }
-}
-
-// ---- 档案文件视图 ----
-let currentFile = null;
-
-function switchView(view) {
-  document.getElementById("tab-board").classList.toggle("active", view === "board");
-  document.getElementById("tab-files").classList.toggle("active", view === "files");
-  document.getElementById("main").style.display = view === "board" ? "" : "none";
-  document.getElementById("files-view").style.display = view === "files" ? "" : "none";
-  document.getElementById("search-box").style.visibility = view === "board" ? "" : "hidden";
-  if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
-  if (view === "files") loadFileTree();
-}
-
-async function loadFileTree() {
-  const side = document.getElementById("files-side");
-  try {
-    const data = await (await fetch("/api/overview")).json();
-    if (!data.projects.length) {
-      side.innerHTML = '<div class="empty">尚未登记任何项目</div>';
-      return;
-    }
-    const parts = [];
-    for (const p of data.projects) {
-      const list = await (await fetch("/api/files/" + encodeURIComponent(p.name))).json();
-      parts.push(`<div class="proj">${icon("grid")}${esc(p.name)} <span class="count">${list.files.length} 个文件</span></div>`);
-      for (const f of list.files) {
-        const active = currentFile && currentFile.project === p.name && currentFile.path === f ? " active" : "";
-        parts.push(`<button class="file${active}" onclick="selectFile('${esc(p.name)}', '${esc(f)}')">${icon("file")}${esc(f.replace(p.archiveRoot + "/", ""))}</button>`);
-      }
-    }
-    side.innerHTML = parts.join("");
-  } catch (e) {
-    side.innerHTML = '<div class="empty">文件树加载失败：' + esc(e.message) + "</div>";
-  }
-}
-
-async function selectFile(project, path) {
-  currentFile = { project, path };
-  document.getElementById("editor-path").textContent = project + " / " + path;
-  const status = document.getElementById("editor-status");
-  status.className = "";
-  status.textContent = "加载中…";
-  try {
-    const r = await (await fetch("/api/file/" + encodeURIComponent(project) + "?path=" + encodeURIComponent(path))).json();
-    if (r.error) throw new Error(r.error);
-    document.getElementById("editor").value = r.content;
-    document.getElementById("editor").style.display = "";
-    document.getElementById("editor-placeholder").style.display = "none";
-    document.getElementById("editor-save").disabled = false;
-    status.textContent = r.content.length + " 字符";
-    loadFileTree();
-  } catch (e) {
-    status.className = "error";
-    status.textContent = "加载失败：" + e.message;
-  }
-}
-
-async function saveFile() {
-  if (!currentFile) return;
-  const status = document.getElementById("editor-status");
-  const btn = document.getElementById("editor-save");
-  btn.disabled = true;
-  status.className = "";
-  status.textContent = "保存中…";
-  try {
-    const r = await (await fetch("/api/file/" + encodeURIComponent(currentFile.project) + "?path=" + encodeURIComponent(currentFile.path), {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ path: currentFile.path, content: document.getElementById("editor").value }),
-    })).json();
-    if (r.error) throw new Error(r.error);
-    status.className = "saved";
-    status.textContent = "已保存并暂存（同步基线已刷新）";
-  } catch (e) {
-    status.className = "error";
-    status.textContent = "保存失败：" + e.message;
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-load();
-if (location.hash === "#files") switchView("files");
-window.addEventListener("hashchange", () => switchView(location.hash === "#files" ? "files" : "board"));
-setInterval(load, 30000);
-</script>
+<script type="module" src="/js/main.js"></script>
 </body>
 </html>

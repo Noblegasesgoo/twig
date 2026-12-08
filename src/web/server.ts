@@ -1,5 +1,5 @@
 import { createServer, type Server as HttpServer, type IncomingMessage } from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
@@ -14,19 +14,37 @@ import { ArchiveService } from "../services/archiveService.js";
  * 与 mcp 层平级的协议层，业务全部复用 service 层；只绑 127.0.0.1，零外部前端依赖。
  */
 
-function dashboardHtml(): string {
-  const candidates = [
-    join(dirname(fileURLToPath(import.meta.url)), "..", "..", "templates", "web", "index.html"),
-    join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "templates", "web", "index.html"),
-  ];
+/** templates/web 目录解析：开发时取源码树，发布后取包根 templates/web。 */
+function webDir(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [join(here, "..", "..", "templates", "web"), join(here, "..", "..", "..", "templates", "web")];
   for (const c of candidates) {
-    try {
-      return readFileSync(c, "utf8");
-    } catch {
-      // try next
-    }
+    if (existsSync(join(c, "index.html"))) return c;
   }
-  throw new Error("templates/web/index.html 未找到");
+  throw new Error("templates/web 目录未找到");
+}
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+};
+
+/** 静态资源：仅放行 templates/web 内的 css/js/html，防路径穿越。 */
+function serveStatic(res: import("node:http").ServerResponse, pathname: string): boolean {
+  const rel = pathname.replace(/^\/+/, "");
+  if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(rel) || !/\.(css|js)$/.test(rel)) return false;
+  const file = join(webDir(), rel);
+  if (!file.startsWith(webDir() + "/")) return false;
+  let content: string;
+  try {
+    content = readFileSync(file, "utf8");
+  } catch {
+    return false; // 未命中：不得先写响应头，避免落入后续 404 时重复 writeHead
+  }
+  res.writeHead(200, { "content-type": MIME[rel.slice(rel.lastIndexOf("."))] ?? "application/octet-stream" });
+  res.end(content);
+  return true;
 }
 
 function json(res: import("node:http").ServerResponse, status: number, body: unknown): void {
@@ -66,9 +84,11 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
     try {
       if (route === "GET /" || route === "GET /index.html") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        res.end(dashboardHtml());
+        res.end(readFileSync(join(webDir(), "index.html"), "utf8"));
         return;
       }
+
+      if (route.startsWith("GET /") && serveStatic(res, url.pathname)) return;
 
       if (route === "GET /api/overview") {
         const projects = repos.listProjects().map((p) => ({

@@ -28,12 +28,27 @@ afterEach(async () => {
 });
 
 describe("Web 看板 API", () => {
-  it("GET / 返回看板页面", async () => {
+  it("GET / 返回看板页面骨架", async () => {
     const res = await fetch(`${base}/`);
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("devguard");
-    expect(html).toContain("/api/overview");
+    expect(html).toContain("/css/main.css");
+    expect(html).toContain('type="module"');
+    expect(html).toContain("theme-toggle");
+  });
+
+  it("静态资源：css/js 模块可访问且内容正确", async () => {
+    const css = await (await fetch(`${base}/css/main.css`)).text();
+    expect(css).toContain("--bg");
+    expect(css).toContain('[data-theme="dark"]');
+    const api = await (await fetch(`${base}/js/api.js`)).text();
+    expect(api).toContain("/api/overview");
+    const main = await (await fetch(`${base}/js/main.js`)).text();
+    expect(main).toContain("switchView");
+    // 防穿越：不存在的文件与目录跳出均 404
+    expect((await fetch(`${base}/js/nope.js`)).status).toBe(404);
+    expect((await fetch(`${base}/../secret.js`)).status).toBe(404);
   });
 
   it("GET /api/overview 返回项目与功能状态（含队列字段）", async () => {
