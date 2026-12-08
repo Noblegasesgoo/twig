@@ -67,6 +67,23 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
   `,
+  // v2：反向同步基线与多 Session 并发锁
+  `
+  CREATE TABLE IF NOT EXISTS file_sync (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (project_id, path)
+  );
+  CREATE TABLE IF NOT EXISTS session_locks (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    feature_key TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    acquired_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (project_id, feature_key)
+  );
+  `,
 ];
 
 export function openDb(file?: string): Database.Database {

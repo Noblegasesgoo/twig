@@ -19,9 +19,11 @@ npm run build        # 产出 dist/（或开发期直接用 npx tsx src/cli.ts�
 node /path/to/devguard/dist/cli.js init --root ~/projects/your-repo
 # 也可加 --name your-repo --archive-root doc/development --no-agents-md
 
-# 2. 查看状态 / 交接自检
+# 2. 查看状态 / 交接自检 / 反向同步 / 规范 diff
 node /path/to/devguard/dist/cli.js status
-node /path/to/devguard/dist/cli.js check --root ~/projects/your-repo   # exit 1 = 有 error
+node /path/to/devguard/dist/cli.js check --root ~/projects/your-repo   # exit 1 = 有 error（CI 门禁同此命令）
+node /path/to/devguard/dist/cli.js sync --root ~/projects/your-repo    # 人工改过档案后重建基线
+node /path/to/devguard/dist/cli.js diff-spec --root ~/projects/your-repo [--from 1.0.0 --to 1.1.0]
 ```
 
 ### MCP 客户端注册
@@ -48,16 +50,19 @@ Claude Code：`.mcp.json`
 }
 ```
 
-### Agent 可用工具（7 个）
+### Agent 可用工具（11 个）
 
 | 工具 | 说明 | 规范对应 |
 | --- | --- | --- |
 | `get_spec` | 获取当前项目生效规范全文（含版本） | 启动检查必读 |
-| `list_features` / `get_feature_state` | 功能清单 / 单功能完整状态（六件套存在性、未勾验收项、最近会话） | 启动检查、接续 |
+| `list_features` / `get_feature_state` | 功能清单 / 单功能完整状态（含六件套存在性、未勾验收项、最近会话、**当前锁持有者**） | 启动检查、接续 |
 | `append_session` | 追加会话记录（穿透写仓库文件 + 登记本地库） | 交接 |
 | `record_decision` | 追加决策记录（选项/理由/影响） | 决策记录 |
-| `check_handoff` | 交接自检：规范存在、六件套完整、索引↔目录一致、档案显式暂存 | §12 自检 |
+| `check_handoff` | 交接自检：规范存在、六件套完整、索引↔目录一致、档案显式暂存、**漂移检测** | §12 自检 |
 | `update_feature_status` | 更新功能状态与主处理 Session | 状态机 |
+| `sync_files` | 反向同步：人工直接改过档案文件后重建哈希基线 | 防双事实源漂移 |
+| `acquire_lock` / `release_lock` | 功能主处理锁：同一功能同一时刻仅一个 Session，支持 force 兜底 | 多 Session 并发 §11 |
+| `diff_spec` | 规范任意两版本的行级 diff | 规范升级评估 |
 
 ## 数据存放在哪
 
@@ -82,8 +87,9 @@ src/
 │   ├── projectResolver.ts   # cwd/参数 → 项目（最长根路径前缀匹配）
 │   ├── specService.ts       # 规范模板播种/版本化/占位符渲染
 │   ├── archiveService.ts    # 六件套初始化、追加写穿透、索引行维护、git add 尽力而为
-│   ├── featureService.ts    # 功能状态聚合 + 写入穿透编排
-│   └── handoffService.ts    # 交接自检（error 硬检查 / warn 启发式）
+│   ├── featureService.ts    # 功能状态聚合 + 写入穿透编排 + Session 锁
+│   ├── syncService.ts       # 反向同步基线（sha1）与漂移检测
+│   └── handoffService.ts    # 交接自检（error 硬检查 / warn 启发式 / drift 漂移）
 ├── mcp/server.ts            # MCP 协议层（低层 Server API，7 个工具注册）
 templates/
 ├── spec/通用开发工作流规范.md   # 通用化规范模板（{{archive_root}} 占位符）
@@ -98,12 +104,14 @@ tests/                       # vitest：repositories + handoff/穿透（tmp git 
 - **改规范内容**：只改 `templates/spec/通用开发工作流规范.md`；存量项目的规范版本在库中保留历史，可用 `spec_versions` 表做版本对比（后续工具）。
 - **模板占位符**：`{{archive_root}}`、`{{feature_key}}`、`{{feature_name}}`，在 `specService.render` 统一渲染。
 
-## 路线图（未实现，架构已预留）
+## 路线图
 
-- git hook 反向同步（人工改档案文件 → 回写 devguard 库）与漂移哈希校验
-- 多 Session 并发锁（服务层天然单写者）
-- Web 看板 / `spec` 版本 diff 工具
-- CI 接入（`devguard check` 作为合并门禁）
+- [x] 反向同步（`sync_files` / `devguard sync`）与漂移哈希校验（check_handoff 漂移告警）
+- [x] 多 Session 并发锁（acquire/release/force，状态可见）
+- [x] 规范版本 diff（`diff_spec` / `devguard diff-spec`）
+- [ ] Web 看板（所有项目功能状态一屏）
+- [ ] CI 接入：workflow 里跑 `npx devguard check --root .`，exit 1 阻断合并，即合并门禁
+- [ ] git hook 自动反向同步（post-commit 钩子调 `devguard sync`）
 
 ## 开发
 

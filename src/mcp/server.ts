@@ -1,18 +1,33 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
 import { SpecService } from "../services/specService.js";
 import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
 import { ProjectResolver } from "../services/projectResolver.js";
+import { SyncService } from "../services/syncService.js";
+
+function packageVersion(): string {
+  try {
+    const pkg = JSON.parse(
+      readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"), "utf8"),
+    ) as { version?: string };
+    return pkg.version ?? "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
 
 /**
  * devguard MCP Server：agent 侧唯一接口。
  * 设计原则：只读为主、写操作全部"穿透到仓库文件"；返回结构化 JSON 文本。
  */
 export async function startMcpServer(repos: Repositories): Promise<void> {
-  const server = new Server({ name: "devguard", version: "0.1.0" }, { capabilities: { tools: {} } });
+  const server = new Server({ name: "devguard", version: packageVersion() }, { capabilities: { tools: {} } });
   const resolver = new ProjectResolver(repos);
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -98,6 +113,53 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
           required: ["feature_key", "status"],
         },
       },
+      {
+        name: "sync_files",
+        description: "反向同步：扫描仓库档案文件建立/更新哈希基线。人工直接改过档案文件后必须调用，否则 check_handoff 会漂移告警。返回扫描统计。",
+        inputSchema: {
+          type: "object",
+          properties: { root: { type: "string" } },
+        },
+      },
+      {
+        name: "acquire_lock",
+        description: "获取功能主处理锁：同一功能同一时刻只允许一个 Session。持有者重入幂等；被他人持有时返回 acquired=false 及持有者标识。Session 开始开发前调用。",
+        inputSchema: {
+          type: "object",
+          properties: {
+            root: { type: "string" },
+            feature_key: { type: "string" },
+            session_id: { type: "string", description: "Session 标识，如 S-2026-12-08-01" },
+          },
+          required: ["feature_key", "session_id"],
+        },
+      },
+      {
+        name: "release_lock",
+        description: "释放功能主处理锁（仅持有者可释放）。Session 结束/交接前调用；锁持有者失联时由后续 Session 在会话记录说明理由后 force_release。",
+        inputSchema: {
+          type: "object",
+          properties: {
+            root: { type: "string" },
+            feature_key: { type: "string" },
+            session_id: { type: "string" },
+            force: { type: "boolean", description: "持有者失联时强制释放，必须在会话记录中说明理由" },
+          },
+          required: ["feature_key", "session_id"],
+        },
+      },
+      {
+        name: "diff_spec",
+        description: "规范版本 diff（行级 LCS）：不传版本则对比最早与最新版本。用于规范升级前评估影响面。",
+        inputSchema: {
+          type: "object",
+          properties: {
+            root: { type: "string" },
+            from_version: { type: "string" },
+            to_version: { type: "string" },
+          },
+        },
+      },
     ],
   }));
 
@@ -129,6 +191,24 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
         case "update_feature_status":
           result = features.updateStatus(args.feature_key, args.status ?? "", args.main_session, args.title);
           break;
+        case "sync_files":
+          result = new SyncService(repos, project).scan();
+          break;
+        case "acquire_lock":
+          result = features.acquireLock(args.feature_key, args.session_id ?? "");
+          break;
+        case "release_lock":
+          result =
+            args.force === "true"
+              ? (features.forceReleaseLock(args.feature_key), { released: true, forced: true })
+              : { released: features.releaseLock(args.feature_key, args.session_id ?? ""), forced: false };
+          break;
+        case "diff_spec": {
+          const spec = new SpecService(repos);
+          const diff = spec.diffVersions(project, args.from_version, args.to_version);
+          result = { versions: spec.listVersions(project).map((v) => v.version), diff };
+          break;
+        }
         default:
           throw new Error(`未知工具：${req.params.name}`);
       }

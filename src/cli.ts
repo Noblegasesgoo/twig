@@ -9,6 +9,7 @@ import { SpecService } from "./services/specService.js";
 import { FeatureService } from "./services/featureService.js";
 import { HandoffService } from "./services/handoffService.js";
 import { ArchiveService } from "./services/archiveService.js";
+import { SyncService } from "./services/syncService.js";
 import { startMcpServer } from "./mcp/server.js";
 import type { ProjectFile } from "./domain/types.js";
 
@@ -102,6 +103,28 @@ program
         console.log(`  - ${f.key} [${f.status}] 主Session=${f.mainSession || "无"} 未勾验收项=${f.openChecklistItems.length}`);
       }
     }
+  });
+
+program
+  .command("sync")
+  .description("反向同步：扫描仓库档案文件，建立/更新哈希基线（人工改过档案后执行；check 的漂移检测以此为依据）")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action((opts) => {
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const r = new SyncService(repos, project).scan();
+    console.log(`扫描 ${r.scanned} 个档案文件：${r.changed} 个更新基线，${r.unchanged} 个无变化`);
+  });
+
+program
+  .command("diff-spec")
+  .description("规范版本 diff（不传版本则对比最早与最新）")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .option("--from <version>")
+  .option("--to <version>")
+  .action((opts) => {
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const spec = new SpecService(repos);
+    console.log(spec.diffVersions(project, opts.from, opts.to));
   });
 
 program

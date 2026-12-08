@@ -4,6 +4,7 @@ import type { HandoffIssue, HandoffReport, Project } from "../domain/types.js";
 import { SIX_FILES } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
+import { SyncService } from "./syncService.js";
 
 /** 交接自检：对应通用规范 §11/§14.2。结构客观项为 error，启发式为 warn。 */
 export class HandoffService {
@@ -74,6 +75,16 @@ export class HandoffService {
             message: `已勾选项含否定/待办措辞（features/${key}/验收清单.md:${i + 1}）：${line.trim().slice(0, 80)}`,
           });
         }
+      });
+    }
+
+    // 8. 漂移检测：有基线的档案文件被仓库侧外部修改
+    const drift = new SyncService(this.repos, this.project).findDrift();
+    for (const rel of drift) {
+      issues.push({
+        level: "warn",
+        check: "drift",
+        message: `档案在 devguard 之外被修改（${rel}），运行 devguard sync 重建基线前请确认内容应保留`,
       });
     }
 

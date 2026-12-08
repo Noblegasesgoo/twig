@@ -148,10 +148,78 @@ export class Repositories {
       .get(projectId) as unknown as SpecVersion | undefined;
   }
 
+  getSpecVersion(projectId: number, version: string): SpecVersion | undefined {
+    return this.db
+      .prepare(`SELECT * FROM spec_versions WHERE project_id = ? AND version = ?`)
+      .get(projectId, version) as unknown as SpecVersion | undefined;
+  }
+
+  listSpecVersions(projectId: number): { version: string; createdAt: string }[] {
+    const rows = this.db
+      .prepare(`SELECT version, created_at FROM spec_versions WHERE project_id = ? ORDER BY id`)
+      .all(projectId) as { version: string; created_at: string }[];
+    return rows.map((r) => ({ version: r.version, createdAt: r.created_at }));
+  }
+
   // ---- handoff runs ----
 
   recordHandoff(projectId: number, ok: boolean, report: string): void {
     this.db.prepare(`INSERT INTO handoff_runs (project_id, ok, report) VALUES (?, ?, ?)`).run(projectId, ok ? 1 : 0, report);
+  }
+
+  // ---- file sync（反向同步基线） ----
+
+  upsertFileHash(projectId: number, path: string, hash: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO file_sync (project_id, path, hash) VALUES (?, ?, ?)
+         ON CONFLICT(project_id, path) DO UPDATE SET hash = excluded.hash, updated_at = datetime('now', 'localtime')`,
+      )
+      .run(projectId, path, hash);
+  }
+
+  getFileHash(projectId: number, path: string): string | undefined {
+    const row = this.db.prepare(`SELECT hash FROM file_sync WHERE project_id = ? AND path = ?`).get(projectId, path) as
+      | { hash: string }
+      | undefined;
+    return row?.hash;
+  }
+
+  countFileHashes(projectId: number): number {
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM file_sync WHERE project_id = ?`).get(projectId) as { n: number };
+    return row.n;
+  }
+
+  // ---- session locks（同一功能同一时刻只允许一个主处理 Session） ----
+
+  acquireLock(projectId: number, featureKey: string, sessionId: string): { acquired: boolean; holder: string | null } {
+    const existing = this.getLock(projectId, featureKey);
+    if (existing) {
+      if (existing.sessionId === sessionId) return { acquired: true, holder: sessionId };
+      return { acquired: false, holder: existing.sessionId };
+    }
+    this.db
+      .prepare(`INSERT INTO session_locks (project_id, feature_key, session_id) VALUES (?, ?, ?)`)
+      .run(projectId, featureKey, sessionId);
+    return { acquired: true, holder: sessionId };
+  }
+
+  releaseLock(projectId: number, featureKey: string, sessionId: string): boolean {
+    const info = this.db
+      .prepare(`DELETE FROM session_locks WHERE project_id = ? AND feature_key = ? AND session_id = ?`)
+      .run(projectId, featureKey, sessionId);
+    return info.changes > 0;
+  }
+
+  forceReleaseLock(projectId: number, featureKey: string): void {
+    this.db.prepare(`DELETE FROM session_locks WHERE project_id = ? AND feature_key = ?`).run(projectId, featureKey);
+  }
+
+  getLock(projectId: number, featureKey: string): { sessionId: string; acquiredAt: string } | undefined {
+    const row = this.db
+      .prepare(`SELECT session_id, acquired_at FROM session_locks WHERE project_id = ? AND feature_key = ?`)
+      .get(projectId, featureKey) as { session_id: string; acquired_at: string } | undefined;
+    return row ? { sessionId: row.session_id, acquiredAt: row.acquired_at } : undefined;
   }
 }
 

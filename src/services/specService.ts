@@ -54,4 +54,55 @@ export class SpecService {
     const { content } = this.getSpec(project);
     return content;
   }
+
+  listVersions(project: Project): { version: string; createdAt: string }[] {
+    return this.repos.listSpecVersions(project.id);
+  }
+
+  getVersion(project: Project, version: string): string | undefined {
+    return this.repos.getSpecVersion(project.id, version)?.content;
+  }
+
+  /** 行级 diff（LCS），返回统一差异文本（- 旧 / + 新）。 */
+  diffVersions(project: Project, fromVersion?: string, toVersion?: string): string {
+    const versions = this.repos.listSpecVersions(project.id);
+    if (versions.length === 0) return "（该项目尚无规范版本）";
+    const from = fromVersion ?? versions[0].version;
+    const to = toVersion ?? versions[versions.length - 1].version;
+    const a = (this.repos.getSpecVersion(project.id, from)?.content ?? "").split("\n");
+    const b = (this.repos.getSpecVersion(project.id, to)?.content ?? "").split("\n");
+    const header = `--- ${from}\n+++ ${to}\n`;
+    return header + diffLines(a, b);
+  }
+}
+
+/** 简单 LCS 行级 diff；规范文件数百行规模，O(n·m) 可接受。 */
+export function diffLines(a: string[], b: string[]): string {
+  const n = a.length;
+  const m = b.length;
+  const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      out.push(`  ${a[i]}`);
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.push(`- ${a[i]}`);
+      i++;
+    } else {
+      out.push(`+ ${b[j]}`);
+      j++;
+    }
+  }
+  while (i < n) out.push(`- ${a[i++]}`);
+  while (j < m) out.push(`+ ${b[j++]}`);
+  return out.join("\n") + "\n";
 }
