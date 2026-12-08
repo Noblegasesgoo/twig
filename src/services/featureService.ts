@@ -30,7 +30,9 @@ export class FeatureService {
     const onDisk = archive.listFeatureKeysOnDisk().includes(key);
     const lock = this.repos.getLock(this.project.id, key);
     const blockedBy = new BranchService(this.repos, this.project).blockedBy(key);
-    const status = blockedBy.length > 0 ? "排队中" : (meta?.status ?? (onDisk ? "待澄清" : "未建档"));
+    const indexStatus = archive.indexStatus(key);
+    const status =
+      blockedBy.length > 0 ? "排队中" : (meta?.status ?? indexStatus ?? (onDisk ? "待澄清" : "未建档"));
     return {
       key,
       title: meta?.title ?? "",

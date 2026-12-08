@@ -72,6 +72,18 @@ export class ArchiveService {
     );
   }
 
+  /** 从开发索引行解析功能的「当前状态」列（db 无记录时的回退来源）。 */
+  indexStatus(key: string): string | undefined {
+    if (!existsSync(this.indexFile)) return undefined;
+    for (const line of readFileSync(this.indexFile, "utf8").split("\n")) {
+      if (!line.startsWith("|") || !line.includes(`features/${key}/`)) continue;
+      const cols = line.split("|").map((c) => c.trim());
+      // 列序：（空）| 功能标识 | 功能目录 | 当前状态 | ...
+      if (cols.length >= 5 && cols[3]) return cols[3];
+    }
+    return undefined;
+  }
+
   /** 若索引中无该功能行则追加（幂等）。 */
   ensureIndexRow(key: string, title: string): void {
     if (!existsSync(this.archiveDir)) mkdirSync(this.archiveDir, { recursive: true });

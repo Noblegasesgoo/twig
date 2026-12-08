@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>devguard · 开发约束看板</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #1a2027; --border: #2b333d; --text: #d7dde4; --dim: #8a94a0;
+    --green: #3fb950; --blue: #58a6ff; --orange: #d29922; --red: #f85149; --purple: #bc8cff; --gray: #6e7681;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { padding: 18px 28px; border-bottom: 1px solid var(--border); display: flex; align-items: baseline; gap: 14px; }
+  header h1 { font-size: 18px; }
+  header .dim { color: var(--dim); font-size: 12px; }
+  header .spacer { flex: 1; }
+  header button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 12px; cursor: pointer; font-size: 13px; }
+  header button:hover { border-color: var(--blue); }
+  main { padding: 20px 28px; display: flex; flex-direction: column; gap: 22px; }
+  .project { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .p-head { padding: 14px 18px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+  .p-head h2 { font-size: 15px; }
+  .p-head .path { color: var(--dim); font-size: 12px; font-family: ui-monospace, monospace; }
+  .p-head .spacer { flex: 1; }
+  .p-head .meta { color: var(--dim); font-size: 12px; }
+  .p-head button { background: transparent; color: var(--blue); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  .p-head button:hover { border-color: var(--blue); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--dim); font-weight: normal; font-size: 12px; }
+  tr:last-child td { border-bottom: none; }
+  tr.queued td { background: rgba(188, 140, 255, 0.06); }
+  tr.blocked td { background: rgba(248, 81, 73, 0.06); }
+  .badge { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; }
+  .b-已完成 { background: rgba(63,185,80,.15); color: var(--green); }
+  .b-开发中 { background: rgba(88,166,255,.15); color: var(--blue); }
+  .b-验证中 { background: rgba(210,153,34,.15); color: var(--orange); }
+  .b-排队中 { background: rgba(188,140,255,.15); color: var(--purple); }
+  .b-阻塞 { background: rgba(248,81,73,.15); color: var(--red); }
+  .b-待确认, .b-待澄清 { background: rgba(110,118,129,.2); color: var(--gray); }
+  .b-未建档 { background: rgba(110,118,129,.1); color: var(--gray); }
+  .branch { font-family: ui-monospace, monospace; font-size: 12px; color: var(--blue); }
+  .lock { font-size: 12px; color: var(--orange); }
+  .dep { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 8px; background: rgba(188,140,255,.12); color: var(--purple); font-size: 11px; }
+  .issues { padding: 10px 18px; font-size: 12px; font-family: ui-monospace, monospace; white-space: pre-wrap; }
+  .issues .err { color: var(--red); }
+  .issues .wrn { color: var(--orange); }
+  .issues .ok { color: var(--green); }
+  .empty { padding: 26px; text-align: center; color: var(--dim); }
+  a { color: var(--blue); text-decoration: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>devguard</h1>
+  <span class="dim">本地开发约束看板 · 数据全部在本地 · 仅监听 127.0.0.1</span>
+  <span class="spacer"></span>
+  <span class="dim" id="updated"></span>
+  <button onclick="load()">刷新</button>
+</header>
+<main id="main"><div class="empty">加载中…</div></main>
+
+<script>
+const STATUS_ORDER = { "阻塞": 0, "排队中": 1, "开发中": 2, "验证中": 3, "待确认": 4, "待澄清": 5, "已完成": 6, "未建档": 7 };
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function load() {
+  try {
+    const data = await (await fetch("/api/overview")).json();
+    document.getElementById("updated").textContent = "更新于 " + new Date(data.generatedAt).toLocaleTimeString("zh-CN");
+    const main = document.getElementById("main");
+    if (!data.projects.length) {
+      main.innerHTML = '<div class="empty">尚未登记任何项目。<br>在目标仓库执行 <code>devguard init</code> 后回到此页。</div>';
+      return;
+    }
+    main.innerHTML = data.projects.map(p => projectHtml(p)).join("");
+  } catch (e) {
+    document.getElementById("main").innerHTML = '<div class="empty">加载失败：' + esc(e.message) + "</div>";
+  }
+}
+
+function projectHtml(p) {
+  const feats = [...p.features].sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || a.key.localeCompare(b.key));
+  const rows = feats.map(f => `
+    <tr class="${f.status === "排队中" ? "queued" : ""}${f.status === "阻塞" ? "blocked" : ""}">
+      <td><strong>${esc(f.key)}</strong>${f.title ? `<br><span style="color:var(--dim);font-size:12px">${esc(f.title)}</span>` : ""}</td>
+      <td><span class="badge b-${esc(f.status)}">${esc(f.status)}</span></td>
+      <td>${f.branch ? `<span class="branch">⎇ ${esc(f.branch)}</span>` : '<span style="color:var(--gray)">—</span>'}</td>
+      <td>${f.lock ? `<span class="lock">🔒 ${esc(f.lock.sessionId)}</span>` : '<span style="color:var(--gray)">—</span>'}</td>
+      <td>${f.blockedBy && f.blockedBy.length ? f.blockedBy.map(d => `<span class="dep">等 ${esc(d)}</span>`).join("") : "—"}</td>
+      <td>${f.openChecklistItems ? f.openChecklistItems.length : 0}</td>
+      <td style="color:var(--dim);font-size:12px">${esc(f.mainSession || "—")}</td>
+      <td style="color:var(--dim);font-size:12px">${f.updatedAt ? new Date(f.updatedAt.replace(" ", "T")).toLocaleString("zh-CN") : "—"}</td>
+    </tr>`).join("");
+  return `
+  <section class="project">
+    <div class="p-head">
+      <h2>${esc(p.name)}</h2>
+      <span class="path">${esc(p.rootPath)}</span>
+      <span class="meta">规范 ${esc(p.specVersion)}（${p.specVersionCount} 个版本） · ${p.features.length} 个功能</span>
+      <span class="spacer"></span>
+      <button onclick="runCheck('${esc(p.name)}')">运行交接自检</button>
+      <button onclick="runSync('${esc(p.name)}')">反向同步基线</button>
+    </div>
+    ${p.features.length ? `<table>
+      <thead><tr><th>功能</th><th>状态</th><th>分支</th><th>主处理锁</th><th>依赖</th><th>未勾验收</th><th>主 Session</th><th>更新时间</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>` : '<div class="empty">无功能档案</div>'}
+    <div class="issues" id="issues-${esc(p.name)}" style="display:none"></div>
+  </section>`;
+}
+
+async function runCheck(name) {
+  const el = document.getElementById("issues-" + name);
+  el.style.display = "block";
+  el.textContent = "自检中…";
+  try {
+    const r = await (await fetch("/api/handoff/" + encodeURIComponent(name), { method: "POST" })).json();
+    const lines = r.issues.map(i => `<span class="${i.level === "error" ? "err" : "wrn"}">[${i.level === "error" ? "FAIL" : "WARN"}] ${esc(i.message)}</span>`);
+    lines.push(`<span class="${r.ok ? "ok" : "err"}">---- ${r.ok ? "通过" : "未通过"}：${r.errors} 错误 / ${r.warnings} 警告</span>`);
+    el.innerHTML = lines.join("\n");
+  } catch (e) { el.textContent = "自检失败：" + e.message; }
+}
+
+async function runSync(name) {
+  const el = document.getElementById("issues-" + name);
+  el.style.display = "block";
+  el.textContent = "同步中…";
+  try {
+    const r = await (await fetch("/api/sync/" + encodeURIComponent(name), { method: "POST" })).json();
+    el.innerHTML = `<span class="ok">已同步 ${r.scanned} 个档案文件（${r.changed} 更新基线 / ${r.unchanged} 无变化）</span>`;
+  } catch (e) { el.textContent = "同步失败：" + e.message; }
+}
+
+load();
+setInterval(load, 30000);
+</script>
+</body>
+</html>

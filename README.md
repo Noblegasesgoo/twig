@@ -26,6 +26,9 @@ node /path/to/devguard/dist/cli.js status
 node /path/to/devguard/dist/cli.js check --root ~/projects/your-repo   # exit 1 = 有 error（CI 门禁同此命令）
 node /path/to/devguard/dist/cli.js sync --root ~/projects/your-repo    # 人工改过档案后重建基线
 node /path/to/devguard/dist/cli.js diff-spec --root ~/projects/your-repo [--from 1.0.0 --to 1.1.0]
+
+# 3. Web 可视化看板（默认 http://127.0.0.1:8577，只读 + 自检/同步按钮，30 秒自动刷新）
+node /path/to/devguard/dist/cli.js web [--port 8577]
 ```
 
 ### MCP 客户端注册
@@ -114,7 +117,7 @@ tests/                       # vitest：repositories + handoff/穿透（tmp git 
 - [x] 反向同步（`sync_files` / `devguard sync`）与漂移哈希校验（check_handoff 漂移告警）
 - [x] 多 Session 并发锁（acquire/release/force，状态可见）
 - [x] 规范版本 diff（`diff_spec` / `devguard diff-spec`）
-- [ ] Web 看板（所有项目功能状态一屏）
+- [x] Web 看板（`devguard web`：项目/功能状态一屏、运行自检、反向同步；127.0.0.1 仅本机、零前端依赖、30 秒自动刷新）
 - [ ] CI 接入：workflow 里跑 `npx devguard check --root .`，exit 1 阻断合并，即合并门禁
 - [ ] git hook 自动反向同步（post-commit 钩子调 `devguard sync`）
 

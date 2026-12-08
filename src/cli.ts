@@ -131,6 +131,18 @@ program
   });
 
 program
+  .command("web")
+  .description("启动 Web 可视化看板（默认 127.0.0.1:8577，只读 + 自检/同步两个动作）")
+  .option("--port <port>", "端口号", "8577")
+  .option("--host <host>", "监听地址（默认仅本机）", "127.0.0.1")
+  .action(async (opts) => {
+    const { startWebServer } = await import("./web/server.js");
+    const handle = await startWebServer(repos, Number(opts.port), opts.host);
+    console.log(`✔ devguard 看板已启动: http://${handle.host}:${handle.port}`);
+    console.log("  按 Ctrl+C 停止");
+  });
+
+program
   .command("serve", { isDefault: true })
   .description("以 stdio 启动 MCP Server（供 Agent 客户端注册，默认命令）")
   .action(async () => {
