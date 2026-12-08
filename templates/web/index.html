@@ -227,6 +227,8 @@ async function runSync(name) {
 }
 
 load();
+if (location.hash === "#files") switchView("files");
+window.addEventListener("hashchange", () => switchView(location.hash === "#files" ? "files" : "board"));
 setInterval(load, 30000);
 
 // ---- 档案文件视图 ----
@@ -238,6 +240,7 @@ function switchView(view) {
   document.getElementById("main").style.display = view === "board" ? "" : "none";
   document.getElementById("files-view").style.display = view === "files" ? "" : "none";
   document.getElementById("filter").style.visibility = view === "board" ? "" : "hidden";
+  if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
   if (view === "files") loadFileTree();
 }
 
