@@ -25,23 +25,30 @@
 
 ## 快速开始
 
-**新仓库接入（AI Agent 自主接入的操作规程见 [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md)，把该文件整段作为提示词发给任意 Agent 即可独立完成接入）：**
+**部署一次（每台机器）**：
 
 ```bash
-npm install
-npm run build        # 产出 dist/（或开发期直接用 npx tsx src/cli.ts）
+git clone https://github.com/Noblegasesgoo/devguard.git && cd devguard
+npm install && npm run build
+```
 
-# 1. 在你的项目仓库里初始化（无缝接入的唯一动作）
+**接入任意项目（对 Agent 说一句即可）**：在目标项目的 Agent 会话中说「**接入 devguard**」，Agent 按 [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) 的规程自主完成（自动定位本机 devguard → `init` → 自检 → 暂存，commit 留给开发者），全程不依赖 MCP 客户端配置——所有能力都有等价 CLI 命令。该文件整段也可作为系统提示词/AGENTS.md 内容使用。
+
+**手动接入**（或开发期用 tsx 直跑）：
+
+```bash
 node /path/to/devguard/dist/cli.js init --root ~/projects/your-repo
 # 也可加 --name your-repo --archive-root doc/development --no-agents-md
+# init 幂等：登记项目 → 写 .devguard.json（随仓库走）→ 生成 doc/development/ → 补 AGENTS.md 入口
+# 之后 export DEVGUARD_BIN=/path/to/devguard/dist/cli.js 可让 Agent 按环境变量直接定位
 
-# 2. 查看状态 / 交接自检 / 反向同步 / 规范 diff
+# 查看状态 / 交接自检 / 反向同步 / 规范 diff
 node /path/to/devguard/dist/cli.js status
 node /path/to/devguard/dist/cli.js check --root ~/projects/your-repo   # exit 1 = 有 error（CI 门禁同此命令）
 node /path/to/devguard/dist/cli.js sync --root ~/projects/your-repo    # 人工改过档案后重建基线
 node /path/to/devguard/dist/cli.js diff-spec --root ~/projects/your-repo [--from 1.0.0 --to 1.1.0]
 
-# 3. Web 可视化看板（默认 http://127.0.0.1:8577，只读 + 自检/同步按钮，30 秒自动刷新）
+# Web 可视化看板（默认 http://127.0.0.1:8577，亮暗双主题，30 秒自动刷新）
 node /path/to/devguard/dist/cli.js web [--port 8577]
 ```
 
