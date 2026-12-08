@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { openDb } from "./storage/db.js";
 import { Repositories } from "./storage/repositories.js";
@@ -10,23 +11,22 @@ import { FeatureService } from "./services/featureService.js";
 import { HandoffService } from "./services/handoffService.js";
 import { ArchiveService } from "./services/archiveService.js";
 import { SyncService } from "./services/syncService.js";
+import { BranchService } from "./services/branchService.js";
 import { startMcpServer } from "./mcp/server.js";
 import type { ProjectFile } from "./domain/types.js";
 
 const db = openDb();
 const repos = new Repositories(db);
 
-function writeAgentsEntry(root: string, archiveRoot: string): string {
+function writeAgentsEntry(root: string, archiveRoot: string, dgPath: string): string {
   const target = join(root, "AGENTS.md");
   const entry = [
     "",
     "## 开发工作流（devguard）",
     "",
-    `本项目的开发约束由本地 devguard 服务托管（数据全部在 ~/.devguard，可迁移）。`,
-    `开始任何修改前：通过 MCP 调用 devguard_get_spec、devguard_list_features 读取规范与全局开发队列（谁在哪条分支开发什么），`,
-    `新需求必须调用 devguard_start_feature 从当前开发分支拉子分支 feature/<key> 并获得主处理锁后再动代码；`,
-    `有依赖顺序的任务经 depends_on 声明，依赖未「已完成」时自动排队，等待开发者合并后再拉新子分支开工。`,
-    `交接前：调用 devguard_check_handoff 自检。档案载体为本仓库 ${archiveRoot}/（功能契约/当前进度/需求与方案/决策记录/会话记录/验收清单六件套），与 devguard 双向同步。`,
+    `本项目的开发约束由本地 devguard 服务托管（数据全部在 ~/.devguard；CLI 位于 ${dgPath}，也可用环境变量 DEVGUARD_BIN 指定）。`,
+    `开始任何修改前：执行 devguard 的 get-spec 与 status 读取规范和全局开发队列；新需求先跑 start-feature 从当前开发分支拉子分支 feature/<key> 并获得主处理锁再写代码；有依赖的任务传 depends-on，依赖未「已完成」自动排队，等开发者合并后再拉新分支开工。`,
+    `交接前：append-session 记录会话、check 自检、显式 git add。规范全文与接入规程见 devguard 仓库 docs/AGENT-ONBOARDING.md。`,
     `**git commit / push / 合并永远由开发者本人执行**——Agent 与 devguard 只维护暂存区，不提交。`,
     `服务不可用时降级：直接阅读 ${archiveRoot}/ 下文件并按规范执行，恢复后补登记。`,
     "",
@@ -71,13 +71,16 @@ program
     archive.gitAdd([join(root, specFile), archive.indexFile]);
 
     let agentsMd = "（跳过 --no-agents-md）";
-    if (opts.agentsMd) agentsMd = writeAgentsEntry(root, archiveRoot);
+    const dgPath = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
+    if (opts.agentsMd) agentsMd = writeAgentsEntry(root, archiveRoot, dgPath);
 
     console.log(`✔ 项目已登记：${name}（${root}）`);
     console.log(`✔ 规范版本：${version} → ${specFile}`);
     console.log(`✔ 配置文件：.devguard.json`);
     console.log(`✔ Agent 入口：${agentsMd}`);
-    console.log("下一步：在 MCP 客户端注册 devguard（见 README），agent 即可通过 7 个工具接入。");
+    console.log(`  提示：export DEVGUARD_BIN=${dgPath} 可让任意项目的 Agent 按环境变量直接定位 devguard`);
+    console.log("下一步：在任意项目的 Agent 会话中说「接入 devguard」（规程见 docs/AGENT-ONBOARDING.md），");
+    console.log("或在 MCP 客户端注册 devguard（见 README）以获得工具级集成。");
   });
 
 program
@@ -106,6 +109,99 @@ program
         console.log(`  - ${f.key} [${f.status}] 主Session=${f.mainSession || "无"} 未勾验收项=${f.openChecklistItems.length}`);
       }
     }
+  });
+
+program
+  .command("get-spec")
+  .description("输出当前项目生效的开发工作流规范全文（等价 MCP get_spec）")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action((opts) => {
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    console.log(new SpecService(repos).getSpec(project).content);
+  });
+
+program
+  .command("start-feature")
+  .description("开工登记：新需求自动拉 feature/<key> 子分支 + 主处理锁；depends-on 未「已完成」则排队（等价 MCP start_feature）")
+  .requiredOption("--key <key>", "功能标识，如 user-export")
+  .requiredOption("--type <type>", "任务类型：新需求/延续/变更/缺陷/重构/验证续作")
+  .requiredOption("--session <id>", "Session 标识，如 S-2026-12-08-01")
+  .option("--title <title>", "功能标题")
+  .option("--depends-on <keys>", "依赖的功能 key，逗号分隔", (v: string) => v.split(",").map((s) => s.trim()).filter(Boolean), [] as string[])
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action((opts) => {
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const r = new BranchService(repos, project).startFeature(opts.key, opts.type, opts.session, opts.title, opts.dependsOn);
+    console.log(JSON.stringify(r, null, 2));
+    process.exit(r.queued ? 2 : 0); // 排队退出码 2，便于脚本判断
+  });
+
+program
+  .command("update-status")
+  .description("更新功能状态与主处理 Session（等价 MCP update_feature_status）")
+  .requiredOption("--key <key>")
+  .requiredOption("--status <status>", "待澄清/待确认/开发中/验证中/阻塞/已完成")
+  .option("--session <id>")
+  .option("--title <title>")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action((opts) => {
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const f = new FeatureService(repos, project).updateStatus(opts.key, opts.status, opts.session, opts.title);
+    console.log(`${f.key} → ${f.status}（主 Session：${f.mainSession || "无"}）`);
+  });
+
+program
+  .command("append-session")
+  .description("追加会话记录到 会话记录.md 并登记本地库（等价 MCP append_session）")
+  .requiredOption("--key <key>")
+  .requiredOption("--title <title>")
+  .requiredOption("--content <content>", "Markdown 正文")
+  .requiredOption("--started-at <time>", "开始时间，如 2026-12-08T17:00:00+08:00")
+  .option("--ended-at <time>")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action((opts) => {
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const r = new FeatureService(repos, project).appendSession(opts.key, opts.title, opts.content, opts.startedAt, opts.endedAt ?? null);
+    console.log(`已追加：${r.path}（第 ${r.seq} 条会话）`);
+  });
+
+program
+  .command("record-decision")
+  .description("追加决策记录到 决策记录.md 并登记本地库（等价 MCP record_decision）")
+  .requiredOption("--key <key>")
+  .requiredOption("--title <title>")
+  .requiredOption("--body <body>", "背景/选项/决策与理由/影响/确认依据")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action((opts) => {
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const r = new FeatureService(repos, project).appendDecision(opts.key, opts.title, opts.body);
+    console.log(`已追加：${r.path}（D-${r.seq}）`);
+  });
+
+program
+  .command("lock")
+  .description("功能主处理锁：acquire 获取 / release 释放（--force 强制，需事后说明理由）")
+  .argument("<action>", "acquire 或 release")
+  .requiredOption("--key <key>")
+  .requiredOption("--session <id>")
+  .option("--force", "持有者失联时强制释放")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action((action, opts) => {
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const svc = new FeatureService(repos, project);
+    if (action === "acquire") {
+      const r = svc.acquireLock(opts.key, opts.session);
+      console.log(JSON.stringify(r));
+      process.exit(r.acquired ? 0 : 1);
+    }
+    if (opts.force) {
+      svc.forceReleaseLock(opts.key);
+      console.log(JSON.stringify({ released: true, forced: true }));
+      return;
+    }
+    const released = svc.releaseLock(opts.key, opts.session);
+    console.log(JSON.stringify({ released, forced: false }));
+    process.exit(released ? 0 : 1);
   });
 
 program

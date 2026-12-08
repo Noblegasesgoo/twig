@@ -25,6 +25,8 @@
 
 ## 快速开始
 
+**新仓库接入（AI Agent 自主接入的操作规程见 [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md)，把该文件整段作为提示词发给任意 Agent 即可独立完成接入）：**
+
 ```bash
 npm install
 npm run build        # 产出 dist/（或开发期直接用 npx tsx src/cli.ts）
