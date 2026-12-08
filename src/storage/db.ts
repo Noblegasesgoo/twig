@@ -84,6 +84,12 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (project_id, feature_key)
   );
   `,
+  // v3：分支与依赖排队（新需求子分支规则）
+  `
+  ALTER TABLE features ADD COLUMN task_type TEXT NOT NULL DEFAULT '';
+  ALTER TABLE features ADD COLUMN branch TEXT NOT NULL DEFAULT '';
+  ALTER TABLE features ADD COLUMN depends_on TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 export function openDb(file?: string): Database.Database {

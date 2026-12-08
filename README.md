@@ -6,8 +6,10 @@
 
 1. **无缝接入**：接入一个项目 = 在该仓库执行一次 `devguard init`（写 `.devguard.json` + 补 `AGENTS.md` 入口），Agent 侧零配置改造。
 2. **仓库文件是权威**：六件套档案（功能契约/当前进度/需求与方案/决策记录/会话记录/验收清单）继续随 Git 走，可评审、可离线；devguard 库做版本化、索引与校验，写入一律穿透到文件（追加写，不改历史）。
-3. **可维护、快迭代**：严格分层 `mcp(协议) → services(业务) → storage(SQL) → domain(纯类型)`，SQL 全部集中在 `src/storage/repositories.ts`，模板集中在 `templates/`；新增能力 = 加一个 service 方法 + 注册一个 MCP 工具。
-4. **降级可用**：服务不可用时 Agent 直接读仓库档案文件，恢复后补登记——devguard 是增强，不是硬依赖。
+3. **新需求分支规则 + 全局广播 + 依赖排队**：新需求经 `start_feature` 自动从当前开发分支拉 `feature/<key>` 子分支并加主处理锁；所有 Agent 启动时读集中队列（list_features）即完成广播；`depends_on` 让有先后顺序的任务自动排队，等开发者合并依赖后再拉新子分支开工。
+4. **提交权归开发者**：devguard 与 Agent 只维护暂存区（`git add`），永不 commit/push/合并——提交描述由开发者本人写。
+5. **可维护、快迭代**：严格分层 `mcp(协议) → services(业务) → storage(SQL) → domain(纯类型)`，SQL 全部集中在 `src/storage/repositories.ts`，模板集中在 `templates/`；新增能力 = 加一个 service 方法 + 注册一个 MCP 工具。
+6. **降级可用**：服务不可用时 Agent 直接读仓库档案文件，恢复后补登记——devguard 是增强，不是硬依赖。
 
 ## 快速开始
 
@@ -50,19 +52,22 @@ Claude Code：`.mcp.json`
 }
 ```
 
-### Agent 可用工具（11 个）
+### Agent 可用工具（12 个）
 
 | 工具 | 说明 | 规范对应 |
 | --- | --- | --- |
 | `get_spec` | 获取当前项目生效规范全文（含版本） | 启动检查必读 |
-| `list_features` / `get_feature_state` | 功能清单 / 单功能完整状态（含六件套存在性、未勾验收项、最近会话、**当前锁持有者**） | 启动检查、接续 |
+| `start_feature` | **开工登记（新需求分支规则）**：新需求自动从当前开发分支拉子分支 `feature/<key>` + 主处理锁；`depends_on` 声明依赖，依赖未「已完成」自动排队不拉分支 | §14 |
+| `list_features` / `get_feature_state` | 功能清单 / 单功能完整状态（含**分支、任务类型、依赖与排队状态**、锁持有者）——这就是全局广播，所有 Agent 启动必读 | 启动检查、广播 |
 | `append_session` | 追加会话记录（穿透写仓库文件 + 登记本地库） | 交接 |
 | `record_decision` | 追加决策记录（选项/理由/影响） | 决策记录 |
-| `check_handoff` | 交接自检：规范存在、六件套完整、索引↔目录一致、档案显式暂存、**漂移检测** | §12 自检 |
-| `update_feature_status` | 更新功能状态与主处理 Session | 状态机 |
+| `check_handoff` | 交接自检：规范存在、六件套完整、索引↔目录一致、档案显式暂存、漂移检测 | §12 自检 |
+| `update_feature_status` | 更新功能状态与主处理 Session（开发者合并后由 Agent 置「已完成」） | 状态机 |
 | `sync_files` | 反向同步：人工直接改过档案文件后重建哈希基线 | 防双事实源漂移 |
 | `acquire_lock` / `release_lock` | 功能主处理锁：同一功能同一时刻仅一个 Session，支持 force 兜底 | 多 Session 并发 §11 |
 | `diff_spec` | 规范任意两版本的行级 diff | 规范升级评估 |
+
+> **提交权归开发者**：devguard 与 Agent 全程只执行 `git add`（暂存），**绝不执行 `git commit` / `push` / 合并**——提交描述由开发者本人编写，这是设计约束而非临时约定。
 
 ## 数据存放在哪
 

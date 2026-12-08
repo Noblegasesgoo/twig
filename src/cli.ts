@@ -23,8 +23,11 @@ function writeAgentsEntry(root: string, archiveRoot: string): string {
     "## 开发工作流（devguard）",
     "",
     `本项目的开发约束由本地 devguard 服务托管（数据全部在 ~/.devguard，可迁移）。`,
-    `开始任何修改前：通过 MCP 调用 devguard_get_spec、devguard_get_feature_state 读取规范与功能状态；`,
+    `开始任何修改前：通过 MCP 调用 devguard_get_spec、devguard_list_features 读取规范与全局开发队列（谁在哪条分支开发什么），`,
+    `新需求必须调用 devguard_start_feature 从当前开发分支拉子分支 feature/<key> 并获得主处理锁后再动代码；`,
+    `有依赖顺序的任务经 depends_on 声明，依赖未「已完成」时自动排队，等待开发者合并后再拉新子分支开工。`,
     `交接前：调用 devguard_check_handoff 自检。档案载体为本仓库 ${archiveRoot}/（功能契约/当前进度/需求与方案/决策记录/会话记录/验收清单六件套），与 devguard 双向同步。`,
+    `**git commit / push / 合并永远由开发者本人执行**——Agent 与 devguard 只维护暂存区，不提交。`,
     `服务不可用时降级：直接阅读 ${archiveRoot}/ 下文件并按规范执行，恢复后补登记。`,
     "",
   ].join("\n");

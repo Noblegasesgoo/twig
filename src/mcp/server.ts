@@ -10,6 +10,7 @@ import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
 import { ProjectResolver } from "../services/projectResolver.js";
 import { SyncService } from "../services/syncService.js";
+import { BranchService } from "../services/branchService.js";
 
 function packageVersion(): string {
   try {
@@ -114,6 +115,22 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
         },
       },
       {
+        name: "start_feature",
+        description: "开工登记（新需求分支规则）：任务类型为「新需求」时从当前开发分支拉子分支 feature/<key> 并获得主处理锁；声明 depends_on 的功能在依赖未「已完成」时自动进入排队（不拉分支）。广播机制 = 其他 Agent 启动时经 list_features/get_feature_state 读到本功能的 branch/lock/status。devguard 与 Agent 均不执行 git commit/push，提交永远由开发者本人完成。",
+        inputSchema: {
+          type: "object",
+          properties: {
+            root: { type: "string" },
+            feature_key: { type: "string" },
+            task_type: { type: "string", enum: ["新需求", "延续", "变更", "缺陷", "重构", "验证续作"] },
+            session_id: { type: "string" },
+            title: { type: "string" },
+            depends_on: { type: "array", items: { type: "string" }, description: "本功能依赖的功能 key；任一未「已完成」则排队等待" },
+          },
+          required: ["feature_key", "task_type", "session_id"],
+        },
+      },
+      {
         name: "sync_files",
         description: "反向同步：扫描仓库档案文件建立/更新哈希基线。人工直接改过档案文件后必须调用，否则 check_handoff 会漂移告警。返回扫描统计。",
         inputSchema: {
@@ -164,7 +181,7 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    const args = (req.params.arguments ?? {}) as Record<string, string>;
+    const args = (req.params.arguments ?? {}) as Record<string, any>;
     try {
       const { project } = resolver.resolve(args.root);
       const features = new FeatureService(repos, project);
@@ -191,6 +208,17 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
         case "update_feature_status":
           result = features.updateStatus(args.feature_key, args.status ?? "", args.main_session, args.title);
           break;
+        case "start_feature": {
+          const dependsOn = Array.isArray(args.depends_on) ? (args.depends_on as string[]) : [];
+          result = new BranchService(repos, project).startFeature(
+            args.feature_key,
+            args.task_type ?? "",
+            args.session_id ?? "",
+            args.title,
+            dependsOn,
+          );
+          break;
+        }
         case "sync_files":
           result = new SyncService(repos, project).scan();
           break;

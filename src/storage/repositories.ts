@@ -39,7 +39,11 @@ export class Repositories {
 
   // ---- features ----
 
-  upsertFeature(projectId: number, key: string, patch: Partial<Pick<Feature, "title" | "status" | "mainSession">>): Feature {
+  upsertFeature(
+    projectId: number,
+    key: string,
+    patch: Partial<Pick<Feature, "title" | "status" | "mainSession" | "taskType" | "branch" | "dependsOn">>,
+  ): Feature {
     const existing = this.getFeature(projectId, key);
     if (existing) {
       this.db
@@ -48,14 +52,38 @@ export class Repositories {
              title = COALESCE(?, title),
              status = COALESCE(?, status),
              main_session = COALESCE(?, main_session),
+             task_type = COALESCE(?, task_type),
+             branch = COALESCE(?, branch),
+             depends_on = COALESCE(?, depends_on),
              updated_at = datetime('now', 'localtime')
            WHERE project_id = ? AND key = ?`,
         )
-        .run(patch.title ?? null, patch.status ?? null, patch.mainSession ?? null, projectId, key);
+        .run(
+          patch.title ?? null,
+          patch.status ?? null,
+          patch.mainSession ?? null,
+          patch.taskType ?? null,
+          patch.branch ?? null,
+          patch.dependsOn ? JSON.stringify(patch.dependsOn) : null,
+          projectId,
+          key,
+        );
     } else {
       this.db
-        .prepare(`INSERT INTO features (project_id, key, title, status, main_session) VALUES (?, ?, ?, ?, ?)`)
-        .run(projectId, key, patch.title ?? key, patch.status ?? "待澄清", patch.mainSession ?? "");
+        .prepare(
+          `INSERT INTO features (project_id, key, title, status, main_session, task_type, branch, depends_on)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          projectId,
+          key,
+          patch.title ?? key,
+          patch.status ?? "待澄清",
+          patch.mainSession ?? "",
+          patch.taskType ?? "",
+          patch.branch ?? "",
+          JSON.stringify(patch.dependsOn ?? []),
+        );
     }
     return this.getFeature(projectId, key)!;
   }
@@ -235,6 +263,12 @@ function mapProject(row: Record<string, unknown>): Project {
 }
 
 function mapFeature(row: Record<string, unknown>): Feature {
+  let dependsOn: string[] = [];
+  try {
+    dependsOn = JSON.parse((row.depends_on as string) || "[]") as string[];
+  } catch {
+    dependsOn = [];
+  }
   return {
     id: row.id as number,
     projectId: row.project_id as number,
@@ -242,6 +276,9 @@ function mapFeature(row: Record<string, unknown>): Feature {
     title: row.title as string,
     status: row.status as string,
     mainSession: row.main_session as string,
+    taskType: (row.task_type as string) ?? "",
+    branch: (row.branch as string) ?? "",
+    dependsOn,
     updatedAt: row.updated_at as string,
   };
 }

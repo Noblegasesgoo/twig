@@ -2,6 +2,7 @@ import type { Project } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
+import { BranchService } from "./branchService.js";
 
 /** 功能状态聚合：磁盘档案 + db 元数据 → agent 一眼可读的状态视图。 */
 export class FeatureService {
@@ -16,7 +17,10 @@ export class FeatureService {
 
   listFeatures() {
     const archive = new ArchiveService(this.project);
-    const keys = [...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex()])].sort();
+    const dbKeys = this.repos.listFeatures(this.project.id).map((f) => f.key);
+    const keys = [
+      ...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex(), ...dbKeys]),
+    ].sort();
     return keys.map((key) => this.getState(key));
   }
 
@@ -25,10 +29,16 @@ export class FeatureService {
     const meta = this.repos.getFeature(this.project.id, key);
     const onDisk = archive.listFeatureKeysOnDisk().includes(key);
     const lock = this.repos.getLock(this.project.id, key);
+    const blockedBy = new BranchService(this.repos, this.project).blockedBy(key);
+    const status = blockedBy.length > 0 ? "排队中" : (meta?.status ?? (onDisk ? "待澄清" : "未建档"));
     return {
       key,
       title: meta?.title ?? "",
-      status: meta?.status ?? (onDisk ? "待澄清" : "未建档"),
+      status,
+      taskType: meta?.taskType ?? "",
+      branch: meta?.branch ?? "",
+      dependsOn: meta?.dependsOn ?? [],
+      blockedBy,
       mainSession: meta?.mainSession ?? "",
       onDisk,
       lock: lock ? { sessionId: lock.sessionId, acquiredAt: lock.acquiredAt } : null,

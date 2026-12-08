@@ -1,0 +1,109 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openMemoryDb } from "../src/storage/db.js";
+import { Repositories } from "../src/storage/repositories.js";
+import { BranchService } from "../src/services/branchService.js";
+import { FeatureService } from "../src/services/featureService.js";
+
+let root: string;
+let repos: Repositories;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "devguard-branch-"));
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["-C", root, "config", "user.email", "test@devguard.local"]);
+  execFileSync("git", ["-C", root, "config", "user.name", "test"]);
+  execFileSync("git", ["-C", root, "commit", "-q", "--allow-empty", "-m", "init"]);
+  repos = new Repositories(openMemoryDb());
+  repos.upsertProject("demo", root, "doc/development", "doc/development/spec.md");
+  mkdirSync(join(root, "doc/development"), { recursive: true });
+  writeFileSync(join(root, "doc/development/spec.md"), "# spec\n");
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function project() {
+  return repos.getProjectByRoot(root)!;
+}
+
+function currentBranch(): string {
+  return execFileSync("git", ["-C", root, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim();
+}
+
+/** 测试仓库的开发分支名（git init 默认 master/main 因环境而异） */
+function devBranch(): string {
+  return "master";
+}
+
+describe("BranchService 新需求子分支规则", () => {
+  it("新需求：从当前开发分支拉 feature/<key> 子分支并加锁", () => {
+    const svc = new BranchService(repos, project());
+    const r = svc.startFeature("user-export", "新需求", "S-1", "用户导出");
+    expect(r.queued).toBe(false);
+    expect(r.branch).toBe("feature/user-export");
+    expect(currentBranch()).toBe("feature/user-export");
+    expect(svc.currentBranch()).toBe("feature/user-export");
+    const meta = repos.getFeature(project().id, "user-export")!;
+    expect(meta.status).toBe("开发中");
+    expect(meta.taskType).toBe("新需求");
+    expect(meta.branch).toBe("feature/user-export");
+  });
+
+  it("非新需求类型：复用当前分支，不新建分支", () => {
+    const svc = new BranchService(repos, project());
+    const before = currentBranch();
+    const r = svc.startFeature("hotfix-x", "缺陷", "S-2");
+    expect(r.branch).toBe(before);
+    expect(currentBranch()).toBe(before);
+  });
+
+  it("依赖未完成的其他需求：排队，不拉分支、不改分支", () => {
+    const svc = new BranchService(repos, project());
+    svc.startFeature("feat-a", "新需求", "S-1");
+    execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]); // 模拟回到开发分支处理别的任务
+    const r = svc.startFeature("feat-b", "新需求", "S-2", undefined, ["feat-a"]);
+    expect(r.queued).toBe(true);
+    expect(r.blockers).toEqual(["feat-a"]);
+    expect(r.branch).toBeNull();
+    expect(currentBranch()).toBe(devBranch()); // 没切分支
+    expect(repos.getFeature(project().id, "feat-b")!.status).toBe("排队中");
+  });
+
+  it("依赖置「已完成」后重新 start_feature：解除排队并拉新子分支", () => {
+    const svc = new BranchService(repos, project());
+    svc.startFeature("feat-a", "新需求", "S-1");
+    execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
+    expect(svc.startFeature("feat-b", "新需求", "S-2", undefined, ["feat-a"]).queued).toBe(true);
+    repos.upsertFeature(project().id, "feat-a", { status: "已完成" });
+    execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
+    const r = svc.startFeature("feat-b", "新需求", "S-2", undefined, ["feat-a"]);
+    expect(r.queued).toBe(false);
+    expect(r.branch).toBe("feature/feat-b");
+    expect(currentBranch()).toBe("feature/feat-b");
+  });
+
+  it("状态视图：branch/blockedBy/排队中对其他 Agent 可见（广播）", () => {
+    const svc = new BranchService(repos, project());
+    svc.startFeature("feat-a", "新需求", "S-1");
+    execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
+    svc.startFeature("feat-b", "新需求", "S-2", undefined, ["feat-a"]);
+    const state = new FeatureService(repos, project()).getState("feat-b");
+    expect(state.status).toBe("排队中");
+    expect(state.blockedBy).toEqual(["feat-a"]);
+    const a = new FeatureService(repos, project()).getState("feat-a");
+    expect(a.branch).toBe("feature/feat-a");
+    expect(a.lock?.sessionId).toBe("S-1");
+  });
+
+  it("startFeature 全程不产生 commit（提交权归开发者）", () => {
+    const headBefore = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    new BranchService(repos, project()).startFeature("feat-c", "新需求", "S-3");
+    const headAfter = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    expect(headAfter).toBe(headBefore);
+  });
+});
