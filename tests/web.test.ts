@@ -71,6 +71,39 @@ describe("Web 看板 API", () => {
     expect(typeof data.runs[0].errors).toBe("number");
   });
 
+  it("档案文件浏览与编辑：列表/读取/保存往返/路径穿越防护/基线刷新", async () => {
+    const p = repos.getProjectByRoot(root)!;
+    const features = new FeatureService(repos, p);
+    features.appendSession("feat-files", "会话", "内容", "2026-12-08T16:00:00+08:00", null);
+
+    // 列表
+    const list = await (await fetch(`${base}/api/files/${encodeURIComponent("web-demo")}`)).json();
+    expect(list.files.length).toBeGreaterThan(0);
+    expect(list.files.some((f: string) => f.includes("会话记录.md"))).toBe(true);
+
+    // 读取
+    const target = list.files.find((f: string) => f.includes("会话记录.md"));
+    const got = await (await fetch(`${base}/api/file/${encodeURIComponent("web-demo")}?path=${encodeURIComponent(target)}`)).json();
+    expect(got.content).toContain("feat-files");
+
+    // 保存往返 + 基线刷新（不产生漂移）
+    const newContent = got.content + "\n看板编辑追加行\n";
+    const put = await fetch(`${base}/api/file/${encodeURIComponent("web-demo")}?path=${encodeURIComponent(target)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: target, content: newContent }),
+    });
+    expect(put.status).toBe(200);
+    const reread = await (await fetch(`${base}/api/file/${encodeURIComponent("web-demo")}?path=${encodeURIComponent(target)}`)).json();
+    expect(reread.content).toContain("看板编辑追加行");
+
+    // 路径穿越与非 .md 拒绝
+    for (const bad of ["../outside.md", "package.json", "doc/development/../开发索引.md".replace("开发索引.md", "x.txt"), "/etc/passwd"]) {
+      const res = await fetch(`${base}/api/file/${encodeURIComponent("web-demo")}?path=${encodeURIComponent(bad)}`);
+      expect(res.status, `应拒绝 ${bad}`).toBe(400);
+    }
+  });
+
   it("未知路由 404、未知项目 404", async () => {
     expect((await fetch(`${base}/api/nope`)).status).toBe(404);
     expect((await fetch(`${base}/api/handoff/nope`, { method: "POST" })).status).toBe(404);

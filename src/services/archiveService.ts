@@ -1,6 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { SIX_FILES, type Project, type SixFile } from "../domain/types.js";
 import { loadTemplate, render } from "./specService.js";
 
@@ -70,6 +70,49 @@ export class ArchiveService {
         "",
       ].join("\n"),
     );
+  }
+
+  /** 列出 archiveRoot 下全部 .md（相对仓库根路径，排序）。供看板文件浏览器与同步共用。 */
+  listArchiveFiles(): string[] {
+    const out: string[] = [];
+    const walk = (d: string) => {
+      if (!existsSync(d)) return;
+      for (const name of readdirSync(d)) {
+        const p = join(d, name);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (name.endsWith(".md")) out.push(relative(this.root, p));
+      }
+    };
+    walk(this.archiveDir);
+    return out.sort();
+  }
+
+  /** 读取档案文件（含路径穿越防护）；返回 null 表示非法路径或不存在。 */
+  readArchiveFile(rel: string): string | null {
+    const abs = this.resolveSafe(rel);
+    if (!abs || !existsSync(abs)) return null;
+    return readFileSync(abs, "utf8");
+  }
+
+  /** 原子写入档案文件（tmp + rename），返回绝对路径；非法路径抛错。 */
+  writeArchiveFile(rel: string, content: string): string {
+    const abs = this.resolveSafe(rel);
+    if (!abs) throw new Error(`非法路径（只允许 ${this.project.archiveRoot} 内的 .md 文件）：${rel}`);
+    if (Buffer.byteLength(content, "utf8") > 1024 * 1024) throw new Error("文件超过 1MB，拒绝写入");
+    const tmp = `${abs}.devguard-tmp`;
+    writeFileSync(tmp, content, "utf8");
+    renameSync(tmp, abs);
+    this.gitAdd([abs]);
+    return abs;
+  }
+
+  /** 路径安全解析：必须位于 archiveDir 内且为 .md。 */
+  private resolveSafe(rel: string): string | null {
+    const abs = resolve(this.root, rel);
+    const rootWithSep = this.archiveDir.endsWith("/") ? this.archiveDir : this.archiveDir + "/";
+    if (!abs.startsWith(rootWithSep)) return null;
+    if (!abs.endsWith(".md")) return null;
+    return abs;
   }
 
   /** 从开发索引行解析功能的「当前状态」列（db 无记录时的回退来源）。 */

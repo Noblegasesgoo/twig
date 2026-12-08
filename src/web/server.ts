@@ -1,4 +1,4 @@
-import { createServer, type Server as HttpServer } from "node:http";
+import { createServer, type Server as HttpServer, type IncomingMessage } from "node:http";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { SpecService } from "../services/specService.js";
 import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
 import { SyncService } from "../services/syncService.js";
+import { ArchiveService } from "../services/archiveService.js";
 
 /**
  * Web 可视化层：只读看板 + 两个动作接口（自检/同步）。
@@ -33,6 +34,24 @@ function json(res: import("node:http").ServerResponse, status: number, body: unk
   res.end(JSON.stringify(body));
 }
 
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > 2 * 1024 * 1024) {
+        reject(new Error("请求体超过 2MB"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
 export interface WebServerHandle {
   port: number;
   host: string;
@@ -40,7 +59,7 @@ export interface WebServerHandle {
 }
 
 export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"): Promise<WebServerHandle> {
-  const server: HttpServer = createServer((req, res) => {
+  const server: HttpServer = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${host}`);
     const route = (req.method ?? "GET") + " " + url.pathname;
 
@@ -102,6 +121,46 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
           });
         json(res, 200, { project: p.name, runs });
         return;
+      }
+
+      // ---- 档案文件浏览与编辑（仅 archiveRoot 内 .md，路径穿越防护在 ArchiveService） ----
+      const filesMatch = url.pathname.match(/^\/api\/files\/(.+)$/);
+      if (route.startsWith("GET ") && filesMatch) {
+        const p = repos.getProjectByName(decodeURIComponent(filesMatch[1]));
+        if (!p) return json(res, 404, { error: "项目未找到" });
+        json(res, 200, { project: p.name, files: new ArchiveService(p).listArchiveFiles() });
+        return;
+      }
+
+      const fileMatch = url.pathname.match(/^\/api\/file\/(.+)$/);
+      if (fileMatch) {
+        const p = repos.getProjectByName(decodeURIComponent(fileMatch[1]));
+        if (!p) return json(res, 404, { error: "项目未找到" });
+        const archive = new ArchiveService(p);
+        const rel = url.searchParams.get("path") ?? "";
+        if (req.method === "GET") {
+          const content = archive.readArchiveFile(rel);
+          if (content === null) return json(res, 400, { error: "文件不存在或路径非法" });
+          json(res, 200, { path: rel, content });
+          return;
+        }
+        if (req.method === "PUT") {
+          const body = await readBody(req);
+          let payload: { path?: string; content?: string };
+          try {
+            payload = JSON.parse(body) as { path?: string; content?: string };
+          } catch {
+            return json(res, 400, { error: "请求体不是合法 JSON" });
+          }
+          try {
+            const abs = archive.writeArchiveFile(payload.path ?? rel, payload.content ?? "");
+            new SyncService(repos, p).recordFile(abs); // 经 devguard 写入即刷新基线，不产生漂移
+            json(res, 200, { ok: true, path: payload.path ?? rel });
+          } catch (e) {
+            json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+          }
+          return;
+        }
       }
 
       json(res, 404, { error: "not found", route });
