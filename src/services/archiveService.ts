@@ -1,0 +1,192 @@
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join, relative } from "node:path";
+import { SIX_FILES, type Project, type SixFile } from "../domain/types.js";
+import { loadTemplate, render } from "./specService.js";
+
+/**
+ * 档案服务：仓库内的六件套文件是交接权威载体；
+ * 本服务负责"从模板初始化"和"写入穿透"（写文件 + 留 db 记录由调用方完成）。
+ */
+export class ArchiveService {
+  constructor(private project: Project) {}
+
+  get root(): string {
+    return this.project.rootPath;
+  }
+
+  get archiveDir(): string {
+    return join(this.root, this.project.archiveRoot);
+  }
+
+  get featuresDir(): string {
+    return join(this.archiveDir, "features");
+  }
+
+  get indexFile(): string {
+    return join(this.archiveDir, "开发索引.md");
+  }
+
+  get specPath(): string {
+    return join(this.root, this.project.specFile);
+  }
+
+  featureDir(key: string): string {
+    return join(this.featuresDir, key);
+  }
+
+  /** 初始化功能目录（若不存在），返回实际创建的文件列表。已有文件一律保留。 */
+  initFeature(key: string, title: string): { created: string[]; dir: string } {
+    const dir = this.featureDir(key);
+    const created: string[] = [];
+    mkdirSync(dir, { recursive: true });
+    const vars = { feature_key: key, feature_name: title || key };
+    for (const name of SIX_FILES) {
+      const target = join(dir, name);
+      if (existsSync(target)) continue;
+      writeFileSync(target, render(loadTemplate(`archive/${name}`), vars));
+      created.push(target);
+    }
+    this.ensureIndexRow(key, title);
+    if (created.length > 0 || existsSync(this.indexFile)) this.gitAdd([...created, this.indexFile]);
+    return { created, dir };
+  }
+
+  /** 若开发索引不存在则创建空模板（不含任何功能行）。 */
+  ensureIndex(): void {
+    if (existsSync(this.indexFile)) return;
+    mkdirSync(this.archiveDir, { recursive: true });
+    writeFileSync(
+      this.indexFile,
+      [
+        "# 开发索引",
+        "",
+        "| 功能标识 | 功能目录 | 当前状态 | 主处理 Session | 最近更新时间 | 关联功能 | 下一步／阻塞 |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        "",
+        "## 已归档功能",
+        "",
+        "<暂无>",
+        "",
+      ].join("\n"),
+    );
+  }
+
+  /** 若索引中无该功能行则追加（幂等）。 */
+  ensureIndexRow(key: string, title: string): void {
+    if (!existsSync(this.archiveDir)) mkdirSync(this.archiveDir, { recursive: true });
+    const line = `| ${key}${title ? `（${title}）` : ""} | features/${key}/ | 待澄清 | 无 | ${new Date().toISOString()} | 无 | 待澄清 |`;
+    if (existsSync(this.indexFile)) {
+      const content = readFileSync(this.indexFile, "utf8");
+      if (content.includes(`features/${key}/`)) return;
+      // 插在表头后第一个数据行之前
+      const lines = content.split("\n");
+      const headerIdx = lines.findIndex((l) => l.startsWith("| ---"));
+      if (headerIdx >= 0) {
+        lines.splice(headerIdx + 1, 0, line);
+        writeFileSync(this.indexFile, lines.join("\n"));
+      } else {
+        appendFileSync(this.indexFile, `\n${line}\n`);
+      }
+    } else {
+      writeFileSync(
+        this.indexFile,
+        [
+          "# 开发索引",
+          "",
+          "| 功能标识 | 功能目录 | 当前状态 | 主处理 Session | 最近更新时间 | 关联功能 | 下一步／阻塞 |",
+          "| --- | --- | --- | --- | --- | --- | --- |",
+          line,
+          "",
+          "## 已归档功能",
+          "",
+          "<暂无>",
+          "",
+        ].join("\n"),
+      );
+    }
+  }
+
+  appendToFile(key: string, file: SixFile, markdown: string): string {
+    const target = join(this.featureDir(key), file);
+    if (!existsSync(target)) {
+      mkdirSync(this.featureDir(key), { recursive: true });
+      writeFileSync(target, render(loadTemplate(`archive/${file}`), { feature_key: key, feature_name: key }));
+    }
+    const text = markdown.startsWith("\n") || markdown.startsWith("#") ? markdown : `\n${markdown}`;
+    appendFileSync(target, `${text.endsWith("\n") ? text : text + "\n"}`);
+    this.gitAdd([target]);
+    return target;
+  }
+
+  sixFileStatus(key: string): Record<SixFile, boolean> {
+    const result = {} as Record<SixFile, boolean>;
+    for (const name of SIX_FILES) result[name] = existsSync(join(this.featureDir(key), name));
+    return result;
+  }
+
+  listFeatureKeysOnDisk(): string[] {
+    if (!existsSync(this.featuresDir)) return [];
+    return readdirSync(this.featuresDir)
+      .filter((d) => statSync(join(this.featuresDir, d)).isDirectory())
+      .sort();
+  }
+
+  /** 解析开发索引中登记的 feature key（取"功能目录"列的 features/<key>/）。 */
+  listFeatureKeysInIndex(): string[] {
+    if (!existsSync(this.indexFile)) return [];
+    const content = readFileSync(this.indexFile, "utf8");
+    const matches = content.matchAll(/features\/([A-Za-z0-9_-]+)\//g);
+    return [...new Set([...matches].map((m) => m[1]))].sort();
+  }
+
+  checklistUnchecked(key: string): string[] {
+    const target = join(this.featureDir(key), "验收清单.md");
+    if (!existsSync(target)) return [];
+    return readFileSync(target, "utf8")
+      .split("\n")
+      .filter((l) => l.trimStart().startsWith("- [ ]"))
+      .map((l) => l.trim());
+  }
+
+  /** 尽力把文件加入 Git 暂存区；非 Git 仓库或失败时静默跳过（由 handoff 检查报告）。 */
+  gitAdd(paths: string[]): void {
+    try {
+      const rels = paths.map((p) => relative(this.root, p)).filter((r) => !r.startsWith(".."));
+      if (rels.length === 0) return;
+      execFileSync("git", ["-C", this.root, "add", "-f", "--", ...rels], { stdio: "ignore" });
+    } catch {
+      // 非 Git 环境或忽略规则冲突，交由 check_handoff 提示
+    }
+  }
+
+  /** 返回档案目录内 .md 未暂存改动的列表（git status --porcelain 简析）。 */
+  unstagedMarkdown(): string[] {
+    try {
+      const out = execFileSync(
+        "git",
+        [
+          "-c", "core.quotePath=false",
+          "-C", this.root,
+          "status", "--porcelain", "--untracked-files=all", "--", this.project.archiveRoot,
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      );
+      return out
+        .split("\n")
+        .filter((l) => /\.md$/.test(l) && /^( M|MM|\?\?)/.test(l))
+        .map((l) => l.slice(3).trim().replace(/^"|"$/g, ""));
+    } catch {
+      return [];
+    }
+  }
+
+  isGitRepo(): boolean {
+    try {
+      execFileSync("git", ["-C", this.root, "rev-parse", "--git-dir"], { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}

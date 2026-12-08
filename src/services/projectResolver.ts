@@ -1,0 +1,39 @@
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { Project, ProjectFile } from "../domain/types.js";
+import type { Repositories } from "../storage/repositories.js";
+
+/** 项目解析：优先显式 root 参数，否则用 cwd 在已登记项目中做最长前缀匹配。
+ *  路径统一 realpath，避免 macOS /var → /private/var 符号链接导致匹配失败。 */
+export class ProjectResolver {
+  constructor(private repos: Repositories) {}
+
+  resolve(rootParam?: string): { project: Project; file: ProjectFile } {
+    const cwd = realpathSync(resolve(rootParam ?? process.cwd()));
+    const candidates = this.repos
+      .listProjects()
+      .filter((p) => cwd === p.rootPath || cwd.startsWith(p.rootPath + "/"))
+      .sort((a, b) => b.rootPath.length - a.rootPath.length);
+    const project = candidates[0];
+    if (!project) {
+      throw new Error(
+        `当前目录未登记任何 devguard 项目（cwd=${cwd}）。请在目标仓库根目录执行：devguard init`,
+      );
+    }
+    const filePath = join(project.rootPath, ".devguard.json");
+    let file: ProjectFile = {
+      name: project.name,
+      archiveRoot: project.archiveRoot,
+      specFile: project.specFile,
+    };
+    if (existsSync(filePath)) {
+      file = { ...file, ...(JSON.parse(readFileSync(filePath, "utf8")) as Partial<ProjectFile>) };
+    }
+    return { project, file };
+  }
+
+  /** 登记（或更新）一个项目，返回 project。 */
+  register(rootPath: string, file: ProjectFile): Project {
+    return this.repos.upsertProject(file.name, realpathSync(resolve(rootPath)), file.archiveRoot, file.specFile);
+  }
+}

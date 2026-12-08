@@ -1,0 +1,179 @@
+import type Database from "better-sqlite3";
+import type { DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
+
+/** 数据访问层：所有 SQL 集中在这里，服务层不直接写 SQL。 */
+export class Repositories {
+  constructor(private db: Database.Database) {}
+
+  // ---- projects ----
+
+  upsertProject(name: string, rootPath: string, archiveRoot: string, specFile: string): Project {
+    this.db
+      .prepare(
+        `INSERT INTO projects (name, root_path, archive_root, spec_file)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(root_path) DO UPDATE SET
+           name = excluded.name, archive_root = excluded.archive_root, spec_file = excluded.spec_file`,
+      )
+      .run(name, rootPath, archiveRoot, specFile);
+    return this.getProjectByRoot(rootPath)!;
+  }
+
+  getProjectByRoot(rootPath: string): Project | undefined {
+    const row = this.db.prepare(`SELECT * FROM projects WHERE root_path = ?`).get(rootPath) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapProject(row) : undefined;
+  }
+
+  getProjectByName(name: string): Project | undefined {
+    const row = this.db.prepare(`SELECT * FROM projects WHERE name = ?`).get(name) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapProject(row) : undefined;
+  }
+
+  listProjects(): Project[] {
+    return (this.db.prepare(`SELECT * FROM projects ORDER BY id`).all() as Record<string, unknown>[]).map(mapProject);
+  }
+
+  // ---- features ----
+
+  upsertFeature(projectId: number, key: string, patch: Partial<Pick<Feature, "title" | "status" | "mainSession">>): Feature {
+    const existing = this.getFeature(projectId, key);
+    if (existing) {
+      this.db
+        .prepare(
+          `UPDATE features SET
+             title = COALESCE(?, title),
+             status = COALESCE(?, status),
+             main_session = COALESCE(?, main_session),
+             updated_at = datetime('now', 'localtime')
+           WHERE project_id = ? AND key = ?`,
+        )
+        .run(patch.title ?? null, patch.status ?? null, patch.mainSession ?? null, projectId, key);
+    } else {
+      this.db
+        .prepare(`INSERT INTO features (project_id, key, title, status, main_session) VALUES (?, ?, ?, ?, ?)`)
+        .run(projectId, key, patch.title ?? key, patch.status ?? "待澄清", patch.mainSession ?? "");
+    }
+    return this.getFeature(projectId, key)!;
+  }
+
+  getFeature(projectId: number, key: string): Feature | undefined {
+    const row = this.db.prepare(`SELECT * FROM features WHERE project_id = ? AND key = ?`).get(projectId, key) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapFeature(row) : undefined;
+  }
+
+  listFeatures(projectId: number): Feature[] {
+    return (
+      this.db.prepare(`SELECT * FROM features WHERE project_id = ? ORDER BY updated_at DESC`).all(projectId) as
+      Record<string, unknown>[]
+    ).map(mapFeature);
+  }
+
+  // ---- sessions ----
+
+  nextSessionSeq(projectId: number, featureKey: string): number {
+    const row = this.db
+      .prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM sessions WHERE project_id = ? AND feature_key = ?`)
+      .get(projectId, featureKey) as { seq: number };
+    return row.seq;
+  }
+
+  appendSession(projectId: number, featureKey: string, seq: number, title: string, content: string, startedAt: string, endedAt: string | null): SessionEntry {
+    this.db
+      .prepare(
+        `INSERT INTO sessions (project_id, feature_key, seq, title, content, started_at, ended_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(projectId, featureKey, seq, title, content, startedAt, endedAt);
+    return this.db
+      .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
+      .get(projectId, featureKey, seq) as unknown as SessionEntry;
+  }
+
+  listSessions(projectId: number, featureKey: string): SessionEntry[] {
+    return this.db
+      .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? ORDER BY seq`)
+      .all(projectId, featureKey) as unknown as SessionEntry[];
+  }
+
+  latestSession(projectId: number, featureKey: string): SessionEntry | undefined {
+    return this.db
+      .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? ORDER BY seq DESC LIMIT 1`)
+      .get(projectId, featureKey) as unknown as SessionEntry | undefined;
+  }
+
+  // ---- decisions ----
+
+  nextDecisionSeq(projectId: number, featureKey: string): number {
+    const row = this.db
+      .prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM decisions WHERE project_id = ? AND feature_key = ?`)
+      .get(projectId, featureKey) as { seq: number };
+    return row.seq;
+  }
+
+  appendDecision(projectId: number, featureKey: string, seq: number, title: string, body: string): DecisionEntry {
+    this.db
+      .prepare(`INSERT INTO decisions (project_id, feature_key, seq, title, body) VALUES (?, ?, ?, ?, ?)`)
+      .run(projectId, featureKey, seq, title, body);
+    return this.db
+      .prepare(`SELECT * FROM decisions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
+      .get(projectId, featureKey, seq) as unknown as DecisionEntry;
+  }
+
+  listDecisions(projectId: number, featureKey: string): DecisionEntry[] {
+    return this.db
+      .prepare(`SELECT * FROM decisions WHERE project_id = ? AND feature_key = ? ORDER BY seq`)
+      .all(projectId, featureKey) as unknown as DecisionEntry[];
+  }
+
+  // ---- specs ----
+
+  saveSpec(projectId: number, version: string, content: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO spec_versions (project_id, version, content) VALUES (?, ?, ?)
+         ON CONFLICT(project_id, version) DO UPDATE SET content = excluded.content`,
+      )
+      .run(projectId, version, content);
+  }
+
+  latestSpec(projectId: number): SpecVersion | undefined {
+    return this.db
+      .prepare(`SELECT * FROM spec_versions WHERE project_id = ? ORDER BY id DESC LIMIT 1`)
+      .get(projectId) as unknown as SpecVersion | undefined;
+  }
+
+  // ---- handoff runs ----
+
+  recordHandoff(projectId: number, ok: boolean, report: string): void {
+    this.db.prepare(`INSERT INTO handoff_runs (project_id, ok, report) VALUES (?, ?, ?)`).run(projectId, ok ? 1 : 0, report);
+  }
+}
+
+function mapProject(row: Record<string, unknown>): Project {
+  return {
+    id: row.id as number,
+    name: row.name as string,
+    rootPath: row.root_path as string,
+    archiveRoot: row.archive_root as string,
+    specFile: row.spec_file as string,
+    createdAt: row.created_at as string,
+  };
+}
+
+function mapFeature(row: Record<string, unknown>): Feature {
+  return {
+    id: row.id as number,
+    projectId: row.project_id as number,
+    key: row.key as string,
+    title: row.title as string,
+    status: row.status as string,
+    mainSession: row.main_session as string,
+    updatedAt: row.updated_at as string,
+  };
+}
