@@ -195,6 +195,13 @@ export class Repositories {
     this.db.prepare(`INSERT INTO handoff_runs (project_id, ok, report) VALUES (?, ?, ?)`).run(projectId, ok ? 1 : 0, report);
   }
 
+  listHandoffRuns(projectId: number, limit = 50): { ok: number; report: string; createdAt: string }[] {
+    const rows = this.db
+      .prepare(`SELECT ok, report, created_at FROM handoff_runs WHERE project_id = ? ORDER BY id DESC LIMIT ?`)
+      .all(projectId, limit) as { ok: number; report: string; created_at: string }[];
+    return rows.map((r) => ({ ok: r.ok, report: r.report, createdAt: r.created_at }));
+  }
+
   // ---- file sync（反向同步基线） ----
 
   upsertFileHash(projectId: number, path: string, hash: string): void {

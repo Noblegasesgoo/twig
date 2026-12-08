@@ -1,10 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
 import { FeatureService } from "../src/services/featureService.js";
+import { HandoffService } from "../src/services/handoffService.js";
 import { startWebServer, type WebServerHandle } from "../src/web/server.js";
 
 let root: string;
@@ -51,6 +53,22 @@ describe("Web 看板 API", () => {
     const r = await (await fetch(`${base}/api/handoff/${encodeURIComponent("web-demo")}`, { method: "POST" })).json();
     expect(r.ok).toBe(false);
     expect(r.errors).toBeGreaterThan(0);
+  });
+
+  it("GET /api/handoff-history 返回时间正序的历史记录", async () => {
+    const p = repos.getProjectByRoot(root)!;
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    new HandoffService(repos, p).check(); // 缺档案 → 失败 1 次
+    mkdirSync(join(root, "doc/development"), { recursive: true });
+    writeFileSync(join(root, "doc/development/spec.md"), "# spec\n");
+    writeFileSync(join(root, "doc/development/开发索引.md"), "# 开发索引\n");
+    execFileSync("git", ["-C", root, "add", "-A"]);
+    new HandoffService(repos, p).check(); // 齐套 → 通过 1 次
+    const data = await (await fetch(`${base}/api/handoff-history/${encodeURIComponent("web-demo")}`)).json();
+    expect(data.runs).toHaveLength(2);
+    expect(data.runs[0].ok).toBe(false);
+    expect(data.runs[1].ok).toBe(true);
+    expect(typeof data.runs[0].errors).toBe("number");
   });
 
   it("未知路由 404、未知项目 404", async () => {

@@ -80,6 +80,30 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
         return;
       }
 
+      const historyMatch = url.pathname.match(/^\/api\/handoff-history\/(.+)$/);
+      if (route.startsWith("GET ") && historyMatch) {
+        const p = repos.getProjectByName(decodeURIComponent(historyMatch[1]));
+        if (!p) return json(res, 404, { error: "项目未找到" });
+        const limit = Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200);
+        const runs = repos
+          .listHandoffRuns(p.id, limit)
+          .reverse() // 时间正序，便于趋势图从左到右绘制
+          .map((r) => {
+            let errors = 0;
+            let warnings = 0;
+            try {
+              const parsed = JSON.parse(r.report) as { errors?: number; warnings?: number };
+              errors = parsed.errors ?? 0;
+              warnings = parsed.warnings ?? 0;
+            } catch {
+              // 忽略历史报告解析失败
+            }
+            return { ok: r.ok === 1, errors, warnings, createdAt: r.createdAt };
+          });
+        json(res, 200, { project: p.name, runs });
+        return;
+      }
+
       json(res, 404, { error: "not found", route });
     } catch (e) {
       json(res, 500, { error: e instanceof Error ? e.message : String(e) });
