@@ -14,6 +14,28 @@
 
 ![档案文件](docs/images/dashboard-files.png)
 
+## 桌面应用
+
+devguard 同时是一个桌面应用（Electron 壳，复用同一套 web 看板）。
+
+**直接下载（macOS，GitHub Release）**：
+
+| 架构 | 下载 |
+| --- | --- |
+| Apple Silicon（M 系列） | [devguard-0.9.1-arm64-mac.zip](https://github.com/Noblegasesgoo/devguard/releases/latest/download/devguard-0.9.1-arm64-mac.zip) |
+| Intel | [devguard-0.9.1-x64-mac.zip](https://github.com/Noblegasesgoo/devguard/releases/latest/download/devguard-0.9.1-x64-mac.zip) |
+
+下载解压后把 `devguard.app` 拖进「应用程序」。首次打开如被 Gatekeeper 拦截（未签名应用）：右键 app → 打开 → 打开，或执行 `xattr -dr com.apple.quarantine /Applications/devguard.app`。
+
+**源码运行**：
+
+```bash
+npm run desktop        # 直接以桌面窗口打开（自动启动/复用本地服务）
+npm run dist:mac       # 打包出未签名的 devguard.app（release/）
+```
+
+特点：主进程只做生命周期管理（启动 devguard 服务、开窗口、退出时回收子进程），业务全在服务内；用 `ELECTRON_RUN_AS_NODE` 让 electron 二进制充当 node 跑 CLI，**不依赖系统安装 Node**；单实例锁（重复打开聚焦已有窗口）；8577 已有服务在跑时自动复用。electron/electron-builder 均为可选依赖，安装失败不影响 CLI/MCP 核心功能。
+
 ## 设计原则
 
 1. **无缝接入**：接入一个项目 = 在该仓库执行一次 `devguard init`（写 `.devguard.json` + 补 `AGENTS.md` 入口），Agent 侧零配置改造。
