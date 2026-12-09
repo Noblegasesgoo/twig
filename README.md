@@ -47,8 +47,8 @@ devguard 同时是一个桌面应用（Electron 壳，复用同一套 web 看板
 
 | 架构 | 下载 |
 | --- | --- |
-| Apple Silicon（M 系列） | [devguard-0.9.1-arm64-mac.zip](https://github.com/Noblegasesgoo/devguard/releases/latest/download/devguard-0.9.1-arm64-mac.zip) |
-| Intel | [devguard-0.9.1-x64-mac.zip](https://github.com/Noblegasesgoo/devguard/releases/latest/download/devguard-0.9.1-x64-mac.zip) |
+| Apple Silicon（M 系列） | [devguard-0.9.2-arm64-mac.zip](https://github.com/Noblegasesgoo/devguard/releases/latest/download/devguard-0.9.2-arm64-mac.zip) |
+| Intel | [devguard-0.9.2-x64-mac.zip](https://github.com/Noblegasesgoo/devguard/releases/latest/download/devguard-0.9.2-x64-mac.zip) |
 
 下载解压后把 `devguard.app` 拖进「应用程序」。首次打开如被 Gatekeeper 拦截（未签名应用）：右键 app → 打开 → 打开，或执行 `xattr -dr com.apple.quarantine /Applications/devguard.app`。
 
