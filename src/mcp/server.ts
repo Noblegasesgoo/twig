@@ -29,6 +29,11 @@ function packageVersion(): string {
  * 设计原则：只读为主、写操作全部"穿透到仓库文件"；返回结构化 JSON 文本。
  */
 export async function startMcpServer(repos: Repositories): Promise<void> {
+  await createMcpServer(repos).connect(new StdioServerTransport());
+}
+
+/** 组装 Server（不含传输层），便于测试用内存传输直连。 */
+export function createMcpServer(repos: Repositories): Server {
   const server = new Server({ name: "devguard", version: packageVersion() }, { capabilities: { tools: {} } });
   const resolver = new ProjectResolver(repos);
 
@@ -228,12 +233,14 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
         case "acquire_lock":
           result = features.acquireLock(args.feature_key, args.session_id ?? "");
           break;
-        case "release_lock":
-          result =
-            args.force === "true"
-              ? (features.forceReleaseLock(args.feature_key), { released: true, forced: true })
-              : { released: features.releaseLock(args.feature_key, args.session_id ?? ""), forced: false };
+        case "release_lock": {
+          // inputSchema 声明 boolean，但宽容接受字符串 "true"（部分客户端序列化为字符串）
+          const force = args.force === true || args.force === "true";
+          result = force
+            ? (features.forceReleaseLock(args.feature_key), { released: true, forced: true })
+            : { released: features.releaseLock(args.feature_key, args.session_id ?? ""), forced: false };
           break;
+        }
         case "diff_spec": {
           const spec = new SpecService(repos);
           const diff = spec.diffVersions(project, args.from_version, args.to_version);
@@ -252,5 +259,5 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
     }
   });
 
-  await server.connect(new StdioServerTransport());
+  return server;
 }

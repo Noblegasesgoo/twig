@@ -104,23 +104,24 @@ export class Repositories {
 
   // ---- sessions ----
 
-  nextSessionSeq(projectId: number, featureKey: string): number {
-    const row = this.db
-      .prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM sessions WHERE project_id = ? AND feature_key = ?`)
-      .get(projectId, featureKey) as { seq: number };
-    return row.seq;
-  }
-
-  appendSession(projectId: number, featureKey: string, seq: number, title: string, content: string, startedAt: string, endedAt: string | null): SessionEntry {
-    this.db
-      .prepare(
-        `INSERT INTO sessions (project_id, feature_key, seq, title, content, started_at, ended_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(projectId, featureKey, seq, title, content, startedAt, endedAt);
-    return this.db
-      .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
-      .get(projectId, featureKey, seq) as unknown as SessionEntry;
+  /** 原子追加会话记录：seq 自分配（MAX+1），撞 UNIQUE 时换号重试，跨进程并发不再抛 SqliteError。 */
+  appendSession(projectId: number, featureKey: string, title: string, content: string, startedAt: string, endedAt: string | null): SessionEntry {
+    const insert = this.db.prepare(
+      `INSERT INTO sessions (project_id, feature_key, seq, title, content, started_at, ended_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, feature_key, seq) DO NOTHING`,
+    );
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const { seq } = this.db
+        .prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM sessions WHERE project_id = ? AND feature_key = ?`)
+        .get(projectId, featureKey) as { seq: number };
+      if (insert.run(projectId, featureKey, seq, title, content, startedAt, endedAt).changes > 0) {
+        return this.db
+          .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
+          .get(projectId, featureKey, seq) as unknown as SessionEntry;
+      }
+    }
+    throw new Error(`分配会话序号失败（${featureKey} 并发冲突过多）`);
   }
 
   listSessions(projectId: number, featureKey: string): SessionEntry[] {
@@ -228,15 +229,15 @@ export class Repositories {
   // ---- session locks（同一功能同一时刻只允许一个主处理 Session） ----
 
   acquireLock(projectId: number, featureKey: string, sessionId: string): { acquired: boolean; holder: string | null } {
-    const existing = this.getLock(projectId, featureKey);
-    if (existing) {
-      if (existing.sessionId === sessionId) return { acquired: true, holder: sessionId };
-      return { acquired: false, holder: existing.sessionId };
-    }
-    this.db
-      .prepare(`INSERT INTO session_locks (project_id, feature_key, session_id) VALUES (?, ?, ?)`)
+    const info = this.db
+      .prepare(`INSERT OR IGNORE INTO session_locks (project_id, feature_key, session_id) VALUES (?, ?, ?)`)
       .run(projectId, featureKey, sessionId);
-    return { acquired: true, holder: sessionId };
+    if (info.changes > 0) return { acquired: true, holder: sessionId };
+    // INSERT 被忽略说明锁已存在（他进程在本进程判定与插入之间抢先落库）；回读持有者，绝不抛 SqliteError
+    const existing = this.getLock(projectId, featureKey);
+    return existing
+      ? { acquired: existing.sessionId === sessionId, holder: existing.sessionId }
+      : { acquired: false, holder: null };
   }
 
   releaseLock(projectId: number, featureKey: string, sessionId: string): boolean {

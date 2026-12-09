@@ -53,15 +53,15 @@ export class FeatureService {
     };
   }
 
-  /** 写入穿透：追加会话记录（文件 + db + 同步基线）。返回文件路径。 */
+  /** 写入穿透：追加会话记录（文件 + db + 同步基线）。seq 由库原子分配，返回文件路径。 */
   appendSession(key: string, title: string, content: string, startedAt: string, endedAt: string | null): { path: string; seq: number } {
     const archive = new ArchiveService(this.project);
     archive.initFeature(key, title);
-    const seq = this.repos.nextSessionSeq(this.project.id, key);
+    const entry = this.repos.appendSession(this.project.id, key, title, content, startedAt, endedAt);
+    const seq = entry.seq;
     const heading = `## S-${seq}：${title}`;
     const body = [`${heading}`, ``, `- 功能标识：${key}`, `- 开始时间：${startedAt}`, ``, content, ``].join("\n");
     const path = archive.appendToFile(key, "会话记录.md", body);
-    this.repos.appendSession(this.project.id, key, seq, title, content, startedAt, endedAt);
     this.repos.upsertFeature(this.project.id, key, { title });
     this.sync.recordFile(path);
     return { path, seq };
