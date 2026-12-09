@@ -189,6 +189,10 @@ program
   .option("--force", "持有者失联时强制释放")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((action, opts) => {
+    if (action !== "acquire" && action !== "release") {
+      console.error(`错误：未知动作 "${action}"，仅支持 acquire / release`);
+      process.exit(1);
+    }
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const svc = new FeatureService(repos, project);
     if (action === "acquire") {
@@ -235,9 +239,14 @@ program
   .option("--host <host>", "监听地址（默认仅本机）", "127.0.0.1")
   .action(async (opts) => {
     const { startWebServer } = await import("./web/server.js");
-    const handle = await startWebServer(repos, Number(opts.port), opts.host);
-    console.log(`✔ devguard 看板已启动: http://${handle.host}:${handle.port}`);
-    console.log("  按 Ctrl+C 停止");
+    try {
+      const handle = await startWebServer(repos, Number(opts.port), opts.host);
+      console.log(`✔ devguard 看板已启动: http://${handle.host}:${handle.port}`);
+      console.log("  按 Ctrl+C 停止");
+    } catch (e) {
+      console.error(`✗ 看板启动失败：${e instanceof Error ? e.message : e}`);
+      process.exit(1);
+    }
   });
 
 program

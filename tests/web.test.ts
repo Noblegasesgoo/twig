@@ -1,5 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -122,5 +124,16 @@ describe("Web 看板 API", () => {
   it("未知路由 404、未知项目 404", async () => {
     expect((await fetch(`${base}/api/nope`)).status).toBe(404);
     expect((await fetch(`${base}/api/handoff/nope`, { method: "POST" })).status).toBe(404);
+  });
+
+  it("端口被占用时 startWebServer 拒绝 Promise 并给出可读错误", async () => {
+    const blocker = createServer();
+    await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", r));
+    const port = (blocker.address() as AddressInfo).port;
+    try {
+      await expect(startWebServer(repos, port)).rejects.toThrow(/端口 \d+ 已被占用/);
+    } finally {
+      blocker.close();
+    }
   });
 });

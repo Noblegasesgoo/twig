@@ -189,8 +189,17 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
     }
   });
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    const onError = (err: NodeJS.ErrnoException) => {
+      reject(
+        err.code === "EADDRINUSE"
+          ? new Error(`端口 ${port} 已被占用（请先停止已运行的 devguard web/桌面端，或换 --port）`)
+          : new Error(`看板服务启动失败：${err.message}`),
+      );
+    };
+    server.once("error", onError);
     server.listen(port, host, () => {
+      server.removeListener("error", onError);
       const address = server.address();
       const actualPort = typeof address === "object" && address ? address.port : port;
       resolve({

@@ -187,11 +187,11 @@ export class ArchiveService {
       .sort();
   }
 
-  /** 解析开发索引中登记的 feature key（取"功能目录"列的 features/<key>/）。 */
+  /** 解析开发索引中登记的 feature key（取"功能目录"列的 features/<key>/；key 允许中文等非空白字符）。 */
   listFeatureKeysInIndex(): string[] {
     if (!existsSync(this.indexFile)) return [];
     const content = readFileSync(this.indexFile, "utf8");
-    const matches = content.matchAll(/features\/([A-Za-z0-9_-]+)\//g);
+    const matches = content.matchAll(/features\/([^\s|/]+)\//g);
     return [...new Set([...matches].map((m) => m[1]))].sort();
   }
 

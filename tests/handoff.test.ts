@@ -92,6 +92,14 @@ describe("HandoffService", () => {
     expect(report.issues.filter((i) => i.check === "checklist-heuristic" && i.level === "warn").length).toBe(1);
     expect(report.ok).toBe(true); // warn 不阻断
   });
+
+  it("中文 key 不误报漏登记（check #4/#5 索引解析支持中文）", () => {
+    new ArchiveService(project()).initFeature("奖励配置", "奖励配置");
+    const report = new HandoffService(repos, project()).check();
+    expect(report.issues.filter((i) => i.check === "index-consistency")).toHaveLength(0);
+    expect(report.errors).toBe(0);
+    expect(report.ok).toBe(true);
+  });
 });
 
 describe("FeatureService 写入穿透", () => {
