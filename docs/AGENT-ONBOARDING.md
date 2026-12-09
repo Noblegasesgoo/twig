@@ -16,18 +16,21 @@
 ## 第 1 步：定位本机 devguard（按顺序尝试，命中即停）
 
 ```bash
-# ① 环境变量（开发者显式指定时最优先）
+# ① 全局安装（npm i -g devguard 方式）
+command -v devguard
+
+# ② 环境变量（开发者显式指定时）
 echo "$DEVGUARD_BIN"                          # 应为 cli.js 完整路径
 
-# ② 常见部署位置
+# ③ 常见 clone 位置
 ls ~/projects/devguard/dist/cli.js 2>/dev/null
 ls ~/.devguard/dist/cli.js 2>/dev/null
 
-# ③ 浅层搜索 projects 目录（限定深度，避免全盘扫描）
+# ④ 浅层搜索 projects 目录（限定深度，避免全盘扫描）
 find ~/projects -maxdepth 3 -path "*/devguard/dist/cli.js" 2>/dev/null | head -1
 ```
 
-把命中的路径记为 `DG`（下文 `node $DG` 即调用）。三条都未命中 → 报告开发者「未找到 devguard，请先 clone 本仓库并执行 `npm install && npm run build`」，然后停止。
+把命中的路径记为 `DG`（下文 `node $DG` 即调用；若 ① 命中则直接用 `devguard` 命令）。全部未命中 → 提示开发者先安装（见文末「开发者安装指引」），然后停止。
 
 ## 第 2 步：判断当前仓库是否已接入
 
@@ -98,3 +101,14 @@ git add -- <本任务相关路径>     # 显式暂存；commit 留给开发者
 | `lock acquire` 退出码 1 | 功能被其他 Session 持有，输出里有持有者 id，先协调 |
 | `check` 报档案未暂存 | `git add -- <提示路径>` |
 | 换机器后 `status` 看不到项目 | 在新机器重跑第 3 步 init（`.devguard.json` 已随仓库过来） |
+
+## 附：开发者安装指引（agent 在第 1 步未命中时转达给开发者）
+
+```bash
+git clone <devguard 仓库地址> ~/projects/devguard   # 私有仓库需开发者有权限
+cd ~/projects/devguard
+npm install && npm run build
+# 国内网络如下载缓慢：npm_config_registry=https://registry.npmmirror.com npm install
+```
+
+安装完成后重新对 agent 说「接入 devguard」即可。

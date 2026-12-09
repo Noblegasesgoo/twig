@@ -1,6 +1,29 @@
 # devguard
 
-本地开发约束框架服务：把一套「档案驱动、确认门禁、证据验收」的开发工作流，以 **MCP Server** 形态无缝接入任意本地开发 Agent（Kimi Code、Claude Code 等）。**所有数据存在开发者本地**（`~/.devguard/devguard.db`，可用 `DEVGUARD_HOME` 迁移），档案文件仍留在各项目仓库内作为交接权威载体。
+本地开发约束框架服务：把一套「档案驱动、确认门禁、证据验收」的开发工作流，以 **MCP Server + CLI + 桌面应用**形态无缝接入任意本地开发 Agent（Kimi Code、Claude Code 等）。**所有数据存在开发者本地**（`~/.devguard/devguard.db`），档案文件留在各项目仓库内作为交接权威载体。
+
+**它解决什么**：多 Agent / 多 Session 接力开发时，进度、决策、验证证据不再依赖聊天上下文或某个 Agent 的私有记忆——仓库文件是唯一共享记忆；新需求自动拉子分支，有依赖自动排队，提交描述永远由开发者本人写。
+
+## 5 分钟上手
+
+```bash
+# 1. 部署（每台机器一次）
+git clone <本仓库> ~/projects/devguard && cd devguard
+npm install && npm run build
+
+# 2. 接入任意项目（对项目的 Agent 说一句即可，也可手动执行 init）
+#    在 Agent 会话中发送：
+```
+
+> **接入 devguard：请按 devguard 仓库 docs/AGENT-ONBOARDING.md 的操作规程执行（定位本机 devguard → init → 自检 → 暂存，commit 由我执行）。**
+
+```bash
+# 手动等价命令（在目标仓库根目录）：
+node ~/projects/devguard/dist/cli.js init --root .
+node ~/projects/devguard/dist/cli.js check --root .
+```
+
+接入后：每个 Agent 会话自动遵守工作流；`devguard web` 打开看板；桌面端见下节。完整工作约定（开工拉分支/依赖排队/交接自检）见 [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md)——**该文件整段可作为系统提示词发给任意 Agent，它是跨机器通用的**。
 
 ## 界面
 
