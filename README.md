@@ -25,11 +25,11 @@ node ~/projects/devguard/dist/cli.js check --root .
 
 接入后：每个 Agent 会话自动遵守工作流；`devguard web` 打开看板；桌面端见下节。完整工作约定（开工拉分支/依赖排队/交接自检）见 [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md)——**该文件整段可作为系统提示词发给任意 Agent，它是跨机器通用的**。
 
-> **两条部署路线都通**：clone+build（开发者，CLI 在 `~/projects/devguard`）；或只下载下方 Release 桌面端（非开发者/不想装 Node，CLI 内置于 `.app`，agent 定位序列自动命中）。两条路线下"对 agent 说接入"的体验完全一致。
+> **两条部署路线都通**：clone+build（开发者，CLI 在 `~/projects/devguard`）；或只下载下方 Release 桌面端（非开发者/不想装 Node，CLI 内置于 `.app`，agent 定位序列自动命中）。两条路线下「对 agent 说接入」的体验完全一致。
 
 ## 界面
 
-**功能看板**（`devguard web`，默认 http://127.0.0.1:8577）：全部项目一屏总览——功能状态徽章（阻塞/排队/开发中/验证中/已完成）、子分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检与反向同步、按项目过滤、亮/暗双主题切换（localStorage 持久化，`?theme=light|dark` 可深链指定）、30 秒自动刷新。
+**功能看板**（`devguard web`，默认 <http://127.0.0.1:8577>）：全部项目一屏总览——功能状态徽章（阻塞/排队/开发中/验证中/已完成）、子分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检与反向同步、按项目过滤、亮/暗双主题切换（localStorage 持久化，`?theme=light|dark` 可深链指定）、30 秒自动刷新。
 
 ![功能看板（暗色）](docs/images/dashboard-board.png)
 
@@ -158,7 +158,7 @@ Claude Code：`.mcp.json`
 | --- | --- |
 | devguard 本地库（项目登记、会话/决策索引、规范版本、自检历史） | `~/.devguard/devguard.db`（SQLite 单文件，WAL） |
 | 项目配置（路径映射、质量命令） | 各仓库 `.devguard.json`（随仓库走） |
-| 规范与档案权威载体 | 各仓库 `{{archiveRoot}}/` 下 Markdown 文件 |
+| 规范与档案权威载体 | 各仓库 `{{archive_root}}/` 下 Markdown 文件 |
 
 备份 = 拷贝 `~/.devguard/` 一个目录；换机 = 整体拷贝 + 各仓库 `.devguard.json` 已在仓库里。
 
