@@ -1,8 +1,8 @@
 # devguard
 
-本地开发约束框架服务：把一套「档案驱动、确认门禁、证据验收」的开发工作流，以 **MCP Server + CLI + 桌面应用**形态无缝接入任意本地开发 Agent（Kimi Code、Claude Code 等）。**所有数据存在开发者本地**（`~/.devguard/devguard.db`），档案文件留在各项目仓库内作为交接权威载体。
+本地开发约束框架：把一套「档案驱动、确认门禁、证据验收」的开发工作流，以 **CLI + MCP Server + Web 看板 + 桌面应用**形态接入任意本地开发 Agent（Kimi Code、Claude Code 等）。**所有数据存在开发者本地**（`~/.devguard/devguard.db`），档案文件留在各项目仓库内作为交接权威载体。
 
-**它解决什么**：多 Agent / 多 Session 接力开发时，进度、决策、验证证据不再依赖聊天上下文或某个 Agent 的私有记忆——仓库文件是唯一共享记忆；新需求按确认的源分支自动拉临时分支，有依赖自动排队，提交描述永远由开发者本人写。
+**它解决什么**：多 Agent / 多 Session 接力开发时，进度、决策、验证证据不再依赖聊天上下文或某个 Agent 的私有记忆——仓库文件是唯一共享记忆；新需求按确认的源分支自动拉临时分支，有依赖自动排队，提交永远由开发者本人执行。
 
 ## 5 分钟上手
 
@@ -29,7 +29,7 @@ node ~/projects/devguard/dist/cli.js check --root .
 
 ## 界面
 
-**功能看板**（`devguard web`，默认 <http://127.0.0.1:8577>）：全部项目一屏总览——功能状态徽章（阻塞/排队/开发中/验证中/已完成）、临时分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检与反向同步、按项目过滤、亮/暗双主题切换（localStorage 持久化，`?theme=light|dark` 可深链指定）、30 秒自动刷新。
+**功能看板**（`devguard web`，默认 <http://127.0.0.1:8577>）：全部项目一屏总览——功能状态、临时分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检与反向同步、按项目过滤、亮/暗双主题切换（localStorage 持久化，`?theme=light|dark` 可深链指定）、30 秒自动刷新。
 
 ![功能看板（暗色）](docs/images/dashboard-board.png)
 
@@ -61,57 +61,49 @@ npm run dist:mac       # 打包出未签名的 devguard.app（release/）
 
 特点：主进程只做生命周期管理（启动 devguard 服务、开窗口、退出时回收子进程），业务全在服务内；用 `ELECTRON_RUN_AS_NODE` 让 electron 二进制充当 node 跑 CLI，**不依赖系统安装 Node**；单实例锁（重复打开聚焦已有窗口）；8577 已有服务在跑时自动复用。electron/electron-builder 均为可选依赖，安装失败不影响 CLI/MCP 核心功能。
 
-## 设计原则
+## devguard 工作流
 
-1. **无缝接入**：接入一个项目 = 在该仓库执行一次 `devguard init`（写 `.devguard.json` + 补 `AGENTS.md` 入口），Agent 侧零配置改造。
-2. **仓库文件是权威**：六件套档案（功能契约/当前进度/需求与方案/决策记录/会话记录/验收清单）继续随 Git 走，可评审、可离线；devguard 库做版本化、索引与校验，写入一律穿透到文件（追加写，不改历史）。
-3. **新需求分支规则 + 全局广播 + 依赖排队**：新需求经 `start_feature` 从开发者确认的源分支（`base`，开工前必须先确认）拉临时分支 `<源分支>-<key>`（层级命名；不用 `/` 分隔是因 git 禁止 `X` 与 `X/...` 共存）并加主处理锁；所有 Agent 启动时读集中队列（list_features）即完成广播；`depends_on` 让有先后顺序的任务自动排队，等开发者合并依赖后再拉新分支开工。
-4. **提交权归开发者**：devguard 与 Agent 只维护暂存区（`git add`），永不 commit/push/合并——提交描述由开发者本人写。
-5. **可维护、快迭代**：严格分层 `mcp(协议) → services(业务) → storage(SQL) → domain(纯类型)`，SQL 全部集中在 `src/storage/repositories.ts`，模板集中在 `templates/`；新增能力 = 加一个 service 方法 + 注册一个 MCP 工具。
-6. **降级可用**：服务不可用时 Agent 直接读仓库档案文件，恢复后补登记——devguard 是增强，不是硬依赖。
+一个功能从开工到交接的标准闭环（Agent 侧每个环节都有等价 CLI 命令与 MCP 工具）：
 
-## 快速开始
+**1. 接入（每个仓库一次，幂等）**——`init` 登记项目 → 写 `.devguard.json`（随仓库走）→ 生成 `doc/development/`（规范 + 开发索引）→ 补 `AGENTS.md` 入口 → `check` 自检 0 错误即接入完成。
 
-**部署一次（每台机器）**：
+**2. 开工前必读**——`get-spec` 读当前生效规范全文，`status` 看全部功能状态/分支/锁（这就是全局广播队列，所有 Agent 启动必读）。
 
-```bash
-git clone https://github.com/Noblegasesgoo/devguard.git && cd devguard
-npm install && npm run build
-```
+**3. 开工登记**——`start-feature`：
 
-**接入任意项目（对 Agent 说一句即可）**：在目标项目的 Agent 会话中说「**接入 devguard**」，Agent 按 [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) 的规程自主完成（自动定位本机 devguard → `init` → 自检 → 暂存，commit 留给开发者），全程不依赖 MCP 客户端配置——所有能力都有等价 CLI 命令。该文件整段也可作为系统提示词/AGENTS.md 内容使用。
+- **新需求**：先与开发者**确认源分支**，再执行
+  `start-feature --key <key> --type 新需求 --session <S-xxx> --base <源分支>`。
+  devguard 从源分支拉临时分支 **`<源分支>-<key>`**（如 `main-奖励配置`；源分支存在性与分支名 ref 合法性都有校验；不用 `/` 分隔是因 git 禁止 `X` 与 `X/...` 共存）并获得主处理锁，状态置「开发中」。不传 `--base` 时默认以当前分支为源（输出会提示应先确认）。完成后由开发者本人合回源分支。
+- **其他任务类型**（延续/变更/缺陷/重构/验证续作）：同样用 `start-feature`，复用当前分支，仅登记与加锁。
+- **依赖排队**：`--depends-on a,b` 声明依赖，任一依赖未「已完成」则登记为「排队中」（退出码 2）、**不拉分支不改代码**；等开发者合并依赖、执行 `update-status --status 已完成` 后重跑 start-feature 即解除排队。
 
-**手动接入**（或开发期用 tsx 直跑）：
+**4. 开发中**——`record-decision` 追加决策记录（选项/理由/影响，穿透写仓库文件 + 登记本地库）；`update-status` 流转状态（待澄清/待确认/开发中/验证中/阻塞/已完成）。
 
-```bash
-node /path/to/devguard/dist/cli.js init --root ~/projects/your-repo
-# 也可加 --name your-repo --archive-root doc/development --no-agents-md
-# init 幂等：登记项目 → 写 .devguard.json（随仓库走）→ 生成 doc/development/ → 补 AGENTS.md 入口
-# 之后 export DEVGUARD_BIN=/path/to/devguard/dist/cli.js 可让 Agent 按环境变量直接定位
+**5. 交接前**——`append-session` 追加会话记录（目标/操作/验证/交接）；`check` 交接自检通过（exit 0）才可交接；显式 `git add` 本任务相关路径。**commit / push / 合并永远由开发者本人执行**。
 
-# 查看状态 / 交接自检 / 反向同步 / 规范 diff
-node /path/to/devguard/dist/cli.js status
-node /path/to/devguard/dist/cli.js check --root ~/projects/your-repo   # exit 1 = 有 error（CI 门禁同此命令）
-node /path/to/devguard/dist/cli.js sync --root ~/projects/your-repo    # 人工改过档案后重建基线
-node /path/to/devguard/dist/cli.js diff-spec --root ~/projects/your-repo [--from 1.0.0 --to 1.1.0]
+自检覆盖（`check` / `check_handoff`，error 硬检查 + warn 启发式）：规范文件存在、开发索引存在、每个功能六件套完整、索引↔目录双向一致、档案 .md 显式暂存；警告项：验收清单「已勾选但含否定措辞」启发式、档案在 devguard 之外被修改的漂移检测（人工改过档案后跑 `sync` 重建基线）。
 
-# Web 可视化看板（默认 http://127.0.0.1:8577，亮暗双主题，30 秒自动刷新）
-node /path/to/devguard/dist/cli.js web [--port 8577]
-```
+## CLI 参考
 
-看板功能一览：
+全局安装（`npm i -g`）后命令为 `devguard`；源码部署为 `node <devguard>/dist/cli.js`；桌面端内置包装脚本 `devguard-cli`——三者完全等价。不带参数启动即进入 stdio MCP Server（等价 `serve`）。
 
-| 功能 | 说明 |
+| 命令 | 说明 |
 | --- | --- |
-| 功能状态表 | 按状态优先级排序（阻塞 > 排队中 > 开发中 > 验证中 > …），排队/阻塞行高亮 |
-| 分支与锁 | 每个功能的临时分支名、主处理锁持有者、依赖阻塞（等 xxx） |
-| 自检趋势图 | 每次自检的历史柱状图（绿/红、悬停看详情、显示通过率），点「运行交接自检」自动追加 |
-| 档案文件 | 全部项目过程文件浏览 + 编辑（保存自动暂存并刷新同步基线，不产生漂移） |
-| 项目过滤 | 顶部筛选框按项目名片段即时过滤 |
-| 亮/暗主题 | 顶栏一键切换，localStorage 持久化，`?theme=light\|dark` 深链指定 |
-| 深链 | `http://…/#files` 直接打开档案文件页签 |
+| `init --root <path>` | 接入仓库：登记项目、写 `.devguard.json`、播种规范、生成开发索引、补 AGENTS.md 入口（幂等）。可选 `--name` `--archive-root`（默认 `doc/development`）`--spec-file` `--no-agents-md` |
+| `check --root <path>` | 交接自检，exit 1 = 有 error（CI 门禁同此命令） |
+| `status` | 全部已登记项目与功能状态一览 |
+| `get-spec --root <path>` | 输出当前生效规范全文（含版本号） |
+| `start-feature --key <k> --type <t> --session <S-xxx>` | 开工登记：新需求从 `--base` 源分支拉 `<源分支>-<key>` 临时分支 + 主处理锁；`--depends-on` 逗号分隔；排队退出码 2 |
+| `update-status --key <k> --status <s>` | 更新功能状态与主处理 Session；可选 `--title` |
+| `append-session --key <k> --title <t> --content <md> --started-at <ISO>` | 追加会话记录（穿透写仓库文件 + 登记本地库）；可选 `--ended-at` |
+| `record-decision --key <k> --title <t> --body <md>` | 追加决策记录 |
+| `lock acquire\|release --key <k> --session <S-xxx>` | 主处理锁；持有者失联时 `release --force`（须事后在会话记录说明理由） |
+| `sync --root <path>` | 反向同步：重建档案哈希基线（check 的漂移检测以此为依据） |
+| `diff-spec --root <path> [--from v1] [--to v2]` | 规范版本行级 diff（不传版本则最早 vs 最新） |
+| `web [--port 8577] [--host 127.0.0.1]` | Web 看板（只读 + 自检/同步两个动作） |
+| `serve` | stdio MCP Server（默认命令） |
 
-### MCP 客户端注册
+## MCP 客户端注册
 
 Kimi Code（`~/.kimi-code/config.toml` 或项目配置）：
 
@@ -135,7 +127,7 @@ Claude Code：`.mcp.json`
 }
 ```
 
-### Agent 可用工具（12 个）
+## Agent 可用工具（12 个）
 
 | 工具 | 说明 | 规范对应 |
 | --- | --- | --- |
@@ -147,18 +139,27 @@ Claude Code：`.mcp.json`
 | `check_handoff` | 交接自检：规范存在、六件套完整、索引↔目录一致、档案显式暂存、漂移检测 | §12 自检 |
 | `update_feature_status` | 更新功能状态与主处理 Session（开发者合并后由 Agent 置「已完成」） | 状态机 |
 | `sync_files` | 反向同步：人工直接改过档案文件后重建哈希基线 | 防双事实源漂移 |
-| `acquire_lock` / `release_lock` | 功能主处理锁：同一功能同一时刻仅一个 Session，支持 force 兜底 | 多 Session 并发 §11 |
+| `acquire_lock` / `release_lock` | 功能主处理锁：同一功能同一时刻仅一个 Session，`force` 兜底 | 多 Session 并发 |
 | `diff_spec` | 规范任意两版本的行级 diff | 规范升级评估 |
 
 > **提交权归开发者**：devguard 与 Agent 全程只执行 `git add`（暂存），**绝不执行 `git commit` / `push` / 合并**——提交描述由开发者本人编写，这是设计约束而非临时约定。
+
+## 设计原则
+
+1. **无缝接入**：接入一个项目 = 在该仓库执行一次 `devguard init`（写 `.devguard.json` + 补 `AGENTS.md` 入口），Agent 侧零配置改造。
+2. **仓库文件是权威**：六件套档案（功能契约/当前进度/需求与方案/决策记录/会话记录/验收清单）随 Git 走，可评审、可离线；devguard 库做版本化、索引与校验，写入一律穿透到文件（追加写，不改历史）。
+3. **新需求分支规则 + 全局广播 + 依赖排队**：新需求经 `start_feature` 从开发者确认的源分支拉临时分支 `<源分支>-<key>` 并加主处理锁；所有 Agent 启动时读集中队列（list_features）即完成广播；`depends_on` 让有先后顺序的任务自动排队。
+4. **提交权归开发者**：devguard 与 Agent 只维护暂存区，永不 commit/push/合并。
+5. **可维护、快迭代**：严格分层 `mcp/web(协议) → services(业务) → storage(SQL) → domain(纯类型)`，SQL 全部集中在 `src/storage/repositories.ts`，模板集中在 `templates/`；新增能力 = 加一个 service 方法 + 注册一个 CLI 命令 / MCP 工具 / HTTP 路由。
+6. **降级可用**：服务不可用时 Agent 直接读仓库档案文件，恢复后补登记——devguard 是增强，不是硬依赖。
 
 ## 数据存放在哪
 
 | 数据 | 位置 |
 | --- | --- |
-| devguard 本地库（项目登记、会话/决策索引、规范版本、自检历史） | `~/.devguard/devguard.db`（SQLite 单文件，WAL） |
-| 项目配置（路径映射、质量命令） | 各仓库 `.devguard.json`（随仓库走） |
-| 规范与档案权威载体 | 各仓库 `{{archive_root}}/` 下 Markdown 文件 |
+| devguard 本地库（项目登记、功能/会话/决策索引、规范版本、同步基线、锁、自检历史） | `~/.devguard/devguard.db`（SQLite 单文件，WAL；可用环境变量 `DEVGUARD_HOME` 改目录） |
+| 项目配置（路径映射） | 各仓库 `.devguard.json`（随仓库走） |
+| 规范与档案权威载体 | 各仓库 `doc/development/`（默认 archive_root）下 Markdown 文件 |
 
 备份 = 拷贝 `~/.devguard/` 一个目录；换机 = 整体拷贝 + 各仓库 `.devguard.json` 已在仓库里。
 
@@ -166,50 +167,66 @@ Claude Code：`.mcp.json`
 
 ```text
 src/
-├── index.ts / cli.ts        # MCP 入口 / CLI（commander）
-├── domain/types.ts          # 纯类型 + 六件套清单常量
+├── index.ts / cli.ts        # MCP stdio 入口 / CLI（commander，13 个子命令，默认 serve）
+├── domain/types.ts          # 纯类型 + 任务类型/六件套清单常量
 ├── storage/
-│   ├── db.ts                # better-sqlite3 打开 + 迁移（user_version 递增）
-│   └── repositories.ts      # 全部 SQL（projects/features/sessions/decisions/specs/handoff_runs）
+│   ├── db.ts                # better-sqlite3 打开 + 迁移（user_version 递增，v1→v3）
+│   └── repositories.ts      # 全部 SQL（projects/features/sessions/decisions/spec_versions/handoff_runs/file_sync/session_locks）
 ├── services/
 │   ├── projectResolver.ts   # cwd/参数 → 项目（最长根路径前缀匹配）
-│   ├── specService.ts       # 规范模板播种/版本化/占位符渲染
-│   ├── archiveService.ts    # 六件套初始化、追加写穿透、索引行维护、git add 尽力而为
+│   ├── specService.ts       # 规范模板播种/版本化/占位符渲染/LCS 行级 diff
+│   ├── archiveService.ts    # 六件套初始化、追加写穿透、开发索引维护、git add 尽力而为
+│   ├── branchService.ts     # 新需求临时分支 <源分支>-<key>、源分支/ref 校验、依赖排队
 │   ├── featureService.ts    # 功能状态聚合 + 写入穿透编排 + Session 锁
 │   ├── syncService.ts       # 反向同步基线（sha1）与漂移检测
 │   └── handoffService.ts    # 交接自检（error 硬检查 / warn 启发式 / drift 漂移）
-├── mcp/server.ts            # MCP 协议层（低层 Server API，7 个工具注册）
+├── mcp/server.ts            # MCP 协议层（低层 Server API，12 个工具注册）
+└── web/server.ts            # 看板 HTTP 层（只读 API + 自检/同步 + 档案文件读写，路径穿越防护）
 templates/
 ├── spec/通用开发工作流规范.md   # 通用化规范模板（{{archive_root}} 占位符）
-├── archive/*.md             # 六件套模板
+├── archive/*.md             # 六件套模板（{{feature_key}}/{{feature_name}} 占位符）
 └── web/                     # 看板前端（零构建原生 ES Modules，无外部依赖）
     ├── index.html           # 纯标记 + SVG 图标库
     ├── css/main.css         # 双主题设计令牌（:root 亮色 / [data-theme="dark"]）
     └── js/
-        ├── main.js          # 入口：路由/页签/事件绑定/自动刷新
+        ├── main.js          # 入口：路由/页签/事件绑定/30 秒自动刷新
         ├── api.js           # 全部 fetch 封装
-        ├── ui.js            # 共享工具（esc/cssId/icon/状态渲染）
+        ├── ui.js            # 共享工具（esc/cssId/icon/状态排序）
         ├── board.js         # 功能看板视图（表格/自检/趋势图）
         ├── files.js         # 档案文件视图（项目切换/文件夹树/编辑器）
         └── theme.js         # 亮/暗主题切换与持久化
+desktop/main.cjs             # Electron 壳（生命周期管理，ELECTRON_RUN_AS_NODE 跑 CLI）
+scripts/devguard-cli         # 桌面端内置 CLI 包装脚本（无需系统 Node）
 tests/                       # vitest：repositories + handoff/穿透 + sync/lock/diff + branch + web API
 ```
 
 ## 迭代指南
 
 - **加一个检查项**：改 `handoffService.ts`（error 还是 warn 先想清楚），`tests/handoff.test.ts` 补一个场景。
-- **加一个 MCP 工具**：service 加方法 → `mcp/server.ts` 的 tools 列表和 switch 各加一处，无其他改动点。
-- **改规范内容**：只改 `templates/spec/通用开发工作流规范.md`；存量项目的规范版本在库中保留历史，可用 `spec_versions` 表做版本对比（后续工具）。
+- **加一个 MCP 工具**：service 加方法 → `mcp/server.ts` 的 tools 列表和 switch 各加一处；CLI 等价命令在 `cli.ts` 加一个 command；看板需要的话 `web/server.ts` 加一个路由、`templates/web/js/api.js` 加封装。
+- **改规范内容**：只改 `templates/spec/通用开发工作流规范.md`；存量项目的规范版本在库中保留历史，可用 `diff_spec` / `diff-spec` 做版本对比。
 - **模板占位符**：`{{archive_root}}`、`{{feature_key}}`、`{{feature_name}}`，在 `specService.render` 统一渲染。
 
-## 路线图
+## 路线图与功能建议
+
+已完成：
 
 - [x] 反向同步（`sync_files` / `devguard sync`）与漂移哈希校验（check_handoff 漂移告警）
 - [x] 多 Session 并发锁（acquire/release/force，状态可见）
 - [x] 规范版本 diff（`diff_spec` / `devguard diff-spec`）
-- [x] Web 看板（`devguard web`：项目/功能状态一屏、运行自检、反向同步；127.0.0.1 仅本机、零前端依赖、30 秒自动刷新）
-- [ ] CI 接入：workflow 里跑 `npx devguard check --root .`，exit 1 阻断合并，即合并门禁
-- [ ] git hook 自动反向同步（post-commit 钩子调 `devguard sync`）
+- [x] Web 看板与桌面应用（状态总览/自检趋势图/档案文件编辑；Electron 壳 + Release 分发）
+- [x] 新需求分支规则（`start_feature --base`：源分支确认 + `<源分支>-<key>` 临时分支 + 依赖排队）
+
+功能建议（按价值/成本排序，供逐条取舍）：
+
+1. **质量命令闭环**：`.devguard.json` 的 `qualityCommands` 字段（types.ts 已定义）目前未被任何代码消费。落地为 `run_quality` 工具/`check` 的附加步骤：执行项目配置的测试/构建命令，把结果（命令、exit code、摘要）记入自检报告与看板趋势。解决「自检只查档案完整性、不查验证证据」的缺口（规范 §1.1 要求测试构建有真实证据）。
+2. **验收清单结构化回写**：新增 `update_checklist` 工具——勾选/追加验收项并穿透写 `验收清单.md`，`check_handoff` 把「高优先级功能存在未勾验收项」升为 warn/error。解决清单只能人工编辑、看板只显示数量无法闭环的问题。
+3. **CI 合并门禁**：workflow 里跑 `npx devguard check --root .`，exit 1 阻断合并。把「Agent 自觉自检」变成「合并前硬约束」，成本仅一个 workflow 文件。
+4. **看板操作入口**：看板目前只读 + 自检/同步两个动作；后端 service 已齐备，补 `start_feature`/`update_status` 两个 HTTP 路由 + 表单，让开发者本人零命令行驱动「开工/流转」。
+5. **锁心跳与僵尸锁提示**：`session_locks` 只有 acquired_at、无超时。`check`/`status` 时对持有超过 N 小时的锁给 warn（持有者失联提示 force_release 并留痕），不改表结构、纯查询层即可。
+6. **换机状态重建**：换机后 `status` 看不到功能状态（故障速查已列）。`init` 时扫描 `features/` 目录与开发索引（`listFeatureKeysOnDisk`/`indexStatus` 解析逻辑现成）回写 db 元数据，实现「init 即恢复全局队列」。
+7. **git hook 自动反向同步**：post-commit 钩子调 `devguard sync`，消除「人工改过档案忘记 sync → 误报漂移」的常见噪声。
+8. **规范升级助手**：`upgrade_spec` 工具：新模板版本写入 `spec_versions` + 物化到仓库 + 自动附 `diff_spec` 摘要进决策记录。让「模板先行」原则在多项目间批量落地。
 
 ## 开发
 
@@ -217,8 +234,8 @@ tests/                       # vitest：repositories + handoff/穿透 + sync/loc
 npm install
 npm test          # vitest（含 tmp git 仓库集成测试）
 npm run typecheck
-npm run dev -- status
-npm run mcp       # stdio MCP，供客户端连调
+npm run dev -- status        # tsx 直跑 CLI
+npm run mcp                  # stdio MCP，供客户端连调
 ```
 
 ## License
