@@ -14,7 +14,7 @@ let root: string;
 let repos: Repositories;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "devguard-sync-"));
+  root = mkdtempSync(join(tmpdir(), "twig-sync-"));
   execFileSync("git", ["init", "-q"], { cwd: root });
   repos = new Repositories(openMemoryDb());
   repos.upsertProject("demo", root, "doc/development", "doc/development/通用开发工作流规范.md");
@@ -38,7 +38,7 @@ describe("SyncService 漂移检测", () => {
     const sync = new SyncService(repos, project());
     expect(sync.findDrift()).toEqual([]); // 穿透写入即建基线
 
-    writeFileSync(path, "被人工直接改写\n", { flag: "a" }); // 绕过 devguard 的外部修改
+    writeFileSync(path, "被人工直接改写\n", { flag: "a" }); // 绕过 twig 的外部修改
     expect(sync.findDrift()).toEqual([expect.stringContaining("会话记录.md")]);
 
     const r = sync.scan();
@@ -94,9 +94,9 @@ describe("SpecService 版本 diff", () => {
     const spec = new SpecService(repos);
     spec.seedFor(p);
     repos.saveSpec(p.id, "1.1.0", "# 规范\n\n新条款\n");
-    expect(spec.listVersions(p).map((v) => v.version)).toEqual(["1.0.0-generalized", "1.1.0"]);
+    expect(spec.listVersions(p).map((v) => v.version)).toEqual(["1.0.1-twig", "1.1.0"]);
     const diff = spec.diffVersions(p);
-    expect(diff).toContain("--- 1.0.0-generalized");
+    expect(diff).toContain("--- 1.0.1-twig");
     expect(diff).toContain("+++ 1.1.0");
     expect(diff).toContain("+ 新条款");
   });

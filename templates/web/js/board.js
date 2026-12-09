@@ -6,7 +6,7 @@ import { STATUS_ORDER, cssId, esc, icon, statusCell } from "./ui.js";
 export function renderBoard(projects) {
   const main = document.getElementById("main");
   if (!projects.length) {
-    main.innerHTML = '<div class="empty">尚未登记任何项目。<br>在目标仓库执行 <code>devguard init</code> 后回到此页。</div>';
+    main.innerHTML = '<div class="empty">尚未登记任何项目。<br>在目标仓库执行 <code>twig init</code> 后回到此页。</div>';
     return [];
   }
   main.innerHTML = projects.map(projectHtml).join("");

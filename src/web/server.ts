@@ -174,7 +174,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
           }
           try {
             const abs = archive.writeArchiveFile(payload.path ?? rel, payload.content ?? "");
-            new SyncService(repos, p).recordFile(abs); // 经 devguard 写入即刷新基线，不产生漂移
+            new SyncService(repos, p).recordFile(abs); // 经 twig 写入即刷新基线，不产生漂移
             json(res, 200, { ok: true, path: payload.path ?? rel });
           } catch (e) {
             json(res, 400, { error: e instanceof Error ? e.message : String(e) });
@@ -193,7 +193,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
     const onError = (err: NodeJS.ErrnoException) => {
       reject(
         err.code === "EADDRINUSE"
-          ? new Error(`端口 ${port} 已被占用（请先停止已运行的 devguard web/桌面端，或换 --port）`)
+          ? new Error(`端口 ${port} 已被占用（请先停止已运行的 twig web/桌面端，或换 --port）`)
           : new Error(`看板服务启动失败：${err.message}`),
       );
     };

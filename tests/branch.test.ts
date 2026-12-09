@@ -13,9 +13,9 @@ let root: string;
 let repos: Repositories;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "devguard-branch-"));
+  root = mkdtempSync(join(tmpdir(), "twig-branch-"));
   execFileSync("git", ["init", "-q"], { cwd: root });
-  execFileSync("git", ["-C", root, "config", "user.email", "test@devguard.local"]);
+  execFileSync("git", ["-C", root, "config", "user.email", "test@twig.local"]);
   execFileSync("git", ["-C", root, "config", "user.name", "test"]);
   execFileSync("git", ["-C", root, "commit", "-q", "--allow-empty", "-m", "init"]);
   repos = new Repositories(openMemoryDb());

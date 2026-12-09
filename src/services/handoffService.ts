@@ -84,7 +84,7 @@ export class HandoffService {
       issues.push({
         level: "warn",
         check: "drift",
-        message: `档案在 devguard 之外被修改（${rel}），运行 devguard sync 重建基线前请确认内容应保留`,
+        message: `档案在 twig 之外被修改（${rel}），运行 twig sync 重建基线前请确认内容应保留`,
       });
     }
 

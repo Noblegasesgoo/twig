@@ -15,7 +15,7 @@ let client: Client;
 
 beforeEach(async () => {
   // macOS tmpdir 带 /var → /private/var 符号链接，resolver 内部 realpath，这里登记时先 realpath 对齐
-  root = realpathSync(mkdtempSync(join(tmpdir(), "devguard-mcp-")));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "twig-mcp-")));
   execFileSync("git", ["init", "-q"], { cwd: root });
   repos = new Repositories(openMemoryDb());
   repos.upsertProject("demo", root, "doc/development", "doc/development/spec.md");

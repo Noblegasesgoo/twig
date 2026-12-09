@@ -1,6 +1,6 @@
 /** 主题模块：亮/暗切换，localStorage 持久化，默认暗色。 */
 
-const STORAGE_KEY = "devguard-theme";
+const STORAGE_KEY = "twig-theme";
 
 export function currentTheme() {
   return localStorage.getItem(STORAGE_KEY) ?? "dark";

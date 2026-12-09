@@ -25,7 +25,7 @@ function packageVersion(): string {
 }
 
 /**
- * devguard MCP Server：agent 侧唯一接口。
+ * twig MCP Server：agent 侧唯一接口。
  * 设计原则：只读为主、写操作全部"穿透到仓库文件"；返回结构化 JSON 文本。
  */
 export async function startMcpServer(repos: Repositories): Promise<void> {
@@ -34,7 +34,7 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
 
 /** 组装 Server（不含传输层），便于测试用内存传输直连。 */
 export function createMcpServer(repos: Repositories): Server {
-  const server = new Server({ name: "devguard", version: packageVersion() }, { capabilities: { tools: {} } });
+  const server = new Server({ name: "twig", version: packageVersion() }, { capabilities: { tools: {} } });
   const resolver = new ProjectResolver(repos);
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -107,7 +107,7 @@ export function createMcpServer(repos: Repositories): Server {
       },
       {
         name: "update_feature_status",
-        description: "更新功能状态（待澄清/待确认/排队中/开发中/验证中/阻塞/已完成）与主处理 Session（devguard 库为状态权威，档案文件由交接流程维护）。状态值服务端枚举校验，非法值报错。",
+        description: "更新功能状态（待澄清/待确认/排队中/开发中/验证中/阻塞/已完成）与主处理 Session（twig 库为状态权威，档案文件由交接流程维护）。状态值服务端枚举校验，非法值报错。",
         inputSchema: {
           type: "object",
           properties: {
@@ -122,7 +122,7 @@ export function createMcpServer(repos: Repositories): Server {
       },
       {
         name: "start_feature",
-        description: "开工登记（新需求分支规则）：任务类型为「新需求」时从源分支（base，开工前必须先与开发者确认；不传默认当前分支）拉临时分支 <源分支>-<功能key>（不用 / 分隔是因 git 禁止 X 与 X/... 共存）并获得主处理锁；声明 depends_on 的功能在依赖未「已完成」时自动进入排队（不拉分支）。广播机制 = 其他 Agent 启动时经 list_features/get_feature_state 读到本功能的 branch/lock/status。devguard 与 Agent 均不执行 git commit/push，提交永远由开发者本人完成。",
+        description: "开工登记（新需求分支规则）：任务类型为「新需求」时从源分支（base，开工前必须先与开发者确认；不传默认当前分支）拉临时分支 <源分支>-<功能key>（不用 / 分隔是因 git 禁止 X 与 X/... 共存）并获得主处理锁；声明 depends_on 的功能在依赖未「已完成」时自动进入排队（不拉分支）。广播机制 = 其他 Agent 启动时经 list_features/get_feature_state 读到本功能的 branch/lock/status。twig 与 Agent 均不执行 git commit/push，提交永远由开发者本人完成。",
         inputSchema: {
           type: "object",
           properties: {
@@ -254,7 +254,7 @@ export function createMcpServer(repos: Repositories): Server {
     } catch (e) {
       return {
         isError: true,
-        content: [{ type: "text", text: `devguard 错误：${e instanceof Error ? e.message : String(e)}` }],
+        content: [{ type: "text", text: `twig 错误：${e instanceof Error ? e.message : String(e)}` }],
       };
     }
   });

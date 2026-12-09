@@ -1,4 +1,4 @@
-/** 领域模型：devguard 各层共用的纯类型定义。 */
+/** 领域模型：twig 各层共用的纯类型定义。 */
 
 export interface Project {
   id: number;
@@ -98,7 +98,7 @@ export interface HandoffReport {
   issues: HandoffIssue[];
 }
 
-/** 仓库内 .devguard.json 的项目配置（随仓库走，便于多人/多机共享路径映射） */
+/** 仓库内 .twig.json 的项目配置（随仓库走，便于多人/多机共享路径映射；旧文件名 .devguard.json 仍兼容读取） */
 export interface ProjectFile {
   name: string;
   archiveRoot: string;

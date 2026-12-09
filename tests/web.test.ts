@@ -17,7 +17,7 @@ let server: WebServerHandle;
 let base: string;
 
 beforeEach(async () => {
-  root = mkdtempSync(join(tmpdir(), "devguard-web-"));
+  root = mkdtempSync(join(tmpdir(), "twig-web-"));
   repos = new Repositories(openMemoryDb());
   repos.upsertProject("web-demo", root, "doc/development", "doc/development/spec.md");
   server = await startWebServer(repos, 0);
@@ -34,7 +34,7 @@ describe("Web 看板 API", () => {
     const res = await fetch(`${base}/`);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("devguard");
+    expect(html).toContain("twig");
     expect(html).toContain("/css/main.css");
     expect(html).toContain('type="module"');
     expect(html).toContain("theme-toggle");
@@ -59,7 +59,7 @@ describe("Web 看板 API", () => {
     expect(data.projects).toHaveLength(1);
     const p = data.projects[0];
     expect(p.name).toBe("web-demo");
-    expect(p.specVersion).toBe("1.0.0-generalized");
+    expect(p.specVersion).toBe("1.0.1-twig");
     const f = p.features.find((x: { key: string }) => x.key === "feat-web");
     expect(f).toBeTruthy();
     expect(f.openChecklistItems.length).toBeGreaterThan(0);

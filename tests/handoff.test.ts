@@ -15,7 +15,7 @@ let repos: Repositories;
 let projectId: number;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "devguard-test-"));
+  root = mkdtempSync(join(tmpdir(), "twig-test-"));
   execFileSync("git", ["init", "-q"], { cwd: root });
   repos = new Repositories(openMemoryDb());
   const p = repos.upsertProject("demo", root, "doc/development", "doc/development/通用开发工作流规范.md");

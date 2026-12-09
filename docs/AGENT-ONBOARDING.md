@@ -1,8 +1,9 @@
-# devguard 接入提示词（AI Agent 版 · CLI 优先）
+# twig 接入提示词（AI Agent 版 · CLI 优先）
 
-> 用法：开发者已在本机部署 devguard（clone 后 `npm install && npm run build` 一次即可）。
-> 在任意项目的 Agent 会话里说「**接入 devguard / 接入这个东西**」，并把本文件内容给它（或本文件已在目标项目的 AGENTS.md 中被引用），Agent 按下述规程自主完成接入，无需人类逐步指导。
-> 本规程**不依赖 MCP 客户端配置**：全部能力通过 `node <devguard>/dist/cli.js` 命令使用，任何能执行 bash 的 Agent 均可接入；MCP 仅为可选增强。
+> 用法：开发者已在本机部署 twig（clone 后 `npm install && npm run build` 一次即可）。
+> 在任意项目的 Agent 会话里说「**接入 twig / 接入这个东西**」，并把本文件内容给它（或本文件已在目标项目的 AGENTS.md 中被引用），Agent 按下述规程自主完成接入，无需人类逐步指导。
+> 本规程**不依赖 MCP 客户端配置**：全部能力通过 `node <twig>/dist/cli.js` 命令使用，任何能执行 bash 的 Agent 均可接入；MCP 仅为可选增强。
+> 本框架原名 devguard（已更名 twig）。旧命令 `devguard`、旧环境变量 `DEVGUARD_BIN`、旧配置文件 `.devguard.json` 仍兼容（twig 侧会打弃用提示），但新接入一律使用 twig。
 
 ---
 
@@ -10,35 +11,35 @@
 
 1. **绝不执行 `git commit` / `git push` / 分支合并**——永远由开发者本人完成；你最多 `git add`。
 2. 不触碰与本任务无关的文件；动手前 `git status --short` 确认工作区。
-3. 找不到 devguard 时**停下来报告**，不要自行 clone、npm install 或下载任何东西。
+3. 找不到 twig 时**停下来报告**，不要自行 clone、npm install 或下载任何东西。
 4. 每个阶段用一句话汇报：做了什么、产物在哪、开发者下一步该做什么。
 
-## 第 1 步：定位本机 devguard（按顺序尝试，命中即停）
+## 第 1 步：定位本机 twig（按顺序尝试，命中即停）
 
 ```bash
-# ① 全局安装（npm i -g devguard 方式）
-command -v devguard
+# ① 全局安装（npm i -g twig 方式）
+command -v twig
 
-# ② 环境变量（开发者显式指定时）
-echo "$DEVGUARD_BIN"                          # 应为 cli.js 完整路径
+# ② 环境变量（开发者显式指定时；旧名 DEVGUARD_BIN 仍兼容）
+echo "$TWIG_BIN"                          # 应为 cli.js 完整路径
 
 # ③ 常见 clone 位置
-ls ~/projects/devguard/dist/cli.js 2>/dev/null
-ls ~/.devguard/dist/cli.js 2>/dev/null
+ls ~/projects/twig/dist/cli.js 2>/dev/null
+ls ~/.twig/dist/cli.js 2>/dev/null
 
 # ④ 桌面端内置 CLI（下载 Release 包的用户；可直接执行，无需 Node）
-ls /Applications/devguard.app/Contents/Resources/devguard-cli 2>/dev/null
+ls /Applications/twig.app/Contents/Resources/twig-cli 2>/dev/null
 
 # ⑤ 浅层搜索 projects 目录（限定深度，避免全盘扫描）
-find ~/projects -maxdepth 3 -path "*/devguard/dist/cli.js" 2>/dev/null | head -1
+find ~/projects -maxdepth 3 -path "*/twig/dist/cli.js" 2>/dev/null | head -1
 ```
 
-把命中的路径记为 `DG`（下文 `node $DG` 即调用；① 命中用 `devguard`，④ 命中直接执行该脚本本身）。全部未命中 → 提示开发者先安装（见文末「开发者安装指引」），然后停止。
+把命中的路径记为 `DG`（下文 `node $DG` 即调用；① 命中用 `twig`，④ 命中直接执行该脚本本身）。全部未命中 → 提示开发者先安装（见文末「开发者安装指引」），然后停止。
 
 ## 第 2 步：判断当前仓库是否已接入
 
 ```bash
-cat .devguard.json 2>/dev/null && node $DG status
+cat .twig.json 2>/dev/null && node $DG status
 ```
 
 已登记（status 输出含本项目）→ 直接回复开发者「已接入」并跳到第 4 步给出工作约定。
@@ -51,15 +52,15 @@ cat .devguard.json 2>/dev/null && node $DG status
 node $DG init --root "$(git rev-parse --show-toplevel)" --name "$(basename "$(git rev-parse --show-toplevel)")"
 ```
 
-`init` 自动完成：登记项目 → 写 `.devguard.json` → 生成 `doc/development/`（规范 + 开发索引）→ 在 `AGENTS.md` 追加 devguard 入口段。逐项核对输出后：
+`init` 自动完成：登记项目 → 写 `.twig.json`（若发现旧文件 `.devguard.json` 会自动迁移并提示）→ 生成 `doc/development/`（规范 + 开发索引）→ 在 `AGENTS.md` 追加 twig 入口段。逐项核对输出后：
 
 ```bash
 node $DG check --root .        # 0 错误即接入完成（新项目无功能属正常）
-git add -- .devguard.json AGENTS.md doc/development/
+git add -- .twig.json AGENTS.md doc/development/
 git status --short             # 确认无无关改动混入
 ```
 
-然后明确告诉开发者：**请检查并自行 commit**（建议信息：`接入 devguard 开发约束框架`）。
+然后明确告诉开发者：**请检查并自行 commit**（建议信息：`接入 twig 开发工作流框架`）。
 
 ## 第 4 步：后续工作约定（每次会话照此执行）
 
@@ -95,27 +96,30 @@ node $DG check --root .        # 自检通过才可交接
 git add -- <本任务相关路径>     # 显式暂存；commit 留给开发者
 ```
 
-**可选**：`node $DG web` 起看板（127.0.0.1:8577，亮暗双主题、趋势图、文件树编辑）；若 Agent 客户端已注册 devguard MCP 服务，全部命令有对应 MCP 工具（get_spec / start_feature / append_session / …），优先用 MCP 更省 token。
+**可选**：`node $DG web` 起看板（127.0.0.1:8577，亮暗双主题、趋势图、文件树编辑）；若 Agent 客户端已注册 twig MCP 服务，全部命令有对应 MCP 工具（get_spec / start_feature / append_session / …），优先用 MCP 更省 token。
 
 ## 故障速查
 
 | 现象 | 处置 |
 | --- | --- |
-| `当前目录未登记任何 devguard 项目` | 在仓库根目录重跑第 3 步 init |
+| `当前目录未登记任何 twig 项目` | 在仓库根目录重跑第 3 步 init |
 | `start-feature` 退出码 2 | 依赖排队中，读输出里的 blockers；解除后重跑 |
 | `lock acquire` 退出码 1 | 功能被其他 Session 持有，输出里有持有者 id，先协调 |
 | `check` 报档案未暂存 | `git add -- <提示路径>` |
-| 换机器后 `status` 看不到项目 | 在新机器重跑第 3 步 init（`.devguard.json` 已随仓库过来） |
+| 换机器后 `status` 看不到项目 | 在新机器重跑第 3 步 init（`.twig.json` 已随仓库过来） |
+| 弃用提示 `DEVGUARD_HOME` / `.devguard.json` | 旧名称仍生效；把环境变量改为 `TWIG_HOME`、执行 `git mv .devguard.json .twig.json` 即可消除 |
 
 ## 附：开发者安装指引（agent 在第 1 步未命中时转达给开发者）
 
 ```bash
-git clone <devguard 仓库地址> ~/projects/devguard   # 私有仓库需开发者有权限
-cd ~/projects/devguard
+git clone https://github.com/Noblegasesgoo/twig ~/projects/twig
+cd ~/projects/twig
 npm install && npm run build
 # 国内网络如下载缓慢：npm_config_registry=https://registry.npmmirror.com npm install
 ```
 
-或不装 Node 的替代方案：直接下载 Release 里的桌面端（macOS），解压把 devguard.app 放入 /Applications——app 内置完整 CLI（`/Applications/devguard.app/Contents/Resources/devguard-cli`），Agent 定位序列第 ④ 级即可命中。
+或不装 Node 的替代方案：直接下载 Release 里的桌面端（macOS），解压把 twig.app 放入 /Applications——app 内置完整 CLI（`/Applications/twig.app/Contents/Resources/twig-cli`），Agent 定位序列第 ④ 级即可命中。
 
-安装完成后重新对 agent 说「接入 devguard」即可。
+> 从 devguard 升级的老用户：本地数据在首次启动时自动从 `~/.devguard/devguard.db` 迁移到 `~/.twig/twig.db`（旧文件保留）；旧环境变量 `DEVGUARD_HOME`、旧命令 `devguard`、旧配置 `.devguard.json` 在过渡期内仍兼容。
+
+安装完成后重新对 agent 说「接入 twig」即可。

@@ -17,17 +17,22 @@ export class ProjectResolver {
     const project = candidates[0];
     if (!project) {
       throw new Error(
-        `当前目录未登记任何 devguard 项目（cwd=${cwd}）。请在目标仓库根目录执行：devguard init`,
+        `当前目录未登记任何 twig 项目（cwd=${cwd}）。请在目标仓库根目录执行：twig init`,
       );
     }
-    const filePath = join(project.rootPath, ".devguard.json");
+    const filePath = join(project.rootPath, ".twig.json");
+    const legacyPath = join(project.rootPath, ".devguard.json"); // 旧文件名，兼容读取（见下方弃用提示）
     let file: ProjectFile = {
       name: project.name,
       archiveRoot: project.archiveRoot,
       specFile: project.specFile,
     };
-    if (existsSync(filePath)) {
-      file = { ...file, ...(JSON.parse(readFileSync(filePath, "utf8")) as Partial<ProjectFile>) };
+    const chosen = existsSync(filePath) ? filePath : existsSync(legacyPath) ? legacyPath : null;
+    if (chosen) {
+      if (chosen === legacyPath) {
+        console.error("[twig] 弃用提示：配置文件 .devguard.json 已更名为 .twig.json，旧文件仍生效，请执行 git mv .devguard.json .twig.json 迁移。");
+      }
+      file = { ...file, ...(JSON.parse(readFileSync(chosen, "utf8")) as Partial<ProjectFile>) };
     }
     return { project, file };
   }
