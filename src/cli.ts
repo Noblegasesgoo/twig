@@ -142,7 +142,7 @@ program
   .command("update-status")
   .description("更新功能状态与主处理 Session（等价 MCP update_feature_status）")
   .requiredOption("--key <key>")
-  .requiredOption("--status <status>", "待澄清/待确认/开发中/验证中/阻塞/已完成")
+  .requiredOption("--status <status>", "待澄清/待确认/排队中/开发中/验证中/阻塞/已完成")
   .option("--session <id>")
   .option("--title <title>")
   .option("--root <path>", "仓库根目录", process.cwd())

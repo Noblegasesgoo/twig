@@ -1,4 +1,5 @@
 import type { Project } from "../domain/types.js";
+import { assertFeatureStatus } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
@@ -78,8 +79,11 @@ export class FeatureService {
     return { path, seq };
   }
 
+  /** 更新功能状态：枚举校验（错字直接报错，首尾空白宽容剔除），防笔误使依赖队列永久排队 */
   updateStatus(key: string, status: string, mainSession?: string, title?: string) {
-    return this.repos.upsertFeature(this.project.id, key, { status, mainSession, title });
+    const s = status.trim();
+    assertFeatureStatus(s);
+    return this.repos.upsertFeature(this.project.id, key, { status: s, mainSession, title });
   }
 
   /** 获取主处理锁：同一功能同一时刻只允许一个 Session。持有者重入返回 acquired=true。 */

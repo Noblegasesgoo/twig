@@ -31,6 +31,27 @@ export interface Feature {
 /** 任务类型常量（规范 §7）：新需求走临时分支规则，其余复用当前分支 */
 export const TASK_TYPES = ["新需求", "延续", "变更", "缺陷", "重构", "验证续作"] as const;
 
+/**
+ * 功能状态机（写入侧合法值）：update-status 与 start-feature 排队登记只允许这些值。
+ * 「未建档」只是列表展示的派生值，不允许写入。「排队中」由 start-feature 自动写入，
+ * 也允许 update-status 显式恢复。
+ */
+export const FEATURE_STATUSES = ["待澄清", "待确认", "排队中", "开发中", "验证中", "阻塞", "已完成"] as const;
+
+/** 校验任务类型：非法值（错字/任意值）直接抛错并列出合法值，防止静默落入"复用当前分支"绕过新需求临时分支规则 */
+export function assertTaskType(type: string): void {
+  if (!(TASK_TYPES as readonly string[]).includes(type)) {
+    throw new Error(`非法任务类型：「${type}」；合法值：${TASK_TYPES.join("/")}`);
+  }
+}
+
+/** 校验功能状态：非法值（错字/任意值）直接抛错并列出合法值，防止依赖判定按「已完成」精确匹配时被笔误卡死 */
+export function assertFeatureStatus(status: string): void {
+  if (!(FEATURE_STATUSES as readonly string[]).includes(status)) {
+    throw new Error(`非法状态值：「${status}」；合法值：${FEATURE_STATUSES.join("/")}`);
+  }
+}
+
 export interface SessionEntry {
   id: number;
   projectId: number;

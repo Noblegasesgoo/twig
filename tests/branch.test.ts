@@ -7,6 +7,7 @@ import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
 import { BranchService, featureBranchName } from "../src/services/branchService.js";
 import { FeatureService } from "../src/services/featureService.js";
+import { FEATURE_STATUSES, TASK_TYPES } from "../src/domain/types.js";
 
 let root: string;
 let repos: Repositories;
@@ -175,5 +176,72 @@ describe("BranchService 新需求临时分支规则", () => {
     new BranchService(repos, project()).startFeature("feat-c", "新需求", "S-3");
     const headAfter = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     expect(headAfter).toBe(headBefore);
+  });
+});
+
+describe("枚举校验（review 中-4/中-5）", () => {
+  it("非法 taskType（错字）：报错列出合法值，不建分支、不切分支、不写 db", () => {
+    const svc = new BranchService(repos, project());
+    const before = currentBranch();
+    expect(() => svc.startFeature("typo-feat", "新需", "S-1")).toThrow(/非法任务类型：「新需」；合法值：/);
+    expect(() => svc.startFeature("typo-feat", "新需", "S-1")).toThrow(/新需求\/延续\/变更\/缺陷\/重构\/验证续作/);
+    expect(currentBranch()).toBe(before);
+    expect(repos.getFeature(project().id, "typo-feat")).toBeUndefined(); // 未登记，不可能落"复用当前分支"
+    expect(repos.getLock(project().id, "typo-feat")).toBeUndefined();
+  });
+
+  it("合法 taskType 全部通过：「新需求」拉临时分支，其余复用当前分支并如实登记", () => {
+    const svc = new BranchService(repos, project());
+    for (const [i, t] of TASK_TYPES.entries()) {
+      if (t === "新需求") {
+        const r = svc.startFeature(`loop-${i}`, t, "S-1");
+        expect(r.branch).toBe(`${devBranch()}-loop-${i}`);
+        execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
+      } else {
+        const before = currentBranch();
+        const r = svc.startFeature(`loop-${i}`, t, "S-1");
+        expect(r.branch).toBe(before);
+        expect(currentBranch()).toBe(before); // 复用，不拉分支
+      }
+      expect(repos.getFeature(project().id, `loop-${i}`)!.taskType).toBe(t);
+    }
+  });
+
+  it("taskType 首尾空白：宽容剔除后按合法值走新需求分支规则", () => {
+    const svc = new BranchService(repos, project());
+    const r = svc.startFeature("spaced", " 新需求 ", "S-1");
+    expect(r.branch).toBe(`${devBranch()}-spaced`);
+    expect(repos.getFeature(project().id, "spaced")!.taskType).toBe("新需求"); // 落库为剔除空白后的精确值
+  });
+
+  it("updateStatus 非法状态（漏「已」字）：报错且不写库", () => {
+    const features = new FeatureService(repos, project());
+    expect(() => features.updateStatus("st-feat", "完成")).toThrow(/非法状态值：「完成」；合法值：/);
+    expect(() => features.updateStatus("st-feat", "完成")).toThrow(/待澄清\/待确认\/排队中\/开发中\/验证中\/阻塞\/已完成/);
+    expect(repos.getFeature(project().id, "st-feat")).toBeUndefined();
+  });
+
+  it("updateStatus 合法值全部通过（含「排队中」），「已完成 」空白被剔除后落库", () => {
+    const features = new FeatureService(repos, project());
+    for (const s of FEATURE_STATUSES) {
+      const f = features.updateStatus("st-feat", s);
+      expect(f.status).toBe(s);
+    }
+    expect(repos.getFeature(project().id, "st-feat")!.status).toBe("已完成");
+    const f = features.updateStatus("st-feat", " 已完成 ");
+    expect(f.status).toBe("已完成"); // 带空格不再落库成死状态
+  });
+
+  it("依赖置「已完成 」（带空格笔误）：落库为精确值，依赖者重新 start_feature 立即解除排队", () => {
+    const svc = new BranchService(repos, project());
+    svc.startFeature("dep-feat", "新需求", "S-1");
+    execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
+    expect(svc.startFeature("waiter", "新需求", "S-2", undefined, ["dep-feat"]).queued).toBe(true);
+    new FeatureService(repos, project()).updateStatus("dep-feat", " 已完成 ");
+    expect(repos.getFeature(project().id, "dep-feat")!.status).toBe("已完成");
+    execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
+    const r = svc.startFeature("waiter", "新需求", "S-2", undefined, ["dep-feat"]);
+    expect(r.queued).toBe(false);
+    expect(r.branch).toBe(`${devBranch()}-waiter`);
   });
 });

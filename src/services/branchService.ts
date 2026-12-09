@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Project } from "../domain/types.js";
+import { assertTaskType } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 
 export interface StartFeatureResult {
@@ -66,6 +67,9 @@ export class BranchService {
   }
 
   startFeature(key: string, taskType: string, sessionId: string, title?: string, dependsOn: string[] = [], base?: string): StartFeatureResult {
+    // 0. 入口枚举校验：错字/任意类型直接报错（首尾空白宽容剔除），防止静默落入"复用当前分支"
+    const type = taskType.trim();
+    assertTaskType(type);
     // 1. 依赖排队检查：任一依赖未「已完成」→ 排队，不拉分支
     const blockers = dependsOn.filter((d) => {
       if (d === key) return false;
@@ -75,7 +79,7 @@ export class BranchService {
     if (blockers.length > 0) {
       this.repos.upsertFeature(this.project.id, key, {
         title,
-        taskType,
+        taskType: type,
         dependsOn,
         status: "排队中",
         mainSession: sessionId,
@@ -90,7 +94,7 @@ export class BranchService {
     }
 
     // 2. 新需求：先确认源分支，先取主处理锁，成功后再拉临时分支
-    if (taskType === "新需求") {
+    if (type === "新需求") {
       const source = base ?? this.currentBranch();
       const branch = featureBranchName(source, key);
       this.assertBranchExists(source);
@@ -114,7 +118,7 @@ export class BranchService {
       }
       this.repos.upsertFeature(this.project.id, key, {
         title,
-        taskType,
+        taskType: type,
         dependsOn,
         branch,
         status: "开发中",
@@ -135,7 +139,7 @@ export class BranchService {
     const lock = this.repos.acquireLock(this.project.id, key, sessionId);
     this.repos.upsertFeature(this.project.id, key, {
       title,
-      taskType,
+      taskType: type,
       dependsOn,
       branch,
       status: "开发中",

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
+import { FEATURE_STATUSES, TASK_TYPES } from "../domain/types.js";
 import { SpecService } from "../services/specService.js";
 import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
@@ -101,13 +102,13 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
       },
       {
         name: "update_feature_status",
-        description: "更新功能状态（待澄清/待确认/开发中/验证中/阻塞/已完成）与主处理 Session（devguard 库为状态权威，档案文件由交接流程维护）。",
+        description: "更新功能状态（待澄清/待确认/排队中/开发中/验证中/阻塞/已完成）与主处理 Session（devguard 库为状态权威，档案文件由交接流程维护）。状态值服务端枚举校验，非法值报错。",
         inputSchema: {
           type: "object",
           properties: {
             root: { type: "string" },
             feature_key: { type: "string" },
-            status: { type: "string" },
+            status: { type: "string", enum: [...FEATURE_STATUSES] },
             main_session: { type: "string" },
             title: { type: "string" },
           },
@@ -122,7 +123,7 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
           properties: {
             root: { type: "string" },
             feature_key: { type: "string" },
-            task_type: { type: "string", enum: ["新需求", "延续", "变更", "缺陷", "重构", "验证续作"] },
+            task_type: { type: "string", enum: [...TASK_TYPES] },
             session_id: { type: "string" },
             title: { type: "string" },
             base: { type: "string", description: "源分支：临时分支从它创建并命名为 <源分支>-<功能key>；开工前必须先与开发者确认；不传默认当前分支" },
