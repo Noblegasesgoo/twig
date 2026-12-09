@@ -70,13 +70,15 @@ node $DG get-spec              # 必读：当前生效的开发工作流规范�
 node $DG status                # 看全部功能状态/分支/锁（= 全局广播队列）
 ```
 
-**新需求开工（规则：先拉子分支再写代码）**：
+**新需求开工（规则：先确认源分支，再拉临时分支写代码）**：
+
+开工前必须先询问开发者：本次从哪个源分支拉出临时分支。然后：
 
 ```bash
-node $DG start-feature --key <feature-key> --type 新需求 --session <S-xxx> [--title 标题] [--depends-on 其他key,逗号分隔]
+node $DG start-feature --key <feature-key> --type 新需求 --session <S-xxx> --base <源分支> [--title 标题] [--depends-on 其他key,逗号分隔]
 ```
 
-输出 `queued: true`（退出码 2）说明依赖未「已完成」，已登记排队——不得拉分支、不得改代码；等依赖被开发者合并、你执行 `update-status --status 已完成` 后重跑本条命令。其他任务类型（延续/缺陷/重构）同样用 `start-feature`，复用当前分支不加 `-b`。
+临时分支命名为 `<源分支>-<feature-key>`（如 `main-奖励配置`、`feature/财务工资报表开发-奖励配置`；不用 `/` 分隔是因 git 禁止 `X` 与 `X/...` 同名共存），完成后由开发者合回源分支；不传 `--base` 时默认以当前分支为源。输出 `queued: true`（退出码 2）说明依赖未「已完成」，已登记排队——不得拉分支、不得改代码；等依赖被开发者合并、你执行 `update-status --status 已完成` 后重跑本条命令。其他任务类型（延续/缺陷/重构）同样用 `start-feature`，复用当前分支不加 `-b`。
 
 **开发中**：
 

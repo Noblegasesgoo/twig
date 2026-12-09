@@ -26,7 +26,7 @@ function writeAgentsEntry(root: string, archiveRoot: string, dgPath: string): st
     "",
     `本项目的开发约束由本地 devguard 服务托管（数据全部在 ~/.devguard；每台开发机各自部署）。`,
     `定位 devguard（任何机器通用，按序尝试直到命中）：① 命令 \`command -v devguard\`（全局安装）② 环境变量 DEVGUARD_BIN ③ ~/projects/devguard/dist/cli.js（clone 约定位置，本机实际位于 ${dgPath}）④ /Applications/devguard.app/Contents/Resources/devguard-cli（桌面端内置，可直接执行）⑤ 对 ~/projects 做浅层 find。全部未命中 → 提示开发者先安装：clone devguard 仓库后执行 npm install && npm run build，或下载桌面端（Release）。`,
-    `开始任何修改前：执行 devguard 的 get-spec 与 status 读取规范和全局开发队列；新需求先跑 start-feature 从当前开发分支拉子分支 feature/<key> 并获得主处理锁再写代码；有依赖的任务传 depends-on，依赖未「已完成」自动排队，等开发者合并后再拉新分支开工。`,
+    `开始任何修改前：执行 devguard 的 get-spec 与 status 读取规范和全局开发队列；新需求先与开发者确认源分支，再跑 start-feature --base <源分支> 拉临时分支（<源分支>-<key>）并获得主处理锁再写代码；有依赖的任务传 depends-on，依赖未「已完成」自动排队，等开发者合并后再拉新分支开工。`,
     `交接前：append-session 记录会话、check 自检、显式 git add。规范全文与接入规程见 devguard 仓库 docs/AGENT-ONBOARDING.md。`,
     `**git commit / push / 合并永远由开发者本人执行**——Agent 与 devguard 只维护暂存区，不提交。`,
     `服务不可用时降级：直接阅读 ${archiveRoot}/ 下文件并按规范执行，恢复后补登记。`,
@@ -123,16 +123,17 @@ program
 
 program
   .command("start-feature")
-  .description("开工登记：新需求自动拉 feature/<key> 子分支 + 主处理锁；depends-on 未「已完成」则排队（等价 MCP start_feature）")
+  .description("开工登记：新需求从源分支拉临时分支（<源分支>-<key>，--base 指定源分支，开工前必须先与开发者确认）+ 主处理锁；depends-on 未「已完成」则排队（等价 MCP start_feature）")
   .requiredOption("--key <key>", "功能标识，如 user-export")
   .requiredOption("--type <type>", "任务类型：新需求/延续/变更/缺陷/重构/验证续作")
   .requiredOption("--session <id>", "Session 标识，如 S-2026-12-08-01")
   .option("--title <title>", "功能标题")
+  .option("--base <branch>", "源分支：临时分支从它创建并命名为 <源分支>-<key>；不传默认当前分支；开工前必须先与开发者确认")
   .option("--depends-on <keys>", "依赖的功能 key，逗号分隔", (v: string) => v.split(",").map((s) => s.trim()).filter(Boolean), [] as string[])
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
     const { project } = new ProjectResolver(repos).resolve(opts.root);
-    const r = new BranchService(repos, project).startFeature(opts.key, opts.type, opts.session, opts.title, opts.dependsOn);
+    const r = new BranchService(repos, project).startFeature(opts.key, opts.type, opts.session, opts.title, opts.dependsOn, opts.base);
     console.log(JSON.stringify(r, null, 2));
     process.exit(r.queued ? 2 : 0); // 排队退出码 2，便于脚本判断
   });

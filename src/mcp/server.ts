@@ -116,7 +116,7 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
       },
       {
         name: "start_feature",
-        description: "开工登记（新需求分支规则）：任务类型为「新需求」时从当前开发分支拉子分支 feature/<key> 并获得主处理锁；声明 depends_on 的功能在依赖未「已完成」时自动进入排队（不拉分支）。广播机制 = 其他 Agent 启动时经 list_features/get_feature_state 读到本功能的 branch/lock/status。devguard 与 Agent 均不执行 git commit/push，提交永远由开发者本人完成。",
+        description: "开工登记（新需求分支规则）：任务类型为「新需求」时从源分支（base，开工前必须先与开发者确认；不传默认当前分支）拉临时分支 <源分支>-<功能key>（不用 / 分隔是因 git 禁止 X 与 X/... 共存）并获得主处理锁；声明 depends_on 的功能在依赖未「已完成」时自动进入排队（不拉分支）。广播机制 = 其他 Agent 启动时经 list_features/get_feature_state 读到本功能的 branch/lock/status。devguard 与 Agent 均不执行 git commit/push，提交永远由开发者本人完成。",
         inputSchema: {
           type: "object",
           properties: {
@@ -125,6 +125,7 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
             task_type: { type: "string", enum: ["新需求", "延续", "变更", "缺陷", "重构", "验证续作"] },
             session_id: { type: "string" },
             title: { type: "string" },
+            base: { type: "string", description: "源分支：临时分支从它创建并命名为 <源分支>-<功能key>；开工前必须先与开发者确认；不传默认当前分支" },
             depends_on: { type: "array", items: { type: "string" }, description: "本功能依赖的功能 key；任一未「已完成」则排队等待" },
           },
           required: ["feature_key", "task_type", "session_id"],
@@ -216,6 +217,7 @@ export async function startMcpServer(repos: Repositories): Promise<void> {
             args.session_id ?? "",
             args.title,
             dependsOn,
+            args.base,
           );
           break;
         }

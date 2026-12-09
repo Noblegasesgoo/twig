@@ -5,13 +5,28 @@ import type { Repositories } from "../storage/repositories.js";
 export interface StartFeatureResult {
   queued: boolean;
   branch: string | null;
+  /** 临时分支的源分支（仅新需求拉分支时有值） */
+  base: string | null;
   blockers: string[];
   message: string;
 }
 
 /**
+ * 临时分支命名分隔符：<源分支><分隔符><功能名>。
+ * 2026-12-09 老板拍板：用 "-" 连接（规则原文的 "/" 因 git 禁止 ref X 与 X/... 共存（D/F 冲突）
+ * 物理不可实现，源分支存在时 <源分支>/<功能名> 永远创建失败）。
+ */
+export const FEATURE_BRANCH_SEPARATOR = "-";
+
+/** 临时分支名：<源分支><分隔符><功能名>，如 main-奖励配置、feature/财务工资报表开发-奖励配置 */
+export function featureBranchName(base: string, key: string): string {
+  return `${base}${FEATURE_BRANCH_SEPARATOR}${key}`;
+}
+
+/**
  * 分支与排队服务：
- * - 新需求：从当前开发分支拉子分支 feature/<key>，获取主处理锁，状态置「开发中」；
+ * - 新需求：开工前必须先与开发者确认源分支（base，未指定时默认当前分支），
+ *   从源分支拉临时分支 <源分支><分隔符><key>，获取主处理锁，状态置「开发中」；
  * - 声明了 depends_on 的功能：任一依赖未「已完成」则进入「排队中」，不拉分支；
  * - 其他任务类型（延续/缺陷/重构等）：复用当前分支，仅登记与加锁。
  * devguard 与 Agent 均不执行 git commit/push——提交永远由开发者本人完成。
@@ -22,13 +37,34 @@ export class BranchService {
     private project: Project,
   ) {}
 
-  currentBranch(): string {
-    return execFileSync("git", ["-C", this.project.rootPath, "rev-parse", "--abbrev-ref", "HEAD"], {
+  private git(args: string[], quiet = false): string {
+    return execFileSync("git", ["-C", this.project.rootPath, ...args], {
       encoding: "utf8",
+      stdio: ["ignore", "pipe", quiet ? "pipe" : "inherit"],
     }).trim();
   }
 
-  startFeature(key: string, taskType: string, sessionId: string, title?: string, dependsOn: string[] = []): StartFeatureResult {
+  currentBranch(): string {
+    return this.git(["rev-parse", "--abbrev-ref", "HEAD"]);
+  }
+
+  private assertBranchExists(base: string): void {
+    try {
+      this.git(["rev-parse", "--verify", `${base}^{commit}`], true);
+    } catch {
+      throw new Error(`源分支不存在：${base}；开工前请先与开发者确认从哪个源分支拉临时分支`);
+    }
+  }
+
+  private assertRefName(name: string): void {
+    try {
+      this.git(["check-ref-format", "--branch", name], true);
+    } catch {
+      throw new Error(`临时分支名不合法：${name}（源分支与功能 key 拼接后须符合 git ref 规范）`);
+    }
+  }
+
+  startFeature(key: string, taskType: string, sessionId: string, title?: string, dependsOn: string[] = [], base?: string): StartFeatureResult {
     // 1. 依赖排队检查：任一依赖未「已完成」→ 排队，不拉分支
     const blockers = dependsOn.filter((d) => {
       if (d === key) return false;
@@ -46,16 +82,24 @@ export class BranchService {
       return {
         queued: true,
         branch: null,
+        base: null,
         blockers,
         message: `依赖未就绪（${blockers.join("、")}），已登记为排队中；依赖合并完成、状态置「已完成」后重新调用 start_feature`,
       };
     }
 
-    // 2. 新需求：从当前开发分支拉子分支
+    // 2. 新需求：先确认源分支，再拉层级临时分支
     if (taskType === "新需求") {
-      const branch = `feature/${key}`;
-      const base = this.currentBranch();
-      execFileSync("git", ["-C", this.project.rootPath, "checkout", "-b", branch, base], { stdio: ["ignore", "pipe", "pipe"] });
+      const source = base ?? this.currentBranch();
+      const branch = featureBranchName(source, key);
+      this.assertBranchExists(source);
+      this.assertRefName(branch);
+      try {
+        this.git(["checkout", "-b", branch, source]);
+      } catch (e) {
+        const detail = (e as { stderr?: Buffer | string }).stderr?.toString().trim() || (e instanceof Error ? e.message : String(e));
+        throw new Error(`创建临时分支 ${branch}（基于 ${source}）失败：${detail}`);
+      }
       const lock = this.repos.acquireLock(this.project.id, key, sessionId);
       this.repos.upsertFeature(this.project.id, key, {
         title,
@@ -65,13 +109,15 @@ export class BranchService {
         status: "开发中",
         mainSession: sessionId,
       });
+      const baseNote = base ? "" : `（未指定源分支，默认基于当前分支 ${source}；开工前应先与开发者确认源分支）`;
       return {
         queued: false,
         branch,
+        base: source,
         blockers: [],
         message: lock.acquired
-          ? `已基于 ${base} 创建子分支 ${branch}，获得主处理锁（${sessionId}）；开发完成后由开发者本人提交合并`
-          : `分支 ${branch} 已创建，但主处理锁被 ${lock.holder} 持有，请先协调`,
+          ? `已基于源分支 ${source} 创建临时分支 ${branch}${baseNote}，获得主处理锁（${sessionId}）；开发完成后由开发者本人提交并合回 ${source}`
+          : `临时分支 ${branch} 已创建，但主处理锁被 ${lock.holder} 持有，请先协调`,
       };
     }
 
@@ -89,6 +135,7 @@ export class BranchService {
     return {
       queued: false,
       branch,
+      base: null,
       blockers: [],
       message: lock.acquired
         ? `复用当前分支 ${branch}，获得主处理锁（${sessionId}）`

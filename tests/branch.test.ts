@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
-import { BranchService } from "../src/services/branchService.js";
+import { BranchService, featureBranchName } from "../src/services/branchService.js";
 import { FeatureService } from "../src/services/featureService.js";
 
 let root: string;
@@ -40,18 +40,55 @@ function devBranch(): string {
   return "master";
 }
 
-describe("BranchService 新需求子分支规则", () => {
-  it("新需求：从当前开发分支拉 feature/<key> 子分支并加锁", () => {
+describe("BranchService 新需求临时分支规则", () => {
+  it("新需求：未指定源分支时默认以当前分支为源，拉 <源分支>-<key> 临时分支并加锁", () => {
     const svc = new BranchService(repos, project());
     const r = svc.startFeature("user-export", "新需求", "S-1", "用户导出");
     expect(r.queued).toBe(false);
-    expect(r.branch).toBe("feature/user-export");
-    expect(currentBranch()).toBe("feature/user-export");
-    expect(svc.currentBranch()).toBe("feature/user-export");
+    expect(r.branch).toBe(`${devBranch()}-user-export`);
+    expect(r.base).toBe(devBranch());
+    expect(r.message).toContain("未指定源分支");
+    expect(currentBranch()).toBe(`${devBranch()}-user-export`);
+    expect(svc.currentBranch()).toBe(`${devBranch()}-user-export`);
     const meta = repos.getFeature(project().id, "user-export")!;
     expect(meta.status).toBe("开发中");
     expect(meta.taskType).toBe("新需求");
-    expect(meta.branch).toBe("feature/user-export");
+    expect(meta.branch).toBe(`${devBranch()}-user-export`);
+  });
+
+  it("新需求：--base 指定源分支时从其拉分支，基于源分支最新提交", () => {
+    // 源分支上有一个领先开发分支的提交
+    execFileSync("git", ["-C", root, "checkout", "-q", "-b", "feature/财务工资报表开发"]);
+    writeFileSync(join(root, "base-marker.txt"), "base\n");
+    execFileSync("git", ["-C", root, "add", "base-marker.txt"]);
+    execFileSync("git", ["-C", root, "commit", "-q", "-m", "base work"]);
+    const baseHead = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
+
+    const svc = new BranchService(repos, project());
+    const r = svc.startFeature("奖励配置", "新需求", "S-1", "奖励配置", [], "feature/财务工资报表开发");
+    expect(r.queued).toBe(false);
+    expect(r.branch).toBe(featureBranchName("feature/财务工资报表开发", "奖励配置"));
+    expect(r.branch).toBe("feature/财务工资报表开发-奖励配置");
+    expect(r.base).toBe("feature/财务工资报表开发");
+    expect(r.message).not.toContain("未指定源分支");
+    expect(currentBranch()).toBe("feature/财务工资报表开发-奖励配置");
+    // 新分支基于源分支最新提交，而非当前所在分支
+    const head = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    expect(head).toBe(baseHead);
+  });
+
+  it("源分支不存在：报错提示先与开发者确认，不拉分支、不改状态", () => {
+    const svc = new BranchService(repos, project());
+    expect(() => svc.startFeature("ghost", "新需求", "S-1", undefined, [], "no-such-branch")).toThrow(/源分支不存在/);
+    expect(currentBranch()).toBe(devBranch());
+    expect(repos.getFeature(project().id, "ghost")).toBeUndefined();
+  });
+
+  it("拼接后分支名不合法（key 含 ..）：报清晰错误", () => {
+    const svc = new BranchService(repos, project());
+    expect(() => svc.startFeature("bad..key", "新需求", "S-1")).toThrow(/不合法/);
+    expect(currentBranch()).toBe(devBranch());
   });
 
   it("非新需求类型：复用当前分支，不新建分支", () => {
@@ -59,6 +96,7 @@ describe("BranchService 新需求子分支规则", () => {
     const before = currentBranch();
     const r = svc.startFeature("hotfix-x", "缺陷", "S-2");
     expect(r.branch).toBe(before);
+    expect(r.base).toBeNull();
     expect(currentBranch()).toBe(before);
   });
 
@@ -74,7 +112,7 @@ describe("BranchService 新需求子分支规则", () => {
     expect(repos.getFeature(project().id, "feat-b")!.status).toBe("排队中");
   });
 
-  it("依赖置「已完成」后重新 start_feature：解除排队并拉新子分支", () => {
+  it("依赖置「已完成」后重新 start_feature：解除排队并拉新临时分支", () => {
     const svc = new BranchService(repos, project());
     svc.startFeature("feat-a", "新需求", "S-1");
     execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
@@ -83,8 +121,8 @@ describe("BranchService 新需求子分支规则", () => {
     execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
     const r = svc.startFeature("feat-b", "新需求", "S-2", undefined, ["feat-a"]);
     expect(r.queued).toBe(false);
-    expect(r.branch).toBe("feature/feat-b");
-    expect(currentBranch()).toBe("feature/feat-b");
+    expect(r.branch).toBe(`${devBranch()}-feat-b`);
+    expect(currentBranch()).toBe(`${devBranch()}-feat-b`);
   });
 
   it("状态视图：branch/blockedBy/排队中对其他 Agent 可见（广播）", () => {
@@ -96,7 +134,7 @@ describe("BranchService 新需求子分支规则", () => {
     expect(state.status).toBe("排队中");
     expect(state.blockedBy).toEqual(["feat-a"]);
     const a = new FeatureService(repos, project()).getState("feat-a");
-    expect(a.branch).toBe("feature/feat-a");
+    expect(a.branch).toBe(`${devBranch()}-feat-a`);
     expect(a.lock?.sessionId).toBe("S-1");
   });
 

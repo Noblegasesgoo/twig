@@ -21,14 +21,14 @@ export interface Feature {
   mainSession: string;
   /** 任务类型：新需求/延续/变更/缺陷/重构/验证续作（见 TaskType） */
   taskType: string;
-  /** 新需求子分支名（feature/<key>）；其他类型为当前分支记录 */
+  /** 新需求临时分支名（<源分支>-<key>，分隔符见 branchService.FEATURE_BRANCH_SEPARATOR）；其他类型为当前分支记录 */
   branch: string;
   /** 依赖的功能 key 列表；任一依赖未「已完成」则本功能排队等待 */
   dependsOn: string[];
   updatedAt: string;
 }
 
-/** 任务类型常量（规范 §7）：新需求走子分支规则，其余复用当前分支 */
+/** 任务类型常量（规范 §7）：新需求走临时分支规则，其余复用当前分支 */
 export const TASK_TYPES = ["新需求", "延续", "变更", "缺陷", "重构", "验证续作"] as const;
 
 export interface SessionEntry {
