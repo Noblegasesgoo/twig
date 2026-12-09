@@ -78,6 +78,38 @@ describe("BranchService 新需求临时分支规则", () => {
     expect(head).toBe(baseHead);
   });
 
+  it("锁被其他 Session 持有：不建分支、不切分支、不写 db，报出持有者与指引", () => {
+    const svc = new BranchService(repos, project());
+    repos.acquireLock(project().id, "locked-feat", "S-other");
+    const branchBefore = currentBranch();
+    expect(() => svc.startFeature("locked-feat", "新需求", "S-me")).toThrow(/主处理锁被 S-other 持有/);
+    expect(currentBranch()).toBe(branchBefore); // 工作区分支未变
+    const branchList = execFileSync("git", ["-C", root, "branch", "--list", `${devBranch()}-locked-feat`], { encoding: "utf8" }).trim();
+    expect(branchList).toBe(""); // 临时分支未创建
+    expect(repos.getFeature(project().id, "locked-feat")).toBeUndefined(); // db 无登记
+    expect(repos.getLock(project().id, "locked-feat")!.sessionId).toBe("S-other"); // 原持有者锁不受影响
+  });
+
+  it("取锁成功但拉分支失败：回滚释放主处理锁，不留残留", () => {
+    // 预先手动创建同名分支，使 checkout -b 失败
+    execFileSync("git", ["-C", root, "branch", featureBranchName(devBranch(), "clash")]);
+    const svc = new BranchService(repos, project());
+    expect(() => svc.startFeature("clash", "新需求", "S-1")).toThrow(/创建临时分支/);
+    expect(repos.getLock(project().id, "clash")).toBeUndefined(); // 锁已回滚
+    expect(repos.getFeature(project().id, "clash")).toBeUndefined();
+    expect(currentBranch()).toBe(devBranch());
+  });
+
+  it("同一 Session 重复 start_feature：锁幂等可重入，失败重试不破坏既有锁", () => {
+    const svc = new BranchService(repos, project());
+    svc.startFeature("repeat", "新需求", "S-1");
+    expect(repos.getLock(project().id, "repeat")!.sessionId).toBe("S-1");
+    execFileSync("git", ["-C", root, "checkout", "-q", devBranch()]);
+    // 同名分支已存在，checkout -b 会失败——既有锁（本 Session 持有）不得被回滚
+    expect(() => svc.startFeature("repeat", "新需求", "S-1")).toThrow(/创建临时分支/);
+    expect(repos.getLock(project().id, "repeat")!.sessionId).toBe("S-1");
+  });
+
   it("源分支不存在：报错提示先与开发者确认，不拉分支、不改状态", () => {
     const svc = new BranchService(repos, project());
     expect(() => svc.startFeature("ghost", "新需求", "S-1", undefined, [], "no-such-branch")).toThrow(/源分支不存在/);

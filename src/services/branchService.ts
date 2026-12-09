@@ -26,7 +26,8 @@ export function featureBranchName(base: string, key: string): string {
 /**
  * 分支与排队服务：
  * - 新需求：开工前必须先与开发者确认源分支（base，未指定时默认当前分支），
- *   从源分支拉临时分支 <源分支><分隔符><key>，获取主处理锁，状态置「开发中」；
+ *   先获取主处理锁（锁被其他 Session 持有则直接失败，不产生任何副作用），
+ *   成功后从源分支拉临时分支 <源分支><分隔符><key>，状态置「开发中」；
  * - 声明了 depends_on 的功能：任一依赖未「已完成」则进入「排队中」，不拉分支；
  * - 其他任务类型（延续/缺陷/重构等）：复用当前分支，仅登记与加锁。
  * devguard 与 Agent 均不执行 git commit/push——提交永远由开发者本人完成。
@@ -88,19 +89,29 @@ export class BranchService {
       };
     }
 
-    // 2. 新需求：先确认源分支，再拉层级临时分支
+    // 2. 新需求：先确认源分支，先取主处理锁，成功后再拉临时分支
     if (taskType === "新需求") {
       const source = base ?? this.currentBranch();
       const branch = featureBranchName(source, key);
       this.assertBranchExists(source);
       this.assertRefName(branch);
+      const priorLock = this.repos.getLock(this.project.id, key);
+      const lock = this.repos.acquireLock(this.project.id, key, sessionId);
+      if (!lock.acquired) {
+        throw new Error(
+          `主处理锁被 ${lock.holder} 持有，无法开工：本次未创建分支、未切换分支、未写入登记。请先联系持有者协调；确认其失联后可先执行 lock release --force 释放锁，再重新 start-feature`,
+        );
+      }
       try {
         this.git(["checkout", "-b", branch, source]);
       } catch (e) {
+        // 仅回滚本次新获取的锁；本 Session 原本就持锁（幂等重入）时不动既有锁
+        if (!priorLock || priorLock.sessionId !== sessionId) {
+          this.repos.releaseLock(this.project.id, key, sessionId);
+        }
         const detail = (e as { stderr?: Buffer | string }).stderr?.toString().trim() || (e instanceof Error ? e.message : String(e));
-        throw new Error(`创建临时分支 ${branch}（基于 ${source}）失败：${detail}`);
+        throw new Error(`创建临时分支 ${branch}（基于 ${source}）失败：${detail}（已回滚本次获取的主处理锁）`);
       }
-      const lock = this.repos.acquireLock(this.project.id, key, sessionId);
       this.repos.upsertFeature(this.project.id, key, {
         title,
         taskType,
@@ -115,9 +126,7 @@ export class BranchService {
         branch,
         base: source,
         blockers: [],
-        message: lock.acquired
-          ? `已基于源分支 ${source} 创建临时分支 ${branch}${baseNote}，获得主处理锁（${sessionId}）；开发完成后由开发者本人提交并合回 ${source}`
-          : `临时分支 ${branch} 已创建，但主处理锁被 ${lock.holder} 持有，请先协调`,
+        message: `已基于源分支 ${source} 创建临时分支 ${branch}${baseNote}，获得主处理锁（${sessionId}）；开发完成后由开发者本人提交并合回 ${source}`,
       };
     }
 
