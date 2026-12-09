@@ -26,11 +26,14 @@ echo "$DEVGUARD_BIN"                          # 应为 cli.js 完整路径
 ls ~/projects/devguard/dist/cli.js 2>/dev/null
 ls ~/.devguard/dist/cli.js 2>/dev/null
 
-# ④ 浅层搜索 projects 目录（限定深度，避免全盘扫描）
+# ④ 桌面端内置 CLI（下载 Release 包的用户；可直接执行，无需 Node）
+ls /Applications/devguard.app/Contents/Resources/devguard-cli 2>/dev/null
+
+# ⑤ 浅层搜索 projects 目录（限定深度，避免全盘扫描）
 find ~/projects -maxdepth 3 -path "*/devguard/dist/cli.js" 2>/dev/null | head -1
 ```
 
-把命中的路径记为 `DG`（下文 `node $DG` 即调用；若 ① 命中则直接用 `devguard` 命令）。全部未命中 → 提示开发者先安装（见文末「开发者安装指引」），然后停止。
+把命中的路径记为 `DG`（下文 `node $DG` 即调用；① 命中用 `devguard`，④ 命中直接执行该脚本本身）。全部未命中 → 提示开发者先安装（见文末「开发者安装指引」），然后停止。
 
 ## 第 2 步：判断当前仓库是否已接入
 
@@ -110,5 +113,7 @@ cd ~/projects/devguard
 npm install && npm run build
 # 国内网络如下载缓慢：npm_config_registry=https://registry.npmmirror.com npm install
 ```
+
+或不装 Node 的替代方案：直接下载 Release 里的桌面端（macOS），解压把 devguard.app 放入 /Applications——app 内置完整 CLI（`/Applications/devguard.app/Contents/Resources/devguard-cli`），Agent 定位序列第 ④ 级即可命中。
 
 安装完成后重新对 agent 说「接入 devguard」即可。

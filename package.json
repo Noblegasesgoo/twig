@@ -1,6 +1,6 @@
 {
   "name": "devguard",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "本地开发约束框架服务：以 MCP 无缝接入任意开发 Agent；档案留在仓库，数据全部存在开发者本地",
   "type": "module",
   "license": "MIT",
@@ -29,6 +29,9 @@
       "!**/{test,tests,coverage,docs}/**"
     ],
     "directories": { "output": "release" },
+    "extraResources": [
+      { "from": "scripts/devguard-cli", "to": "devguard-cli" }
+    ],
     "asar": false,
     "npmRebuild": false,
     "mac": {
