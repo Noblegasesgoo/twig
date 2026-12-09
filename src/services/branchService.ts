@@ -31,7 +31,7 @@ export function featureBranchName(base: string, key: string): string {
  *   成功后从源分支拉临时分支 <源分支><分隔符><key>，状态置「开发中」；
  * - 声明了 depends_on 的功能：任一依赖未「已完成」则进入「排队中」，不拉分支；
  * - 其他任务类型（延续/缺陷/重构等）：复用当前分支，仅登记与加锁。
- * devguard 与 Agent 均不执行 git commit/push——提交永远由开发者本人完成。
+ * twig 与 Agent 均不执行 git commit/push——提交永远由开发者本人完成。
  */
 export class BranchService {
   constructor(

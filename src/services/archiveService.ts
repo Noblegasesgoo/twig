@@ -99,7 +99,7 @@ export class ArchiveService {
     const abs = this.resolveSafe(rel);
     if (!abs) throw new Error(`非法路径（只允许 ${this.project.archiveRoot} 内的 .md 文件）：${rel}`);
     if (Buffer.byteLength(content, "utf8") > 1024 * 1024) throw new Error("文件超过 1MB，拒绝写入");
-    const tmp = `${abs}.devguard-tmp`;
+    const tmp = `${abs}.twig-tmp`;
     writeFileSync(tmp, content, "utf8");
     renameSync(tmp, abs);
     this.gitAdd([abs]);

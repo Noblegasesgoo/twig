@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
@@ -22,28 +22,28 @@ function writeAgentsEntry(root: string, archiveRoot: string, dgPath: string): st
   const target = join(root, "AGENTS.md");
   const entry = [
     "",
-    "## 开发工作流（devguard）",
+    "## 开发工作流（twig）",
     "",
-    `本项目的开发约束由本地 devguard 服务托管（数据全部在 ~/.devguard；每台开发机各自部署）。`,
-    `定位 devguard（任何机器通用，按序尝试直到命中）：① 命令 \`command -v devguard\`（全局安装）② 环境变量 DEVGUARD_BIN ③ ~/projects/devguard/dist/cli.js（clone 约定位置，本机实际位于 ${dgPath}）④ /Applications/devguard.app/Contents/Resources/devguard-cli（桌面端内置，可直接执行）⑤ 对 ~/projects 做浅层 find。全部未命中 → 提示开发者先安装：clone devguard 仓库后执行 npm install && npm run build，或下载桌面端（Release）。`,
-    `开始任何修改前：执行 devguard 的 get-spec 与 status 读取规范和全局开发队列；新需求先与开发者确认源分支，再跑 start-feature --base <源分支> 拉临时分支（<源分支>-<key>）并获得主处理锁再写代码；有依赖的任务传 depends-on，依赖未「已完成」自动排队，等开发者合并后再拉新分支开工。`,
-    `交接前：append-session 记录会话、check 自检、显式 git add。规范全文与接入规程见 devguard 仓库 docs/AGENT-ONBOARDING.md。`,
-    `**git commit / push / 合并永远由开发者本人执行**——Agent 与 devguard 只维护暂存区，不提交。`,
+    `本项目的开发约束由本地 twig 服务托管（数据全部在 ~/.twig；每台开发机各自部署）。`,
+    `定位 twig（任何机器通用，按序尝试直到命中）：① 命令 \`command -v twig\`（全局安装）② 环境变量 TWIG_BIN（旧名 DEVGUARD_BIN 仍兼容，已弃用）③ ~/projects/twig/dist/cli.js（clone 约定位置，本机实际位于 ${dgPath}）④ /Applications/twig.app/Contents/Resources/twig-cli（桌面端内置，可直接执行）⑤ 对 ~/projects 做浅层 find。全部未命中 → 提示开发者先安装：clone twig 仓库（github.com/Noblegasesgoo/twig）后执行 npm install && npm run build，或下载桌面端（Release）。`,
+    `开始任何修改前：执行 twig 的 get-spec 与 status 读取规范和全局开发队列；新需求先与开发者确认源分支，再跑 start-feature --base <源分支> 拉临时分支（<源分支>-<key>）并获得主处理锁再写代码；有依赖的任务传 depends-on，依赖未「已完成」自动排队，等开发者合并后再拉新分支开工。`,
+    `交接前：append-session 记录会话、check 自检、显式 git add。规范全文与接入规程见 twig 仓库 docs/AGENT-ONBOARDING.md。`,
+    `**git commit / push / 合并永远由开发者本人执行**——Agent 与 twig 只维护暂存区，不提交。`,
     `服务不可用时降级：直接阅读 ${archiveRoot}/ 下文件并按规范执行，恢复后补登记。`,
     "",
   ].join("\n");
   const existing = existsSync(target) ? readFileSync(target, "utf8") : "# AGENTS.md\n";
-  if (existing.includes("devguard")) return target; // 幂等
+  if (existing.includes("twig") || existing.includes("devguard")) return target; // 幂等（兼容旧 devguard 入口）
   writeFileSync(target, existing.replace(/\n?$/, "\n") + entry);
   return target;
 }
 
 const program = new Command();
-program.name("devguard").description("本地开发约束框架服务：接入任意开发 Agent，数据全部本地").version("0.1.0");
+program.name("twig").description("树枝状本地开发工作流框架：接入任意开发 Agent，让项目在其上发芽生长，数据全部本地").version("0.1.0");
 
 program
   .command("init", { isDefault: false })
-  .description("在当前仓库初始化：写 .devguard.json、登记项目、播种规范、补 AGENTS.md 入口（幂等，可重复执行）")
+  .description("在当前仓库初始化：写 .twig.json、登记项目、播种规范、补 AGENTS.md 入口（幂等，可重复执行）")
   .option("--root <path>", "仓库根目录", process.cwd())
   .option("--name <name>", "项目名（默认取目录名）")
   .option("--archive-root <path>", "档案根目录（相对仓库根）", "doc/development")
@@ -57,7 +57,16 @@ program
     const name = opts.name ?? basename(root);
     const file: ProjectFile = { name, archiveRoot, specFile };
     const project = new ProjectResolver(repos).register(root, file);
-    writeFileSync(join(root, ".devguard.json"), JSON.stringify(file, null, 2) + "\n");
+
+    // 旧配置文件迁移：.devguard.json → .twig.json（存在 .twig.json 时不动作）
+    const configPath = join(root, ".twig.json");
+    const legacyConfig = join(root, ".devguard.json");
+    let migrated = false;
+    if (!existsSync(configPath) && existsSync(legacyConfig)) {
+      renameSync(legacyConfig, configPath);
+      migrated = true;
+    }
+    writeFileSync(configPath, JSON.stringify(file, null, 2) + "\n");
 
     // 播种规范并物化到仓库
     const spec = new SpecService(repos);
@@ -77,11 +86,11 @@ program
 
     console.log(`✔ 项目已登记：${name}（${root}）`);
     console.log(`✔ 规范版本：${version} → ${specFile}`);
-    console.log(`✔ 配置文件：.devguard.json`);
+    console.log(`✔ 配置文件：.twig.json${migrated ? "（已从 .devguard.json 自动迁移）" : ""}`);
     console.log(`✔ Agent 入口：${agentsMd}`);
-    console.log(`  提示：export DEVGUARD_BIN=${dgPath} 可让任意项目的 Agent 按环境变量直接定位 devguard`);
-    console.log("下一步：在任意项目的 Agent 会话中说「接入 devguard」（规程见 docs/AGENT-ONBOARDING.md），");
-    console.log("或在 MCP 客户端注册 devguard（见 README）以获得工具级集成。");
+    console.log(`  提示：export TWIG_BIN=${dgPath} 可让任意项目的 Agent 按环境变量直接定位 twig`);
+    console.log("下一步：在任意项目的 Agent 会话中说「接入 twig」（规程见 docs/AGENT-ONBOARDING.md），");
+    console.log("或在 MCP 客户端注册 twig（见 README）以获得工具级集成。");
   });
 
 program
@@ -241,7 +250,7 @@ program
     const { startWebServer } = await import("./web/server.js");
     try {
       const handle = await startWebServer(repos, Number(opts.port), opts.host);
-      console.log(`✔ devguard 看板已启动: http://${handle.host}:${handle.port}`);
+      console.log(`✔ twig 看板已启动: http://${handle.host}:${handle.port}`);
       console.log("  按 Ctrl+C 停止");
     } catch (e) {
       console.error(`✗ 看板启动失败：${e instanceof Error ? e.message : e}`);

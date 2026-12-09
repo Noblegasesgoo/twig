@@ -37,7 +37,7 @@ export class SpecService {
     if (existing) return existing.version;
     const template = loadTemplate("spec/通用开发工作流规范.md");
     const content = render(template, { archive_root: project.archiveRoot });
-    const version = "1.0.0-generalized";
+    const version = "1.0.1-twig";
     this.repos.saveSpec(project.id, version, content);
     return version;
   }

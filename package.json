@@ -1,19 +1,19 @@
 {
-  "name": "devguard",
+  "name": "twig",
   "version": "0.9.2",
-  "description": "本地开发约束框架服务：以 MCP 无缝接入任意开发 Agent；档案留在仓库，数据全部存在开发者本地",
+  "description": "树枝状的本地开发工作流框架：让项目里的 Agent 在框架上发芽生长；以 MCP 无缝接入任意开发 Agent，档案留在仓库，数据全部存在开发者本地",
   "type": "module",
   "license": "MIT",
   "engines": {
     "node": ">=18.0.0"
   },
   "bin": {
-    "devguard": "dist/cli.js"
+    "twig": "dist/cli.js"
   },
   "main": "desktop/main.cjs",
   "build": {
-    "appId": "local.devguard.app",
-    "productName": "devguard",
+    "appId": "local.twig.app",
+    "productName": "twig",
     "files": [
       "dist",
       "templates",
@@ -30,7 +30,7 @@
     ],
     "directories": { "output": "release" },
     "extraResources": [
-      { "from": "scripts/devguard-cli", "to": "devguard-cli" }
+      { "from": "scripts/twig-cli", "to": "twig-cli" }
     ],
     "asar": false,
     "npmRebuild": false,
@@ -38,7 +38,7 @@
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
       "target": [{ "target": "zip", "arch": ["x64", "arm64"] }],
-      "artifactName": "devguard-${version}-${arch}-mac.zip"
+      "artifactName": "twig-${version}-${arch}-mac.zip"
     }
   },
   "files": [

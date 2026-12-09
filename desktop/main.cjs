@@ -1,18 +1,18 @@
 /**
- * devguard 桌面壳（Electron 主进程）
+ * twig 桌面壳（Electron 主进程）
  *
- * 职责只做生命周期管理：以子进程方式启动 devguard web 服务
+ * 职责只做生命周期管理：以子进程方式启动 twig web 服务
  * （ELECTRON_RUN_AS_NODE 让 electron 二进制直接充当 node，零外部依赖），
  * 服务就绪后打开原生窗口加载看板；退出时回收子进程。
- * 所有业务逻辑仍在 devguard 服务内，本文件不 import 任何业务代码。
+ * 所有业务逻辑仍在 twig 服务内，本文件不 import 任何业务代码。
  */
 const { app, BrowserWindow, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { dirname, join } = require("node:path");
 const http = require("node:http");
 
-const DEVGUARD_ROOT = join(dirname(__dirname)); // <repo>/desktop/main.cjs → 仓库根
-const CLI = join(DEVGUARD_ROOT, "dist", "cli.js");
+const TWIG_ROOT = join(dirname(__dirname)); // <repo>/desktop/main.cjs → 仓库根
+const CLI = join(TWIG_ROOT, "dist", "cli.js");
 
 let serverProcess = null;
 let mainWindow = null;
@@ -28,7 +28,7 @@ function waitForServer(port, timeoutMs = 15000) {
       });
       req.on("timeout", () => req.destroy(new Error("timeout")));
       req.on("error", () => {
-        if (Date.now() > deadline) return reject(new Error("devguard 服务启动超时"));
+        if (Date.now() > deadline) return reject(new Error("twig 服务启动超时"));
         setTimeout(tryOnce, 250);
       });
     };
@@ -36,11 +36,11 @@ function waitForServer(port, timeoutMs = 15000) {
   });
 }
 
-/** 启动 devguard web 子进程；端口冲突时服务自己报错，窗口层提示。 */
+/** 启动 twig web 子进程；端口冲突时服务自己报错，窗口层提示。 */
 function startServer() {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI, "web", "--port", "8577", "--host", "127.0.0.1"], {
-      cwd: DEVGUARD_ROOT,
+      cwd: TWIG_ROOT,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -58,7 +58,7 @@ function startServer() {
     child.on("exit", (code) => {
       if (!settled) {
         settled = true;
-        reject(new Error(`devguard 服务进程退出（code=${code}）。请确认已执行 npm run build。`));
+        reject(new Error(`twig 服务进程退出（code=${code}）。请确认已执行 npm run build。`));
       }
     });
     setTimeout(() => {
@@ -76,7 +76,7 @@ function createWindow(url) {
     height: 900,
     minWidth: 960,
     minHeight: 640,
-    title: "devguard",
+    title: "twig",
     backgroundColor: "#0a0c10",
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false },
@@ -92,14 +92,14 @@ function createWindow(url) {
 
 async function boot() {
   try {
-    // 已有 devguard 服务在跑（如 CLI 起的看板）则直接复用，避免端口冲突
+    // 已有 twig 服务在跑（如 CLI 起的看板）则直接复用，避免端口冲突
     const reused = await waitForServer(8577, 800).then(() => true).catch(() => false);
     const port = reused ? 8577 : await startServer();
     await waitForServer(port);
     createWindow(`http://127.0.0.1:${port}`);
   } catch (e) {
     const { dialog } = require("electron");
-    await dialog.showErrorBox("devguard 启动失败", e.message);
+    await dialog.showErrorBox("twig 启动失败", e.message);
     app.quit();
   }
 }

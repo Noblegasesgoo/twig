@@ -76,7 +76,7 @@ describe("Repositories 跨进程并发", () => {
   let dbFile: string;
 
   beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), "devguard-race-"));
+    tmp = mkdtempSync(join(tmpdir(), "twig-race-"));
     dbFile = join(tmp, "race.db");
     // 预建库与项目，避免子进程并发跑迁移
     const seed = new Repositories(openDb(dbFile));

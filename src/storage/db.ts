@@ -1,11 +1,21 @@
-import { mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 
-/** 所有本地数据的存放目录：默认 ~/.devguard，可用 DEVGUARD_HOME 覆盖。 */
-export function devguardHome(): string {
-  const home = process.env.DEVGUARD_HOME ?? join(homedir(), ".devguard");
+function deprecate(msg: string): void {
+  console.error(`[twig] 弃用提示：${msg}`);
+}
+
+/** 所有本地数据的存放目录：默认 ~/.twig，可用 TWIG_HOME 覆盖。
+ *  旧环境变量 DEVGUARD_HOME 仍兼容读取（打弃用提示）。 */
+export function twigHome(): string {
+  let home = process.env.TWIG_HOME;
+  if (!home && process.env.DEVGUARD_HOME) {
+    home = process.env.DEVGUARD_HOME;
+    deprecate("DEVGUARD_HOME 已更名为 TWIG_HOME，旧变量仍生效但即将移除，请尽快迁移。");
+  }
+  home ??= join(homedir(), ".twig");
   mkdirSync(home, { recursive: true });
   return home;
 }
@@ -92,8 +102,20 @@ const MIGRATIONS: string[] = [
   `,
 ];
 
+/** 首次启动时把旧版 ~/.devguard/devguard.db 整体拷贝到 ~/.twig/twig.db（旧文件保留不动）。 */
+function migrateLegacyDb(target: string): void {
+  if (existsSync(target)) return;
+  const legacy = join(homedir(), ".devguard", "devguard.db");
+  if (existsSync(legacy)) {
+    copyFileSync(legacy, target);
+    console.error("[twig] 已把旧版本地库 ~/.devguard/devguard.db 自动迁移到 ~/.twig/twig.db（旧文件保留未动，确认无误后可自行删除 ~/.devguard）。");
+  }
+}
+
 export function openDb(file?: string): Database.Database {
-  const db = new Database(file ?? join(devguardHome(), "devguard.db"));
+  const target = file ?? join(twigHome(), "twig.db");
+  if (!file) migrateLegacyDb(target);
+  const db = new Database(target);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   const version = db.pragma("user_version", { simple: true }) as number;
