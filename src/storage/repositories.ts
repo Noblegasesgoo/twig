@@ -138,20 +138,24 @@ export class Repositories {
 
   // ---- decisions ----
 
-  nextDecisionSeq(projectId: number, featureKey: string): number {
-    const row = this.db
-      .prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM decisions WHERE project_id = ? AND feature_key = ?`)
-      .get(projectId, featureKey) as { seq: number };
-    return row.seq;
-  }
-
-  appendDecision(projectId: number, featureKey: string, seq: number, title: string, body: string): DecisionEntry {
-    this.db
-      .prepare(`INSERT INTO decisions (project_id, feature_key, seq, title, body) VALUES (?, ?, ?, ?, ?)`)
-      .run(projectId, featureKey, seq, title, body);
-    return this.db
-      .prepare(`SELECT * FROM decisions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
-      .get(projectId, featureKey, seq) as unknown as DecisionEntry;
+  /** 原子追加决策记录：seq 自分配（MAX+1），撞 UNIQUE 时换号重试，跨进程并发不再抛 SqliteError。 */
+  appendDecision(projectId: number, featureKey: string, title: string, body: string): DecisionEntry {
+    const insert = this.db.prepare(
+      `INSERT INTO decisions (project_id, feature_key, seq, title, body)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, feature_key, seq) DO NOTHING`,
+    );
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const { seq } = this.db
+        .prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM decisions WHERE project_id = ? AND feature_key = ?`)
+        .get(projectId, featureKey) as { seq: number };
+      if (insert.run(projectId, featureKey, seq, title, body).changes > 0) {
+        return this.db
+          .prepare(`SELECT * FROM decisions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
+          .get(projectId, featureKey, seq) as unknown as DecisionEntry;
+      }
+    }
+    throw new Error(`分配决策序号失败（${featureKey} 并发冲突过多）`);
   }
 
   listDecisions(projectId: number, featureKey: string): DecisionEntry[] {

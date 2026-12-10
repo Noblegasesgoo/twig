@@ -23,10 +23,12 @@ describe("Repositories", () => {
     const second = repos.appendSession(p.id, "feat-a", "二次", "内容", "2026-12-08T11:00:00+08:00", "2026-12-08T12:00:00+08:00");
     expect(first.seq).toBe(1);
     expect(second.seq).toBe(2);
-    repos.appendDecision(p.id, "feat-a", 1, "D-1", "选项A");
+    const firstDecision = repos.appendDecision(p.id, "feat-a", "D-1", "选项A");
+    expect(firstDecision.seq).toBe(1);
+    expect(repos.appendDecision(p.id, "feat-a", "D-2", "选项B").seq).toBe(2);
     expect(repos.listSessions(p.id, "feat-a")).toHaveLength(2);
     expect(repos.latestSession(p.id, "feat-a")!.seq).toBe(2);
-    expect(repos.listDecisions(p.id, "feat-a")).toHaveLength(1);
+    expect(repos.listDecisions(p.id, "feat-a")).toHaveLength(2);
     // 另一功能互不影响
     expect(repos.appendSession(p.id, "feat-b", "首次", "内容", "2026-12-08T10:00:00+08:00", null).seq).toBe(1);
   });
@@ -55,6 +57,19 @@ describe("Repositories", () => {
     const entry = repos.appendSession(p.id, "feat-a", "二次", "内容", "2026-12-08T10:00:00+08:00", null);
     expect(entry.seq).toBe(2);
     expect(repos.listSessions(p.id, "feat-a")).toHaveLength(2);
+  });
+
+  it("决策追加：seq 撞 UNIQUE 时自动换号重试，不抛 SqliteError", () => {
+    const db = openMemoryDb();
+    const repos = new Repositories(db);
+    const p = repos.upsertProject("demo", "/tmp/demo", "doc/development", "spec.md");
+    // 模拟并发进程抢先写入 seq=1
+    db
+      .prepare(`INSERT INTO decisions (project_id, feature_key, seq, title, body) VALUES (?, ?, ?, ?, ?)`)
+      .run(p.id, "feat-a", 1, "抢占", "正文");
+    const entry = repos.appendDecision(p.id, "feat-a", "D-2", "正文");
+    expect(entry.seq).toBe(2);
+    expect(repos.listDecisions(p.id, "feat-a")).toHaveLength(2);
   });
 
   it("规范版本按项目隔离，latest 取最新", () => {
@@ -87,7 +102,7 @@ describe("Repositories 跨进程并发", () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  function runChild(sessionId: string, mode: "lock" | "session"): Promise<string> {
+  function runChild(sessionId: string, mode: "lock" | "session" | "decision"): Promise<string> {
     return new Promise((resolve, reject) => {
       const child = spawn(
         process.execPath,
@@ -115,6 +130,16 @@ describe("Repositories 跨进程并发", () => {
       const winner = results.find((r) => r.acquired)!;
       expect(loser.holder).toBe(winner.holder);
       expect(["S-A", "S-B"]).toContain(winner.holder);
+    },
+    30000,
+  );
+
+  it(
+    "两进程同时 append_decision：双方成功且 seq 不重复",
+    async () => {
+      const [a, b] = await Promise.all([runChild("S-A", "decision"), runChild("S-B", "decision")]);
+      const seqs = [JSON.parse(a).seq as number, JSON.parse(b).seq as number].sort();
+      expect(seqs).toEqual([1, 2]);
     },
     30000,
   );

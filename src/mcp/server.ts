@@ -1,10 +1,8 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
+import { packageVersion } from "../version.js";
 import { FEATURE_STATUSES, TASK_TYPES, type Project, type ProjectFile } from "../domain/types.js";
 import { SpecService } from "../services/specService.js";
 import { FeatureService } from "../services/featureService.js";
@@ -13,17 +11,6 @@ import { ProjectResolver } from "../services/projectResolver.js";
 import { SyncService } from "../services/syncService.js";
 import { BranchService } from "../services/branchService.js";
 import { QualityService } from "../services/qualityService.js";
-
-function packageVersion(): string {
-  try {
-    const pkg = JSON.parse(
-      readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"), "utf8"),
-    ) as { version?: string };
-    return pkg.version ?? "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
-}
 
 /**
  * twig MCP Server：agent 侧唯一接口。

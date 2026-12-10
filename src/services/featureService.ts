@@ -110,14 +110,13 @@ export class FeatureService {
     return { path, seq };
   }
 
-  /** 写入穿透：追加决策记录（文件 + db + 同步基线）。 */
+  /** 写入穿透：追加决策记录（文件 + db + 同步基线）。seq 由库原子分配。 */
   appendDecision(key: string, title: string, body: string): { path: string; seq: number } {
     const archive = new ArchiveService(this.project);
     archive.initFeature(key, key);
-    const seq = this.repos.nextDecisionSeq(this.project.id, key);
+    const seq = this.repos.appendDecision(this.project.id, key, title, body).seq;
     const text = [`## D-${seq}：${title}`, ``, body, ``].join("\n");
     const path = archive.appendToFile(key, "决策记录.md", text);
-    this.repos.appendDecision(this.project.id, key, seq, title, body);
     this.sync.recordFile(path);
     return { path, seq };
   }

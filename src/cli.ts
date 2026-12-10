@@ -15,6 +15,7 @@ import { BranchService } from "./services/branchService.js";
 import { QualityService } from "./services/qualityService.js";
 import { formatHeldAge } from "./services/featureService.js";
 import { startMcpServer } from "./mcp/server.js";
+import { packageVersion } from "./version.js";
 import type { ProjectFile, QualityRunReport } from "./domain/types.js";
 
 const db = openDb();
@@ -58,7 +59,7 @@ function writeAgentsEntry(root: string, archiveRoot: string, dgPath: string): st
 }
 
 const program = new Command();
-program.name("twig").description("树枝状本地开发工作流框架：接入任意开发 Agent，让项目在其上发芽生长，数据全部本地").version("0.1.0");
+program.name("twig").description("树枝状本地开发工作流框架：接入任意开发 Agent，让项目在其上发芽生长，数据全部本地").version(packageVersion());
 
 program
   .command("init", { isDefault: false })

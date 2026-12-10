@@ -186,7 +186,7 @@ Claude Code：`.mcp.json`
 | 命令 `devguard` | `twig` | 全局包更名后请用 `twig`；旧全局安装的 `devguard` 命令仍指向同一 CLI |
 | 环境变量 `DEVGUARD_HOME` | `TWIG_HOME` | 旧变量仍生效，stderr 打弃用提示 |
 | 配置文件 `.devguard.json` | `.twig.json` | 旧文件仍被读取（打弃用提示）；`twig init` 会自动将其重命名为 `.twig.json` |
-| 本地库 `~/.devguard/devguard.db` | `~/.twig/twig.db` | 首次启动自动整体拷贝迁移（旧文件保留，确认后可自行删除 `~/.devguard`） |
+| 本地库 `~/.devguard/devguard.db` | `~/.twig/twig.db` | 首次启动自动整体拷贝迁移（仅默认数据目录、未显式指定 `TWIG_HOME`/`DEVGUARD_HOME` 时；旧文件保留，确认后可自行删除 `~/.devguard`） |
 | 桌面端 `devguard.app` / `devguard-cli` | `twig.app` / `twig-cli` | 下载新 Release 替换即可 |
 
 ## 目录结构
@@ -196,9 +196,10 @@ assets/
 └── logo.svg                 # twig 品牌图标（树枝 + 新芽；build/icon.icns 由它生成）
 src/
 ├── index.ts / cli.ts        # MCP stdio 入口 / CLI（commander，14 个子命令，默认 serve）
+├── version.ts               # package.json 版本读取（CLI --version 与 MCP server 声明共用，输出恒与包版本一致）
 ├── domain/types.ts          # 纯类型 + 任务类型/六件套清单常量
 ├── storage/
-│   ├── db.ts                # better-sqlite3 打开 + 迁移（user_version 递增，v1→v4；twigHome/旧库迁移）
+│   ├── db.ts                # better-sqlite3 打开 + 迁移（user_version 递增，v1→v4；twigHome/旧库迁移仅默认目录）
 │   └── repositories.ts      # 全部 SQL（projects/features/sessions/decisions/spec_versions/handoff_runs/file_sync/session_locks）
 ├── services/
 │   ├── projectResolver.ts   # cwd/参数 → 项目（最长根路径前缀匹配；.twig.json 解析与旧名兼容）

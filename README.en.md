@@ -186,7 +186,7 @@ This project was formerly named **devguard**. After the rename to twig, legacy u
 | Command `devguard` | `twig` | Use `twig` after reinstalling the global package; an old global `devguard` binary still points to the same CLI |
 | Env var `DEVGUARD_HOME` | `TWIG_HOME` | The old variable still takes effect, with a deprecation warning on stderr |
 | Config file `.devguard.json` | `.twig.json` | The old file is still read (deprecation warning); `twig init` renames it to `.twig.json` automatically |
-| Local DB `~/.devguard/devguard.db` | `~/.twig/twig.db` | Migrated automatically by a full copy on first launch (old file kept; delete `~/.devguard` yourself once verified) |
+| Local DB `~/.devguard/devguard.db` | `~/.twig/twig.db` | Migrated automatically by a full copy on first launch (only when the data dir is the default and `TWIG_HOME`/`DEVGUARD_HOME` is not explicitly set; old file kept; delete `~/.devguard` yourself once verified) |
 | Desktop `devguard.app` / `devguard-cli` | `twig.app` / `twig-cli` | Download the new release and replace |
 
 ## Repository layout
@@ -196,9 +196,10 @@ assets/
 └── logo.svg                 # twig brand mark (branch + sprout; build/icon.icns is generated from it)
 src/
 ├── index.ts / cli.ts        # MCP stdio entry / CLI (commander, 14 subcommands, defaults to serve)
+├── version.ts               # package.json version lookup (shared by CLI --version and the MCP server declaration, always in sync with the package)
 ├── domain/types.ts          # pure types + task type / six-part archive constants
 ├── storage/
-│   ├── db.ts                # better-sqlite3 open + migrations (user_version bumps, v1→v4; twigHome/legacy DB migration)
+│   ├── db.ts                # better-sqlite3 open + migrations (user_version bumps, v1→v4; twigHome/legacy DB migration only for the default dir)
 │   └── repositories.ts      # all SQL (projects/features/sessions/decisions/spec_versions/handoff_runs/file_sync/session_locks)
 ├── services/
 │   ├── projectResolver.ts   # cwd/arg → project (longest root-path prefix match; .twig.json parsing with legacy-name compat)
