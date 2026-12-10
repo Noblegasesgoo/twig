@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -10,7 +10,7 @@ import { FeatureService } from "../src/services/featureService.js";
 import { HandoffService } from "../src/services/handoffService.js";
 import { ProjectResolver } from "../src/services/projectResolver.js";
 import { SpecService } from "../src/services/specService.js";
-import { archiveDirFor, copyMissingArchiveFiles } from "../src/services/archivePaths.js";
+import { archiveDirFor, archiveSlug, copyMissingArchiveFiles } from "../src/services/archivePaths.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -196,6 +196,99 @@ describe("档案存储位置：兼容与迁移", () => {
   });
 });
 
+describe("项目改名：twig 托管档案迁移（HIGH 回归）", () => {
+  const specFile = "doc/development/通用开发工作流规范.md";
+
+  /** 经 ProjectResolver.register 登记（与 init 同路径，rootPath 统一 realpath，幂等可重复改名）。 */
+  function registerManaged(name = "demo") {
+    return new ProjectResolver(repos).register(root, { name, archiveRoot: "doc/development", specFile, archiveLocation: "twig" });
+  }
+  /** 当前库记录（register 以 realpath 的 rootPath 登记，查询同样要 realpath）。 */
+  function current() {
+    return repos.getProjectByRoot(realpathSync(root))!;
+  }
+  function managedBaseOf(p: { id: number; name: string }) {
+    return join(home, "archives", archiveSlug(p));
+  }
+
+  /** 播种规范 + 开发索引 + 一条会话（档案全落在 twig 托管目录），返回写入结果。 */
+  function seedAndWrite(p = current()) {
+    new SpecService(repos).seedFor(p);
+    const archive = new ArchiveService(p);
+    mkdirSync(dirname(archive.specPath), { recursive: true });
+    writeFileSync(archive.specPath, new SpecService(repos).getSpec(p).content);
+    archive.ensureIndex();
+    return new FeatureService(repos, p).appendSession(
+      "订单导出",
+      "首轮开发",
+      "- 目标：导出订单\n- 验证：npm test",
+      "2026-12-10T09:00:00+08:00",
+      null,
+    );
+  }
+
+  it("register 改名：旧 slug 目录整体迁移，档案仍可读写（文件 + 库双断言）", () => {
+    const p1 = registerManaged(); // demo / twig 托管
+    const before = seedAndWrite(p1);
+    const oldBase = managedBaseOf(p1);
+    expect(before.path.startsWith(oldBase)).toBe(true);
+    // 改名（init --name 新名 / 目录改名后重跑 init 均走此路径）
+    const renamed = registerManaged("demo2");
+    expect(renamed.id).toBe(p1.id); // 同 rootPath，仅更新不换行
+    expect(renamed.name).toBe("demo2");
+    const newBase = managedBaseOf(renamed);
+    expect(existsSync(oldBase)).toBe(false); // 旧 slug 目录已整体迁走
+    // 文件：改名前写入的档案在新目录且内容不变
+    const moved = join(newBase, "doc/development/features/订单导出/会话记录.md");
+    expect(existsSync(moved)).toBe(true);
+    expect(readFileSync(moved, "utf8")).toContain("## S-1：首轮开发");
+    // 库：功能会话与同步基线以项目 id + 相对路径键存储，改名不受影响
+    expect(repos.listSessions(renamed.id, "订单导出")).toHaveLength(1);
+    expect(repos.getFileHash(renamed.id, "doc/development/features/订单导出/会话记录.md")).toBeDefined();
+    // 改名后仍可写：追加落新目录并同步落库与基线
+    const r = new FeatureService(repos, renamed).appendSession("订单导出", "第二轮开发", "- 修复导出列错位", "2026-12-10T18:00:00+08:00", null);
+    expect(r.path.startsWith(newBase)).toBe(true);
+    expect(repos.listSessions(renamed.id, "订单导出")).toHaveLength(2);
+    expect(repos.getFileHash(renamed.id, "doc/development/features/订单导出/会话记录.md")).toBeDefined();
+  });
+
+  it("目标 slug 目录已存在：合并且已有文件不覆盖，未覆盖文件留在旧目录", () => {
+    const p1 = registerManaged();
+    seedAndWrite(p1);
+    const oldBase = managedBaseOf(p1);
+    const newBase = join(home, "archives", `${p1.id}-demo2`);
+    // 预置新 slug 目录：一个与旧目录冲突的文件（内容不同）+ 一个独有文件
+    mkdirSync(join(newBase, "doc/development"), { recursive: true });
+    writeFileSync(join(newBase, "doc/development/开发索引.md"), "# 新索引\n");
+    writeFileSync(join(newBase, "doc/development/规范.md"), "# 新规范\n");
+    registerManaged("demo2");
+    // 冲突文件保留新内容；旧目录独有文件迁入
+    expect(readFileSync(join(newBase, "doc/development/开发索引.md"), "utf8")).toBe("# 新索引\n");
+    expect(existsSync(join(newBase, "doc/development/规范.md"))).toBe(true);
+    expect(existsSync(join(newBase, "doc/development/features/订单导出/会话记录.md"))).toBe(true);
+    // 只增不丢：被保留未覆盖的旧文件仍留在旧目录
+    expect(readFileSync(join(oldBase, "doc/development/开发索引.md"), "utf8")).not.toBe("# 新索引\n");
+    expect(repos.getFileHash(current().id, "doc/development/features/订单导出/会话记录.md")).toBeDefined();
+  });
+
+  it("修复存量孤儿档案：库已改名而档案目录未迁时，resolve 自动并回", () => {
+    const p1 = registerManaged();
+    seedAndWrite(p1);
+    const oldBase = managedBaseOf(p1);
+    // 模拟旧 bug 遗留状态：upsert 改名（slug 随之变），档案目录留在旧 slug
+    repos.upsertProject("demo2", realpathSync(root), "doc/development", specFile, "twig");
+    expect(existsSync(oldBase)).toBe(true); // 尚未迁移
+    writeFileSync(join(root, ".twig.json"), JSON.stringify({ name: "demo2", archiveRoot: "doc/development", specFile, archiveLocation: "twig" }));
+    new ProjectResolver(repos).resolve(root); // 任意命令触发对齐
+    expect(existsSync(oldBase)).toBe(false);
+    const p = current();
+    expect(p.name).toBe("demo2");
+    expect(existsSync(join(managedBaseOf(p), "doc/development/features/订单导出/会话记录.md"))).toBe(true);
+    expect(repos.listSessions(p.id, "订单导出")).toHaveLength(1);
+    expect(repos.getFileHash(p.id, "doc/development/features/订单导出/会话记录.md")).toBeDefined();
+  });
+});
+
 describe("CLI：init --archive-location", () => {
   function runCli(args: string[]) {
     return spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
@@ -258,5 +351,27 @@ describe("CLI：init --archive-location", () => {
     const check = runCli(["check", "--root", root]);
     expect(check.status, check.stdout + check.stderr).toBe(0);
     expect(existsSync(join(root, "doc/development"))).toBe(false);
+  });
+
+  it("项目改名：init --name 新名后托管档案目录整体迁移，改名后追加仍落同一目录", () => {
+    const first = runCli(["init", "--root", root, "--no-agents-md", "--archive-location", "twig"]);
+    expect(first.status, first.stderr).toBe(0);
+    const s = runCli(["append-session", "--key", "改名功能", "--title", "会话一", "--content", "目标/操作/验证", "--started-at", "2026-12-10T09:00:00+08:00", "--root", root]);
+    expect(s.status, s.stderr).toBe(0);
+    const oldDirs = readdirSync(join(home, "archives"));
+    expect(oldDirs).toHaveLength(1);
+
+    const second = runCli(["init", "--root", root, "--no-agents-md", "--name", "renamed-demo"]);
+    expect(second.status, second.stderr).toBe(0);
+    const dirs = readdirSync(join(home, "archives"));
+    expect(dirs).toHaveLength(1);
+    expect(dirs[0]).not.toBe(oldDirs[0]);
+    expect(dirs[0]).toMatch(/^\d+-renamed-demo$/);
+    const sessionFile = join(home, "archives", dirs[0], "doc/development/features/改名功能/会话记录.md");
+    expect(existsSync(sessionFile)).toBe(true); // 改名前档案随迁
+
+    const s2 = runCli(["append-session", "--key", "改名功能", "--title", "会话二", "--content", "继续开发", "--started-at", "2026-12-10T18:00:00+08:00", "--root", root]);
+    expect(s2.status, s2.stderr).toBe(0);
+    expect(readFileSync(sessionFile, "utf8")).toContain("会话二"); // 改名后追加仍落新目录
   });
 });

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { assertArchiveLocation, type Project, type ProjectFile } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
+import { reconcileManagedArchives } from "./archivePaths.js";
 
 /** 项目解析：优先显式 root 参数，否则用 cwd 在已登记项目中做最长前缀匹配。
  *  路径统一 realpath，避免 macOS /var → /private/var 符号链接导致匹配失败。 */
@@ -42,18 +43,21 @@ export class ProjectResolver {  constructor(private repos: Repositories) {}
     if (file.archiveLocation && file.archiveLocation !== project.archiveLocation) {
       project = this.repos.upsertProject(file.name, project.rootPath, file.archiveRoot, file.specFile, file.archiveLocation);
     }
+    reconcileManagedArchives(project); // 改名遗留的旧 slug 托管档案目录并入当前（幂等，可修复存量孤儿档案）
     return { project, file };
   }
 
   /** 登记（或更新）一个项目，返回 project。 */
   register(rootPath: string, file: ProjectFile): Project {
-    return this.repos.upsertProject(
+    const project = this.repos.upsertProject(
       file.name,
       realpathSync(resolve(rootPath)),
       file.archiveRoot,
       file.specFile,
       file.archiveLocation ?? "project",
     );
+    reconcileManagedArchives(project); // 项目改名（init --name / 目录改名后重跑 init）时迁移旧 slug 托管档案
+    return project;
   }
 }
 
