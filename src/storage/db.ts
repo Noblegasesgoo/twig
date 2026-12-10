@@ -100,6 +100,16 @@ const MIGRATIONS: string[] = [
   ALTER TABLE features ADD COLUMN branch TEXT NOT NULL DEFAULT '';
   ALTER TABLE features ADD COLUMN depends_on TEXT NOT NULL DEFAULT '[]';
   `,
+  // v4：质量命令执行记录（run_quality 结果，供 check 检查项与看板趋势消费）
+  `
+  CREATE TABLE IF NOT EXISTS quality_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    ok INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+  `,
 ];
 
 /** 首次启动时把旧版 ~/.devguard/devguard.db 整体拷贝到 ~/.twig/twig.db（旧文件保留不动）。 */

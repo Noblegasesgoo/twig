@@ -12,6 +12,7 @@ import { HandoffService } from "../services/handoffService.js";
 import { ProjectResolver } from "../services/projectResolver.js";
 import { SyncService } from "../services/syncService.js";
 import { BranchService } from "../services/branchService.js";
+import { QualityService } from "../services/qualityService.js";
 
 function packageVersion(): string {
   try {
@@ -196,6 +197,29 @@ export function createMcpServer(repos: Repositories): Server {
           },
         },
       },
+      {
+        name: "run_quality",
+        description: "质量命令闭环：逐条执行 .twig.json 配置的 qualityCommands（shell 命令，仓库根执行，单条默认超时 10 分钟可配），捕获 exit code 与输出尾部摘要记入本地库，进入 check_handoff 自检报告与看板趋势。未配置 qualityCommands 时明确返回「未配置」不报错。",
+        inputSchema: {
+          type: "object",
+          properties: { root: { type: "string" } },
+        },
+      },
+      {
+        name: "update_checklist",
+        description: "结构化回写验收清单：按序号（1 起）或文本匹配勾选/取消勾选验收项、追加新项，穿透写 features/<key>/验收清单.md（文件为源，格式与模板一致）并刷新同步基线。文本模糊匹配到多个候选时报错列出候选。check_handoff 会对 M/L 级功能未勾项给 warn。",
+        inputSchema: {
+          type: "object",
+          properties: {
+            root: { type: "string" },
+            feature_key: { type: "string" },
+            check: { type: "array", items: { type: "string" }, description: "勾选项：条目序号或文本（可多个）" },
+            uncheck: { type: "array", items: { type: "string" }, description: "取消勾选项：条目序号或文本（可多个）" },
+            append: { type: "array", items: { type: "string" }, description: "追加新验收项（未勾选状态）" },
+          },
+          required: ["feature_key"],
+        },
+      },
     ],
   }));
 
@@ -268,6 +292,16 @@ export function createMcpServer(repos: Repositories): Server {
           result = { versions: spec.listVersions(project()).map((v) => v.version), diff };
           break;
         }
+        case "run_quality":
+          result = await new QualityService(repos, project()).run();
+          break;
+        case "update_checklist":
+          result = features().updateChecklist(args.feature_key, {
+            check: Array.isArray(args.check) ? args.check : [],
+            uncheck: Array.isArray(args.uncheck) ? args.uncheck : [],
+            append: Array.isArray(args.append) ? args.append : [],
+          });
+          break;
         default:
           throw new Error(`未知工具：${req.params.name}`);
       }

@@ -203,6 +203,19 @@ export class Repositories {
     return rows.map((r) => ({ ok: r.ok, report: r.report, createdAt: r.created_at }));
   }
 
+  // ---- quality runs（质量命令执行记录） ----
+
+  recordQualityRun(projectId: number, ok: boolean, summary: string): void {
+    this.db.prepare(`INSERT INTO quality_runs (project_id, ok, summary) VALUES (?, ?, ?)`).run(projectId, ok ? 1 : 0, summary);
+  }
+
+  listQualityRuns(projectId: number, limit = 50): { ok: number; summary: string; createdAt: string }[] {
+    const rows = this.db
+      .prepare(`SELECT ok, summary, created_at FROM quality_runs WHERE project_id = ? ORDER BY id DESC LIMIT ?`)
+      .all(projectId, limit) as { ok: number; summary: string; created_at: string }[];
+    return rows.map((r) => ({ ok: r.ok, summary: r.summary, createdAt: r.created_at }));
+  }
+
   // ---- file sync（反向同步基线） ----
 
   upsertFileHash(projectId: number, path: string, hash: string): void {

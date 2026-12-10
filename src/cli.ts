@@ -12,11 +12,29 @@ import { HandoffService } from "./services/handoffService.js";
 import { ArchiveService } from "./services/archiveService.js";
 import { SyncService } from "./services/syncService.js";
 import { BranchService } from "./services/branchService.js";
+import { QualityService } from "./services/qualityService.js";
 import { startMcpServer } from "./mcp/server.js";
-import type { ProjectFile } from "./domain/types.js";
+import type { ProjectFile, QualityRunReport } from "./domain/types.js";
 
 const db = openDb();
 const repos = new Repositories(db);
+
+function collect(value: string, prev: string[]): string[] {
+  return [...prev, value];
+}
+
+/** run_quality 结果的人可读输出（CLI 与 check --with-quality 共用）。 */
+function formatQualityReport(report: QualityRunReport): string {
+  if (!report.configured) {
+    return "质量命令：未配置（.twig.json 无 qualityCommands 字段，跳过；不视为失败）";
+  }
+  const lines = report.results.map((r) => {
+    const status = r.timedOut ? "超时" : r.exitCode === 0 ? "通过" : `失败（exit ${r.exitCode}）`;
+    const tail = r.outputTail ? `\n    ${r.outputTail.split("\n").join("\n    ")}` : "";
+    return `  - ${r.name}：${status} · ${r.durationMs}ms · ${r.command}${tail}`;
+  });
+  return ["质量命令执行：", ...lines].join("\n");
+}
 
 function writeAgentsEntry(root: string, archiveRoot: string, dgPath: string): string {
   const target = join(root, "AGENTS.md");
@@ -80,6 +98,18 @@ program
     archive.ensureIndex();
     archive.gitAdd([join(root, specFile), archive.indexFile]);
 
+    // 换机状态重建：db 无记录的功能 key 从 features/ 目录与开发索引回写（db 为准，幂等）
+    const rebuild = new FeatureService(repos, project).rebuildFromArchive();
+    if (rebuild.restored.length > 0) {
+      console.log(`✔ 状态重建：恢复 ${rebuild.restored.length} 个功能（db 无记录者从档案回写）`);
+      for (const r of rebuild.restored) {
+        console.log(`  - ${r.key} [${r.status}]${r.title !== r.key ? ` ${r.title}` : ""}`);
+      }
+      for (const n of rebuild.notes) console.log(`  注：${n}`);
+    } else {
+      console.log("✔ 状态重建：无（功能均已有 db 记录，db 为准）");
+    }
+
     let agentsMd = "（跳过 --no-agents-md）";
     const dgPath = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
     if (opts.agentsMd) agentsMd = writeAgentsEntry(root, archiveRoot, dgPath);
@@ -97,14 +127,57 @@ program
   .command("check")
   .description("运行交接自检（等价 MCP check_handoff）")
   .option("--root <path>", "仓库根目录", process.cwd())
-  .action((opts) => {
+  .option("--with-quality", "自检前顺带执行质量命令 run-quality（默认不执行，避免拖慢自检）")
+  .action(async (opts) => {
     const { project } = new ProjectResolver(repos).resolve(opts.root);
+    if (opts.withQuality) {
+      const q = await new QualityService(repos, project).run();
+      console.log(formatQualityReport(q));
+    }
     const report = new HandoffService(repos, project).check();
     for (const i of report.issues) {
       console.log(`${i.level === "error" ? "[FAIL]" : "[WARN]"} [${i.check}] ${i.message}`);
     }
     console.log(`---- ${report.ok ? "通过" : "未通过"}：${report.errors} 错误 / ${report.warnings} 警告`);
     process.exit(report.ok ? 0 : 1);
+  });
+
+program
+  .command("run-quality")
+  .description("逐条执行 .twig.json 配置的 qualityCommands，结果（命令/exit code/输出摘要）记入本地库并进入自检报告与看板趋势（等价 MCP run_quality）")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action(async (opts) => {
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const report = await new QualityService(repos, project).run();
+    console.log(formatQualityReport(report));
+    if (!report.configured) return; // 未配置不报错
+    const failed = report.results.filter((r) => r.exitCode !== 0 || r.timedOut);
+    console.log(failed.length === 0
+      ? `---- 全部通过：${report.results.length} 条质量命令`
+      : `---- 未通过：${failed.length}/${report.results.length} 条失败（exit code 见上）`);
+    process.exit(failed.length === 0 ? 0 : 1);
+  });
+
+program
+  .command("update-checklist")
+  .description("结构化更新验收清单：按序号或文本勾选/取消勾选/追加验收项，穿透写 features/<key>/验收清单.md 并刷新同步基线（等价 MCP update_checklist）")
+  .requiredOption("--key <key>", "功能标识")
+  .option("--check <spec>", "勾选项：条目序号（1 起）或文本匹配（可重复）", collect, [] as string[])
+  .option("--uncheck <spec>", "取消勾选项：序号或文本（可重复）", collect, [] as string[])
+  .option("--append <text>", "追加新验收项（未勾选状态，可重复）", collect, [] as string[])
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action((opts) => {
+    if (opts.check.length + opts.uncheck.length + opts.append.length === 0) {
+      console.error("错误：至少提供一个 --check / --uncheck / --append");
+      process.exit(1);
+    }
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const r = new FeatureService(repos, project).updateChecklist(opts.key, {
+      check: opts.check,
+      uncheck: opts.uncheck,
+      append: opts.append,
+    });
+    console.log(`已更新：${r.path}（勾选/取消 ${r.updated} 项，追加 ${r.appended} 项，共 ${r.items.length} 项）`);
   });
 
 program

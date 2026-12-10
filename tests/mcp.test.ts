@@ -105,3 +105,46 @@ describe("MCP release_lock（中-1 回归：force 布尔/字符串/缺省三态�
     expect(repos.getLock(project().id, "feat-a")!.sessionId).toBe("S-1");
   });
 });
+
+describe("MCP update_checklist / run_quality", () => {
+  it("update_checklist：勾选穿透写文件并刷新基线", async () => {
+    const r = (await callTool("update_checklist", {
+      root,
+      feature_key: "feat-list",
+      check: ["1"],
+      append: ["MCP 追加项"],
+    })) as { updated: number; appended: number; items: { text: string; checked: boolean }[] };
+    expect(r.updated).toBe(1);
+    expect(r.appended).toBe(1);
+    expect(r.items[0].checked).toBe(true);
+    expect(r.items.at(-1)?.text).toBe("MCP 追加项");
+  });
+
+  it("update_checklist：模糊匹配歧义报错（isError）", async () => {
+    await callTool("update_checklist", { root, feature_key: "feat-list", append: ["含测试的条目甲", "含测试的条目乙"] });
+    const res = await client.callTool({ name: "update_checklist", arguments: { root, feature_key: "feat-list", check: ["含测试"] } });
+    expect(res.isError).toBe(true);
+    const text = (res.content as { type: string; text: string }[])[0].text;
+    expect(text).toContain("匹配到多个验收项");
+  });
+
+  it("run_quality：未配置 qualityCommands 返回 configured=false 不报错", async () => {
+    const r = (await callTool("run_quality", { root })) as { configured: boolean; ok: boolean; results: unknown[] };
+    expect(r.configured).toBe(false);
+    expect(r.ok).toBe(true);
+    expect(r.results).toEqual([]);
+  });
+
+  it("run_quality：执行成功入库，check_handoff 质量项通过", async () => {
+    writeFileSync(join(root, ".twig.json"), JSON.stringify({
+      name: "demo",
+      archiveRoot: "doc/development",
+      specFile: "doc/development/spec.md",
+      qualityCommands: { test: "node -e \"\"" },
+    }));
+    const r = (await callTool("run_quality", { root })) as { configured: boolean; ok: boolean };
+    expect(r).toMatchObject({ configured: true, ok: true });
+    const report = (await callTool("check_handoff", { root })) as { issues: { check: string }[] };
+    expect(report.issues.filter((i) => i.check === "quality")).toHaveLength(0);
+  });
+});

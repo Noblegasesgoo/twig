@@ -34,6 +34,10 @@ export function fetchHandoffHistory(project, limit = 50) {
   return getJSON(`/api/handoff-history/${encodeURIComponent(project)}?limit=${limit}`);
 }
 
+export function fetchQualityHistory(project, limit = 50) {
+  return getJSON(`/api/quality-history/${encodeURIComponent(project)}?limit=${limit}`);
+}
+
 export function fetchFileList(project) {
   return getJSON("/api/files/" + encodeURIComponent(project));
 }

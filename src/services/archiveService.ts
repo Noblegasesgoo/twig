@@ -117,12 +117,21 @@ export class ArchiveService {
 
   /** 从开发索引行解析功能的「当前状态」列（db 无记录时的回退来源）。 */
   indexStatus(key: string): string | undefined {
+    return this.indexRow(key)?.status;
+  }
+
+  /** 从开发索引行解析功能的标题与当前状态（换机重建回写用；无该行返回 undefined）。 */
+  indexRow(key: string): { title: string; status: string | undefined } | undefined {
     if (!existsSync(this.indexFile)) return undefined;
     for (const line of readFileSync(this.indexFile, "utf8").split("\n")) {
       if (!line.startsWith("|") || !line.includes(`features/${key}/`)) continue;
       const cols = line.split("|").map((c) => c.trim());
       // 列序：（空）| 功能标识 | 功能目录 | 当前状态 | ...
-      if (cols.length >= 5 && cols[3]) return cols[3];
+      if (cols.length < 5) return { title: key, status: undefined };
+      const ident = cols[1] || key;
+      const m = ident.match(/^(.+?)（(.+)）$/);
+      const title = m && m[1] === key ? m[2] : key;
+      return { title, status: cols[3] || undefined };
     }
     return undefined;
   }
@@ -196,12 +205,29 @@ export class ArchiveService {
   }
 
   checklistUnchecked(key: string): string[] {
+    return this.checklistItems(key).filter((i) => !i.checked).map((i) => `- [ ] ${i.text}`);
+  }
+
+  /** 解析验收清单条目：index 为条目序号（1 起，仅计 checkbox 行），lineIndex 为文件行号（0 起）。 */
+  checklistItems(key: string): { index: number; lineIndex: number; text: string; checked: boolean }[] {
     const target = join(this.featureDir(key), "验收清单.md");
     if (!existsSync(target)) return [];
-    return readFileSync(target, "utf8")
+    const items: { index: number; lineIndex: number; text: string; checked: boolean }[] = [];
+    readFileSync(target, "utf8")
       .split("\n")
-      .filter((l) => l.trimStart().startsWith("- [ ]"))
-      .map((l) => l.trim());
+      .forEach((line, lineIndex) => {
+        const m = line.match(/^\s*- \[([ xX])\]\s*(.*)$/);
+        if (m) items.push({ index: items.length + 1, lineIndex, text: m[2].trim(), checked: m[1].toLowerCase() === "x" });
+      });
+    return items;
+  }
+
+  /** 任务级别（读功能契约「任务级别：X」行；未填写/占位符/缺文件返回 null）。 */
+  taskLevel(key: string): "S" | "M" | "L" | null {
+    const contract = join(this.featureDir(key), "功能契约.md");
+    if (!existsSync(contract)) return null;
+    const m = readFileSync(contract, "utf8").match(/任务级别[:：]\s*([SML])(?![\/／])/);
+    return m ? (m[1] as "S" | "M" | "L") : null;
   }
 
   /** 尽力把文件加入 Git 暂存区；非 Git 仓库或失败时静默跳过（由 handoff 检查报告）。 */
