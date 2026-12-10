@@ -351,11 +351,11 @@ program
 
 program
   .command("upgrade-spec")
-  .description("规范升级助手：以当前内置模板为新版本——递增写入 spec_versions + 物化覆盖仓库规范文件 + 自动追加含 diff 摘要的决策记录；--all 批量升级全部已登记项目（等价 MCP upgrade_spec）")
+  .description("规范升级助手：以当前内置模板为新版本——递增写入 spec_versions + 三方合并物化仓库规范文件（基线 v当前 × 本地文件 × 新模板：本地增量保留、模板修正落入，无法裁决处写入 <<<<<<< / >>>>>>> 冲突标记并留痕决策记录）+ 自动追加含 diff 摘要的决策记录；--all 批量升级全部已登记项目（等价 MCP upgrade_spec）")
   .option("--root <path>", "仓库根目录", process.cwd())
   .option("--all", "对所有已登记项目执行（逐项目独立成败，汇总报告）")
   .option("--to <version>", "显式指定新版本号（必须大于当前版本，默认按当前版本递增修订号，如 1.0.1-twig → 1.0.2）")
-  .option("--force", "规范文件存在本地修改时仍强制覆盖（决策记录正文会注明覆盖了本地修改）")
+  .option("--force", "放弃三方合并，直接采用模板内容覆盖规范文件（本地修改被覆盖、死文件被重建，决策记录正文留痕）")
   .action((opts) => {
     const spec = new SpecService(repos);
     if (opts.all) {
@@ -384,6 +384,8 @@ program
     console.log(`  物化：${r.specPath}`);
     console.log(`  决策记录：${r.decisionPath}（D-${r.decisionSeq}）`);
     if (r.localEditsOverridden) console.log("  ⚠️ 本次 --force 覆盖了对规范文件的本地修改（已在决策记录正文留痕）");
+    if (r.conflictCount) console.log(`  ⚠️ 合并存在 ${r.conflictCount} 处冲突，已写入 <<<<<<< / >>>>>>> 标记（见决策记录），需人工裁决`);
+    if (r.deadFileSkipped) console.log("  ⊘ 规范文件此前已被本地删除，按死文件不复活原则未重建（仅库内版本递增）");
     console.log("  变更摘要：");
     console.log(r.summary);
   });

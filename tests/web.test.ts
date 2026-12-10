@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -189,15 +189,25 @@ describe("Web 看板 API", () => {
     expect((await fetch(`${base}/api/upgrade-spec/nope`, { method: "POST" })).status).toBe(404);
   });
 
-  it("POST /api/upgrade-spec/<name> M4：本地修改拒绝（错误透传），请求体 force=true 覆盖并留痕", async () => {
+  it("POST /api/upgrade-spec/<name> 三方合并：本地修改并入保留，force=true 覆盖并留痕", async () => {
     const p = repos.getProjectByRoot(realRoot)!;
     repos.saveSpec(p.id, "1.0.0", "# old\n");
     mkdirSync(join(realRoot, "doc/development"), { recursive: true });
     writeFileSync(join(realRoot, "doc/development/spec.md"), "# old\n\n本地增补\n");
-    const rejected = await fetch(`${base}/api/upgrade-spec/${encodeURIComponent("web-demo")}`, { method: "POST" });
-    expect(rejected.status).toBe(500);
-    expect((await rejected.json()).error).toContain("本地修改");
 
+    // 无 force：三方合并——本地增补保留、模板内容落入
+    const merged = await (
+      await fetch(`${base}/api/upgrade-spec/${encodeURIComponent("web-demo")}`, { method: "POST" })
+    ).json();
+    expect(merged.upgraded).toBe(true);
+    expect(merged.conflictCount).toBe(0);
+    const specPath = join(realRoot, "doc/development/spec.md");
+    const onDisk = readFileSync(specPath, "utf8");
+    expect(onDisk).toContain("本地增补");
+    expect(onDisk).toContain("通用开发工作流规范");
+
+    // 本地再修改后 force=true：放弃合并覆盖，并在决策记录正文留痕
+    writeFileSync(specPath, `${onDisk}\n本地二次增补\n`);
     const forced = await (
       await fetch(`${base}/api/upgrade-spec/${encodeURIComponent("web-demo")}`, {
         method: "POST",
@@ -207,7 +217,8 @@ describe("Web 看板 API", () => {
     ).json();
     expect(forced.upgraded).toBe(true);
     expect(forced.localEditsOverridden).toBe(true);
-    expect(repos.listDecisions(p.id, "规范升级")[0].body).toContain("--force 覆盖了对规范文件的本地修改");
+    expect(readFileSync(specPath, "utf8")).not.toContain("本地二次增补");
+    expect(repos.listDecisions(p.id, "规范升级").at(-1)!.body).toContain("--force 覆盖了对规范文件的本地修改");
   });
 
   it("未知路由 404、未知项目 404", async () => {

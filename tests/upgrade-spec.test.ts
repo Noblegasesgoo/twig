@@ -131,6 +131,98 @@ describe("upgrade_spec 单项目升级", () => {
   });
 });
 
+describe("upgrade_spec 三方合并（本地增量保留 / 模板修正落入 / 死文件不复活 / 冲突标记）", () => {
+  const TARGET_LINE = "先理解项目，再设计方案，最后修改代码；";
+
+  /** 模拟模板第二版更新：在真实模板「## 2. 三层规则模型」后加一条新条目（模板先行）。 */
+  function updatedTemplateV2(): string {
+    return updatedTemplate().replace("## 2. 三层规则模型", "## 2. 三层规则模型\n\n- 模板第二版新增条目（upgrade_spec 测试）");
+  }
+
+  it("旧内容被新版修正更新：模板改写的行落入物化文件，旧行消失，无冲突零标记", () => {
+    const p = project();
+    const fixed = loadTemplate("spec/通用开发工作流规范.md").replace(TARGET_LINE, "模板修正：先理解、再方案、后修改；");
+    const r = new SpecService(repos).upgrade(p, { template: fixed });
+    expect(r.upgraded).toBe(true);
+    expect(r.conflictCount).toBe(0);
+    const onDisk = readFileSync(specFile(), "utf8");
+    expect(onDisk).toContain("模板修正：先理解、再方案、后修改；");
+    expect(onDisk).not.toContain(TARGET_LINE);
+    expect(onDisk).not.toContain("<<<<<<<");
+    // 写入穿透：库内新版本与文件逐字一致
+    expect(repos.latestSpec(p.id)!.content).toBe(onDisk);
+  });
+
+  it("人工增量保留：本地增补与模板新增互不冲突时同时落入（文件 + 库双断言）", () => {
+    const p = project();
+    writeFileSync(specFile(), `${readFileSync(specFile(), "utf8")}\n本地增补一行（未并回模板）\n`);
+    const r = new SpecService(repos).upgrade(p, { template: updatedTemplate() });
+    expect(r.upgraded).toBe(true);
+    expect(r.conflictCount).toBe(0);
+    const onDisk = readFileSync(specFile(), "utf8");
+    expect(onDisk).toContain("本地增补一行");
+    expect(onDisk).toContain("模板新增条目");
+    expect(onDisk).not.toContain("<<<<<<<");
+    expect(repos.latestSpec(p.id)!.content).toBe(onDisk);
+  });
+
+  it("冲突标记：本地与模板改写同一行时写入 <<<<<<< / >>>>>>> 双侧内容，库与决策记录留痕，不静默取舍", () => {
+    const p = project();
+    writeFileSync(specFile(), readFileSync(specFile(), "utf8").replace(TARGET_LINE, "本地改写的工作原则；"));
+    const tpl = loadTemplate("spec/通用开发工作流规范.md").replace(TARGET_LINE, "模板改写的工作原则；");
+    const r = new SpecService(repos).upgrade(p, { template: tpl });
+    expect(r.upgraded).toBe(true);
+    expect(r.conflictCount).toBe(1);
+    const onDisk = readFileSync(specFile(), "utf8");
+    expect(onDisk).toContain("<<<<<<< 本地修改（基于 v1.0.1-twig）");
+    expect(onDisk).toContain("本地改写的工作原则；");
+    expect(onDisk).toContain("=======");
+    expect(onDisk).toContain("模板改写的工作原则；");
+    expect(onDisk).toContain(">>>>>>> twig 模板 v1.0.2");
+    // 写入穿透：库内与文件逐字一致（含冲突标记本身）
+    expect(repos.latestSpec(p.id)!.content).toBe(onDisk);
+    // 决策记录留痕（库 + 文件双断言）
+    expect(repos.listDecisions(p.id, SPEC_UPGRADE_FEATURE_KEY)[0].body).toContain("1 处冲突");
+    expect(readFileSync(decisionFile(), "utf8")).toContain("<<<<<<<");
+  });
+
+  it("死文件不复活：曾被物化（有同步基线）后删除的规范文件，升级仅库内版本递增、不重建文件；--force 显式恢复", () => {
+    const p = project();
+    const spec = new SpecService(repos);
+    spec.upgrade(p, { template: updatedTemplate() }); // v1.0.2 物化并建同步基线
+    rmSync(specFile());
+    // 模板再更新：死文件不得复活
+    const r = spec.upgrade(p, { template: updatedTemplateV2() });
+    expect(r.upgraded).toBe(true);
+    expect(r.deadFileSkipped).toBe(true);
+    expect(existsSync(specFile())).toBe(false);
+    expect(repos.latestSpec(p.id)!.version).toBe("1.0.3");
+    expect(repos.latestSpec(p.id)!.content).toContain("模板第二版新增条目");
+    expect(readFileSync(decisionFile(), "utf8")).toContain("死文件不复活");
+    // 模板未变时重复升级仍零写入（不借机构建文件）
+    const again = spec.upgrade(p, { template: updatedTemplateV2() });
+    expect(again.upgraded).toBe(false);
+    expect(existsSync(specFile())).toBe(false);
+    // --force 显式恢复文件
+    const tpl3 = updatedTemplateV2().replace("## 3. 入口与工具", "## 3. 入口与工具\n\n- 模板第三版新增条目");
+    const revived = spec.upgrade(p, { template: tpl3, force: true });
+    expect(revived.upgraded).toBe(true);
+    expect(revived.deadFileSkipped).toBeFalsy();
+    expect(existsSync(specFile())).toBe(true);
+    expect(readFileSync(specFile(), "utf8")).toContain("模板第三版新增条目");
+  });
+
+  it("从未物化过的缺失文件（无同步基线）不视为死文件，正常重建", () => {
+    const p = project();
+    rmSync(specFile()); // 测试 beforeEach 未建同步基线 → 等价「从未物化」
+    const r = new SpecService(repos).upgrade(p, { template: updatedTemplate() });
+    expect(r.upgraded).toBe(true);
+    expect(r.deadFileSkipped).toBeFalsy();
+    expect(existsSync(specFile())).toBe(true);
+    expect(readFileSync(specFile(), "utf8")).toContain("模板新增条目");
+  });
+});
+
 describe("upgrade_spec 加固（M3 目录不存在 / M4 本地修改守卫 / L2 版本守卫）", () => {
   it("M3：项目目录已删除时升级报错「目录不存在」且不复活目录树（零写入）", () => {
     const p = project();
@@ -152,14 +244,14 @@ describe("upgrade_spec 加固（M3 目录不存在 / M4 本地修改守卫 / L2 
     expect(repos.listSpecVersions(p.id)).toHaveLength(1);
   });
 
-  it("M4：磁盘规范文件与库内当前版本不一致（本地有修改）时拒绝升级，零写入", () => {
+  it("M4 演进：磁盘规范文件与库内当前版本不一致（本地有修改）时不再拒绝，而是三方合并（行为见三方合并用例组）", () => {
     const p = project();
     writeFileSync(specFile(), `${readFileSync(specFile(), "utf8")}\n本地增补一行（未并回模板）\n`);
-    expect(() => new SpecService(repos).upgrade(p, { template: updatedTemplate() })).toThrow(/本地修改/);
-    // 库与文件双零写入
-    expect(repos.listSpecVersions(p.id)).toHaveLength(1);
-    expect(repos.listDecisions(p.id, SPEC_UPGRADE_FEATURE_KEY)).toHaveLength(0);
+    const r = new SpecService(repos).upgrade(p, { template: updatedTemplate() });
+    expect(r.upgraded).toBe(true);
+    expect(r.conflictCount).toBe(0);
     expect(readFileSync(specFile(), "utf8")).toContain("本地增补一行");
+    expect(readFileSync(specFile(), "utf8")).toContain("模板新增条目");
   });
 
   it("M4：--force 覆盖本地修改，并在决策记录正文注明覆盖了本地修改", () => {
@@ -176,15 +268,6 @@ describe("upgrade_spec 加固（M3 目录不存在 / M4 本地修改守卫 / L2 
     const decisions = repos.listDecisions(p.id, SPEC_UPGRADE_FEATURE_KEY);
     expect(decisions[0].body).toContain("--force 覆盖了对规范文件的本地修改");
     expect(readFileSync(decisionFile(), "utf8")).toContain("--force 覆盖了对规范文件的本地修改");
-  });
-
-  it("M4：磁盘文件缺失（如从未物化）不视为本地修改，正常升级重建", () => {
-    const p = project();
-    rmSync(specFile());
-    const r = new SpecService(repos).upgrade(p, { template: updatedTemplate() });
-    expect(r.upgraded).toBe(true);
-    expect(r.localEditsOverridden).toBe(false);
-    expect(readFileSync(specFile(), "utf8")).toContain("模板新增条目");
   });
 
   it("L2：--to 降级/平级/不可解析均报错且零写入；saveSpec 拒绝覆盖历史版本", () => {

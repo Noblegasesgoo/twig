@@ -135,6 +135,10 @@ export interface SpecUpgradeResult {
   summary?: string;
   /** true = 本次以 --force 覆盖了对规范文件的本地修改（决策记录正文已留痕） */
   localEditsOverridden?: boolean;
+  /** 三方合并产生的冲突块数：0 = 全自动合并；>0 时规范文件含 <<<<<<< / >>>>>>> 标记、决策记录已留痕，需人工裁决 */
+  conflictCount?: number;
+  /** true = 规范文件曾被物化（有同步基线）后被本地删除，本次按「死文件不复活」不重建文件，仅库内版本递增 */
+  deadFileSkipped?: boolean;
 }
 
 /** upgrade_spec 批量（--all）结果：逐项目独立成败，互不影响 */

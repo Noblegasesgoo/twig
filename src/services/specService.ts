@@ -6,6 +6,8 @@ import type { Project, SpecUpgradeProjectResult, SpecUpgradeResult } from "../do
 import { SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
+import { archiveRel } from "./archivePaths.js";
+import { merge3 } from "./merge3.js";
 
 export { SPEC_UPGRADE_FEATURE_KEY };
 
@@ -82,12 +84,15 @@ export class SpecService {
 
   /**
    * 规范升级助手：以 templates/spec 当前模板为新版本——版本号递增写入 spec_versions、
-   * 物化覆盖仓库规范文件、自动追加含 diff 摘要的决策记录（写入穿透：库 + 文件双落盘，
-   * 决策记录为 features/规范升级/决策记录.md 单文件，不建六件套）。
-   * 模板与项目当前版本一致时不产生任何写入（幂等，返回「已是最新」）。
-   * 守卫：项目目录不存在直接报错跳过（不复活目录树）；磁盘规范文件与库内当前版本不一致
-   * （本地有修改）时拒绝升级，需先并回模板或显式 opts.force 覆盖（覆盖会在决策记录正文留痕）；
-   * opts.to 必须大于当前版本（语义化比较），且不得命中已有历史版本。
+   * 三方合并物化仓库规范文件（基线 = 库内当前版本 × 本地文件 × 新模板：本地增量尽量保留、
+   * 模板修正尽量落入，无法裁决处写入 <<<<<<< / >>>>>>> 显式冲突标记）、自动追加含 diff 摘要
+   * 与合并裁决的决策记录（写入穿透：库 + 文件双落盘，决策记录为 features/规范升级/决策记录.md
+   * 单文件，不建六件套）。
+   * 幂等：以当前版本号为版本戳做三方合并探测，合并结果与现行内容一致即「已是最新」，零写入。
+   * 守卫：项目目录不存在直接报错跳过（不复活目录树）；--force 放弃合并、直接采用模板内容
+   * （本地修改被覆盖，决策记录正文留痕）；opts.to 必须大于当前版本（语义化比较），且不得命中
+   * 已有历史版本；死文件不复活——规范文件曾被物化（存在同步基线）后被本地删除时，仅库内版本
+   * 递增，不重建文件（从未物化过的缺失文件正常创建）。
    * opts.template 仅供测试注入模板；opts.to 显式指定新版本号（默认修订号 +1）。
    */
   upgrade(project: Project, opts: { to?: string; template?: string; force?: boolean } = {}): SpecUpgradeResult {
@@ -100,45 +105,75 @@ export class SpecService {
     const rendered = render(opts.template ?? loadTemplate("spec/通用开发工作流规范.md"), {
       archive_root: project.archiveRoot,
     });
-    // 幂等判定：模板版本行归一到当前版本号后与现行内容比对，完全一致即已是最新
-    if (stampSpecVersion(rendered, current.version) === current.content) {
+    const archive = new ArchiveService(project);
+    const specPath = archive.specPath;
+    const sync = new SyncService(this.repos, project);
+    const diskExists = existsSync(specPath);
+    const onDisk = diskExists ? readFileSync(specPath, "utf8") : null;
+    const baseLines = current.content.split("\n");
+    // 死文件判定：文件不在磁盘但存在同步基线 = 曾经物化后被有意删除，升级不得使其复活（--force 显式恢复除外）
+    const deadFile = !diskExists && this.repos.getFileHash(project.id, archiveRel(project, specPath)) !== undefined;
+    const revive = deadFile && opts.force === true;
+    // 本地侧缺失（死文件/从未物化）时以基线为本地侧，等价于纯模板落地
+    const localLines = (onDisk ?? current.content).split("\n");
+
+    // 幂等判定：模板按当前版本号归一后做合并探测，结果与现行内容一致即已是最新
+    const probe = merge3(baseLines, localLines, stampSpecVersion(rendered, current.version).split("\n"), {
+      local: "本地",
+      incoming: "模板",
+    });
+    if (probe.lines.join("\n") === current.content) {
       return { upgraded: false, status: "已是最新", fromVersion: current.version, version: current.version };
     }
     const version = nextSpecVersion(current.version, opts.to);
-    const content = stampSpecVersion(rendered, version);
+    const incoming = stampSpecVersion(rendered, version);
 
-    // M4：物化前比对磁盘文件与库内当前版本——不一致即本地有未并回模板的修改，拒绝静默覆盖
-    const archive = new ArchiveService(project);
-    const specPath = archive.specPath;
+    let content: string;
+    let conflictCount = 0;
     let localEditsOverridden = false;
-    if (existsSync(specPath)) {
-      const onDisk = readFileSync(specPath, "utf8");
-      if (onDisk !== current.content) {
-        if (!opts.force) {
-          throw new Error(
-            `规范文件存在本地修改（磁盘内容与库内 v${current.version} 不一致），拒绝升级：` +
-              `请先并回 twig 模板，或确认放弃本地修改后显式 --force 覆盖`,
-          );
-        }
-        localEditsOverridden = true;
-      }
+    if (opts.force) {
+      // --force：放弃合并，直接采用模板内容（覆盖本地修改，正文留痕）
+      content = incoming;
+      localEditsOverridden = onDisk !== null && onDisk !== current.content;
+    } else {
+      const merged = merge3(baseLines, localLines, incoming.split("\n"), {
+        local: `本地修改（基于 v${current.version}）`,
+        incoming: `twig 模板 v${version}`,
+      });
+      content = merged.lines.join("\n");
+      conflictCount = merged.conflicts.length;
     }
     this.repos.saveSpec(project.id, version, content);
 
-    // 物化到仓库文件（与 init 同款路径），并刷新同步基线避免漂移误报
-    mkdirSync(dirname(specPath), { recursive: true });
-    writeFileSync(specPath, content, "utf8");
-    archive.gitAdd([specPath]);
-    new SyncService(this.repos, project).recordFile(specPath);
+    // 物化到仓库文件（死文件不复活：仅库内版本递增；--force 显式恢复），并刷新同步基线避免漂移误报
+    if (!deadFile || revive) {
+      mkdirSync(dirname(specPath), { recursive: true });
+      writeFileSync(specPath, content, "utf8");
+      archive.gitAdd([specPath]);
+      sync.recordFile(specPath);
+    }
 
-    // 段落/条目级 diff 摘要 + 决策记录（库 + 文件双落；单文件落盘，不建六件套/索引行）
+    // 段落/条目级 diff 摘要 + 合并裁决 + 决策记录（库 + 文件双落；单文件落盘，不建六件套/索引行）
     const summary = summarizeSpecDiff(current.content, content);
     const bodyLines = [
       `- 升级路径：v${current.version} → v${version}（内置模板已更新，模板先行）`,
-      `- 规范文件：${project.specFile}（已被模板版本覆盖）`,
+      `- 规范文件：${project.specFile}（三方合并物化：基线 v${current.version} × 本地文件 × 模板 v${version}，本地增量保留、模板修正落入）`,
     ];
+    if (deadFile && !revive) {
+      bodyLines.push(
+        `- 规范文件此前已被本地删除（存在同步基线），按「死文件不复活」原则本次不重建文件，仅库内版本递增；如需恢复请显式 --force`,
+      );
+    }
+    if (revive) {
+      bodyLines.push(`- ⚠️ 本次升级使用 --force 重建了此前被本地删除的规范文件（死文件显式复活）`);
+    }
     if (localEditsOverridden) {
       bodyLines.push(`- ⚠️ 本次升级使用 --force 覆盖了对规范文件的本地修改（磁盘内容此前与库内 v${current.version} 不一致）`);
+    }
+    if (conflictCount > 0) {
+      bodyLines.push(
+        `- ⚠️ 合并存在 ${conflictCount} 处冲突，已在规范文件中用 <<<<<<< / >>>>>>> 标记标出（两侧内容并存），需人工裁决后再次升级；twig 未做任何静默取舍`,
+      );
     }
     const body = [
       ...bodyLines,
@@ -157,7 +192,7 @@ export class SpecService {
       "决策记录.md",
       [`## D-${decisionSeq}：${title}`, ``, body, ``].join("\n"),
     );
-    new SyncService(this.repos, project).recordFile(decisionPath);
+    sync.recordFile(decisionPath);
     return {
       upgraded: true,
       status: "已升级",
@@ -168,6 +203,8 @@ export class SpecService {
       decisionSeq,
       summary,
       localEditsOverridden,
+      conflictCount,
+      deadFileSkipped: deadFile && !revive,
     };
   }
 
