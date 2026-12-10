@@ -26,6 +26,10 @@ export function runSync(project) {
   return postJSON("/api/sync/" + encodeURIComponent(project));
 }
 
+export function runUpgradeSpec(project) {
+  return postJSON("/api/upgrade-spec/" + encodeURIComponent(project));
+}
+
 export function fetchHandoffHistory(project, limit = 50) {
   return getJSON(`/api/handoff-history/${encodeURIComponent(project)}?limit=${limit}`);
 }

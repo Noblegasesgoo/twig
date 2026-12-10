@@ -22,6 +22,9 @@ let home: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "twig-cli-"));
   home = mkdtempSync(join(tmpdir(), "twig-home-"));
+  // 预置空 db 文件：openDb 只在目标 db 不存在时把 ~/.devguard 旧库整体拷入，
+  // 不预置会让每个用例都把本机真实项目登记进临时 home（status/--all 等全局枚举被污染）
+  writeFileSync(join(home, "twig.db"), "");
   const init = runCli(["init", "--root", root, "--no-agents-md"], home);
   expect(init.status, init.stderr).toBe(0);
 });
@@ -58,6 +61,26 @@ describe("CLI lock 动作校验", () => {
 
     const other = runCli(["lock", "acquire", "--key", "k2", "--session", "S-3", "--root", root], home);
     expect(other.status).toBe(1); // 侧证锁未被释放
+  });
+});
+
+describe("CLI upgrade-spec（规范升级助手）", () => {
+  it("模板未变时输出「已是最新」且 exit 0，零写入", () => {
+    const r = runCli(["upgrade-spec", "--root", root], home);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("已是最新");
+    expect(r.stdout).toContain("1.0.1-twig");
+  });
+
+  it("--all 批量：汇总报告各项目结果", () => {
+    const root2 = mkdtempSync(join(tmpdir(), "twig-cli-2-"));
+    const init2 = runCli(["init", "--root", root2, "--no-agents-md"], home);
+    expect(init2.status, init2.stderr).toBe(0);
+    const r = runCli(["upgrade-spec", "--all"], home);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("汇总");
+    expect(r.stdout).toContain("0 升级 / 2 已最新 / 0 失败");
+    rmSync(root2, { recursive: true, force: true });
   });
 });
 

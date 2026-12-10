@@ -37,7 +37,7 @@ Once onboarded, every agent session follows the workflow automatically; `twig we
 
 ## Interfaces
 
-**Feature dashboard** (`twig web`, default <http://127.0.0.1:8577>): a single-screen overview of all projects — feature status, temporary branches and main-session locks, dependency blockers, unchecked acceptance items, handoff-check trend chart (green = pass / red = fail), one-click self-check and reverse sync, per-project filtering, light/dark themes (persisted in localStorage; deep-linkable via `?theme=light|dark`), 30-second auto-refresh.
+**Feature dashboard** (`twig web`, default <http://127.0.0.1:8577>): a single-screen overview of all projects — feature status, temporary branches and main-session locks, dependency blockers, unchecked acceptance items, handoff-check trend chart (green = pass / red = fail), one-click self-check / reverse sync / spec upgrade, per-project filtering, light/dark themes (persisted in localStorage; deep-linkable via `?theme=light|dark`), 30-second auto-refresh.
 
 ![Dashboard (dark)](docs/images/dashboard-board.png)
 
@@ -108,7 +108,8 @@ With a global install (`npm i -g`) the command is `twig`; from source use `node 
 | `lock acquire\|release --key <k> --session <S-xxx>` | Main-session lock; `release --force` when the holder is unreachable (explain in a session record afterwards) |
 | `sync --root <path>` | Reverse sync: rebuild archive hash baselines (basis of drift detection in check) |
 | `diff-spec --root <path> [--from v1] [--to v2]` | Line-level diff of spec versions (earliest vs latest when versions omitted) |
-| `web [--port 8577] [--host 127.0.0.1]` | Web dashboard (read-only + self-check / sync actions) |
+| `upgrade-spec --root <path> [--all] [--to v]` | Spec upgrade assistant: bump the built-in template into `spec_versions` + materialize over the repo spec file + auto-append a decision record with a diff summary; zero writes ("already up to date") when the template is unchanged; `--all` upgrades every registered project (per-project success/failure with a summary report) |
+| `web [--port 8577] [--host 127.0.0.1]` | Web dashboard (read-only + self-check / sync / spec-upgrade actions) |
 | `serve` | stdio MCP server (default command) |
 
 ## MCP client registration
@@ -135,7 +136,7 @@ Claude Code: `.mcp.json`
 }
 ```
 
-## Tools available to agents (12)
+## Tools available to agents (13)
 
 | Tool | Description |
 | --- | --- |
@@ -149,6 +150,7 @@ Claude Code: `.mcp.json`
 | `sync_files` | Reverse sync: rebuild hash baselines after manually editing archive files |
 | `acquire_lock` / `release_lock` | Main-session lock: one session per feature at a time; `force` as fallback |
 | `diff_spec` | Line-level diff between any two spec versions |
+| `upgrade_spec` | Spec upgrade assistant (roll out "templates first" in batches): bump the built-in template into `spec_versions` + materialize over the repo spec + auto-append a decision record with a section/item-level diff summary; idempotent "already up to date" when the template is unchanged; `all=true` upgrades every registered project |
 
 > **The developer owns commits**: twig and agents only ever run `git add` (staging) and **never run `git commit` / `push` / merge** — commit messages are written by the developer. This is a design constraint, not a temporary convention.
 
@@ -189,35 +191,35 @@ This project was formerly named **devguard**. After the rename to twig, legacy u
 assets/
 └── logo.svg                 # twig brand mark (branch + sprout; build/icon.icns is generated from it)
 src/
-├── index.ts / cli.ts        # MCP stdio entry / CLI (commander, 13 subcommands, defaults to serve)
+├── index.ts / cli.ts        # MCP stdio entry / CLI (commander, 14 subcommands, defaults to serve)
 ├── domain/types.ts          # pure types + task type / six-part archive constants
 ├── storage/
 │   ├── db.ts                # better-sqlite3 open + migrations (user_version bumps, v1→v3; twigHome/legacy DB migration)
 │   └── repositories.ts      # all SQL (projects/features/sessions/decisions/spec_versions/handoff_runs/file_sync/session_locks)
 ├── services/
 │   ├── projectResolver.ts   # cwd/arg → project (longest root-path prefix match; .twig.json parsing with legacy-name compat)
-│   ├── specService.ts       # spec template seeding / versioning / placeholder rendering / LCS line diff
+│   ├── specService.ts       # spec template seeding / versioning / placeholder rendering / LCS line diff / upgrade_spec assistant
 │   ├── archiveService.ts    # six-part archive init, append-only write-through, dev index maintenance, best-effort git add
 │   ├── branchService.ts     # new-feature temp branch <base>-<key>, base/ref validation, dependency queue
 │   ├── featureService.ts    # feature state aggregation + write-through orchestration + session locks
 │   ├── syncService.ts       # reverse-sync baselines (sha1) and drift detection
 │   └── handoffService.ts    # handoff self-check (hard errors / heuristic warnings / drift)
-├── mcp/server.ts            # MCP protocol layer (low-level Server API, 12 tool registrations)
-└── web/server.ts            # dashboard HTTP layer (read-only APIs + check/sync + archive file RW, path-traversal guard)
+├── mcp/server.ts            # MCP protocol layer (low-level Server API, 13 tool registrations)
+└── web/server.ts            # dashboard HTTP layer (read-only APIs + check/sync/spec-upgrade + archive file RW, path-traversal guard)
 templates/
 ├── spec/通用开发工作流规范.md   # generalized spec template ({{archive_root}} placeholder)
 ├── archive/*.md             # six-part archive templates ({{feature_key}}/{{feature_name}} placeholders)
 └── web/                     # dashboard frontend (zero-build native ES Modules, no external deps)
 desktop/main.cjs             # Electron shell (lifecycle management; runs CLI via ELECTRON_RUN_AS_NODE)
 scripts/twig-cli             # CLI wrapper bundled in the desktop app (no system Node required)
-tests/                       # vitest: repositories + handoff/write-through + sync/lock/diff + branch + web API + CLI compat fallbacks
+tests/                       # vitest: repositories + handoff/write-through + sync/lock/diff + branch + web API + CLI compat fallbacks + upgrade-spec assistant
 ```
 
 ## Iteration guide
 
 - **Add a check item**: edit `handoffService.ts` (decide error vs warn first) and add a scenario in `tests/handoff.test.ts`.
 - **Add an MCP tool**: add a service method → register it in both the tools list and the switch in `mcp/server.ts`; add an equivalent CLI command in `cli.ts`; if the dashboard needs it, add a route in `web/server.ts` and a wrapper in `templates/web/js/api.js`.
-- **Change spec content**: only edit `templates/spec/通用开发工作流规范.md`; existing projects keep spec version history in the DB — compare with `diff_spec` / `diff-spec`.
+- **Change spec content**: only edit `templates/spec/通用开发工作流规范.md`; roll out to existing projects in batches with `upgrade-spec --all` / `upgrade_spec(all=true)` (auto version bump + materialize + diff-summary decision record); compare versions with `diff_spec` / `diff-spec`.
 - **Template placeholders**: `{{archive_root}}`, `{{feature_key}}`, `{{feature_name}}`, rendered uniformly in `specService.render`.
 
 ## Roadmap
@@ -230,6 +232,7 @@ Done:
 - [x] Web dashboard & desktop app (status overview / check trend chart / archive file editing; Electron shell + release distribution)
 - [x] New-feature branch rule (`start_feature --base`: base confirmation + `<base>-<key>` temp branch + dependency queue)
 - [x] Rebrand devguard → twig (command / env var / config file / desktop app renamed across the whole chain, with legacy-name compatibility)
+- [x] Spec upgrade assistant (`upgrade_spec` / `twig upgrade-spec`: template version bump + materialize to repo + auto-attached diff-summary decision record; `--all` multi-project batch, idempotent "already up to date")
 
 Ideas (ranked by value/cost):
 
@@ -240,7 +243,6 @@ Ideas (ranked by value/cost):
 5. **Lock heartbeat & zombie-lock hints**: `session_locks` only has acquired_at, no timeout. Warn on locks held longer than N hours in `check`/`status` (hint at force_release with an audit trail); pure query layer, no schema change.
 6. **State rebuild on machine switch**: after moving machines, `status` shows no features (already in troubleshooting). `init` could scan the `features/` directory and the dev index (the `listFeatureKeysOnDisk`/`indexStatus` parsing logic already exists) to backfill DB metadata — "init = global queue restored".
 7. **Git hook auto reverse-sync**: a post-commit hook calling `twig sync` removes the common noise of "edited archives manually, forgot to sync → false drift alarms".
-8. **Spec upgrade assistant**: an `upgrade_spec` tool: write the new template version into `spec_versions` + materialize to the repo + auto-attach a `diff_spec` summary to the decision record. Lets the "templates first" principle roll out across projects in batches.
 
 ## Development
 

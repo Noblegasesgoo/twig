@@ -44,6 +44,38 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<Re
   return JSON.parse(text) as Record<string, unknown>;
 }
 
+describe("MCP upgrade_spec（规范升级助手）", () => {
+  it("单项目升级：版本递增 + 决策记录；重复调用幂等返回已是最新", async () => {
+    repos.saveSpec(project().id, "1.0.0", "# old\n"); // 模拟旧版本项目
+    const r = (await callTool("upgrade_spec", { root })) as { upgraded: boolean; fromVersion: string; version: string };
+    expect(r.upgraded).toBe(true);
+    expect(r.fromVersion).toBe("1.0.0");
+    expect(r.version).toBe("1.0.1");
+    expect(repos.latestSpec(project().id)!.version).toBe("1.0.1");
+
+    const again = (await callTool("upgrade_spec", { root })) as { upgraded: boolean; status: string };
+    expect(again.upgraded).toBe(false);
+    expect(again.status).toBe("已是最新");
+    expect(repos.listSpecVersions(project().id)).toHaveLength(2);
+  });
+
+  it("all=true 批量：跨项目执行且不依赖 root", async () => {
+    repos.saveSpec(project().id, "1.0.0", "# old\n");
+    const r = (await callTool("upgrade_spec", { all: true })) as {
+      results: { name: string; ok: boolean; result?: { upgraded: boolean } }[];
+    };
+    expect(r.results).toHaveLength(1);
+    expect(r.results[0].name).toBe("demo");
+    expect(r.results[0].ok).toBe(true);
+    expect(r.results[0].result!.upgraded).toBe(true);
+  });
+
+  it("tools 列表包含 upgrade_spec", async () => {
+    const tools = await client.listTools();
+    expect(tools.tools.some((t) => t.name === "upgrade_spec")).toBe(true);
+  });
+});
+
 describe("MCP release_lock（中-1 回归：force 布尔/字符串/缺省三态）", () => {
   it("持有者普通释放：force 缺省，released=true forced=false，锁已清除", async () => {
     repos.acquireLock(project().id, "feat-a", "S-1");
