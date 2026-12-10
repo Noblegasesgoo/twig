@@ -130,8 +130,32 @@ export interface ProjectFile {
   name: string;
   archiveRoot: string;
   specFile: string;
-  /** 质量命令（可选），如 { "test": "mvn test", "build": "mvn package" } */
+  /** 质量命令（可选），如 { "test": "mvn test", "build": "mvn package" }；值为完整 shell 命令行，在仓库根执行 */
   qualityCommands?: Record<string, string>;
+  /** 单条质量命令超时秒数（可选，默认 600 = 10 分钟） */
+  qualityTimeoutSeconds?: number;
+}
+
+/** 单条质量命令的执行结果（run_quality 产物，JSON 存 quality_runs.summary） */
+export interface QualityCommandResult {
+  name: string;
+  command: string;
+  /** 进程退出码；超时/启动失败为 null */
+  exitCode: number | null;
+  /** 是否触发超时保护被强杀 */
+  timedOut: boolean;
+  durationMs: number;
+  /** 输出尾部摘要（最后若干行，作为证据留痕） */
+  outputTail: string;
+}
+
+/** run_quality 一次执行的完整报告 */
+export interface QualityRunReport {
+  configured: boolean;
+  ok: boolean;
+  results: QualityCommandResult[];
+  startedAt: string;
+  finishedAt: string;
 }
 
 export const SIX_FILES = [

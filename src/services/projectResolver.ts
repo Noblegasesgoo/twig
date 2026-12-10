@@ -5,14 +5,16 @@ import type { Repositories } from "../storage/repositories.js";
 
 /** 项目解析：优先显式 root 参数，否则用 cwd 在已登记项目中做最长前缀匹配。
  *  路径统一 realpath，避免 macOS /var → /private/var 符号链接导致匹配失败。 */
-export class ProjectResolver {
-  constructor(private repos: Repositories) {}
+export class ProjectResolver {  constructor(private repos: Repositories) {}
 
   resolve(rootParam?: string): { project: Project; file: ProjectFile } {
     const cwd = realpathSync(resolve(rootParam ?? process.cwd()));
     const candidates = this.repos
       .listProjects()
-      .filter((p) => cwd === p.rootPath || cwd.startsWith(p.rootPath + "/"))
+      .filter((p) => {
+        const rp = realpathSafe(p.rootPath); // 登记路径可能未经 realpath（如直接 upsert），统一归一后再匹配
+        return cwd === rp || cwd.startsWith(rp + "/");
+      })
       .sort((a, b) => b.rootPath.length - a.rootPath.length);
     const project = candidates[0];
     if (!project) {
@@ -40,5 +42,13 @@ export class ProjectResolver {
   /** 登记（或更新）一个项目，返回 project。 */
   register(rootPath: string, file: ProjectFile): Project {
     return this.repos.upsertProject(file.name, realpathSync(resolve(rootPath)), file.archiveRoot, file.specFile);
+  }
+}
+
+function realpathSafe(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p; // 路径已不存在（仓库被移走/删除）时退回原值，交给后续「未登记」报错
   }
 }

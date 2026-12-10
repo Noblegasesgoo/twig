@@ -89,7 +89,7 @@ npm run dist:mac       # 打包出未签名的 twig.app（release/）
 
 **5. 交接前**——`append-session` 追加会话记录（目标/操作/验证/交接）；`check` 交接自检通过（exit 0）才可交接；显式 `git add` 本任务相关路径。**commit / push / 合并永远由开发者本人执行**。
 
-自检覆盖（`check` / `check_handoff`，error 硬检查 + warn 启发式）：规范文件存在、开发索引存在、每个功能六件套完整、索引↔目录双向一致、档案 .md 显式暂存；警告项：验收清单「已勾选但含否定措辞」启发式、档案在 twig 之外被修改的漂移检测（人工改过档案后跑 `sync` 重建基线）。
+自检覆盖（`check` / `check_handoff`，error 硬检查 + warn 启发式）：规范文件存在、开发索引存在、每个功能六件套完整、索引↔目录双向一致、档案 .md 显式暂存；警告项：验收清单「已勾选但含否定措辞」启发式、档案在 twig 之外被修改的漂移检测（人工改过档案后跑 `sync` 重建基线）、任务级别 M/L 的功能存在未勾验收项；证据项：配置了 `qualityCommands` 但从未执行给 warn，最近一次质量执行失败给 **error**（exit code 是客观证据）。
 
 ## CLI 参考
 
@@ -97,8 +97,10 @@ npm run dist:mac       # 打包出未签名的 twig.app（release/）
 
 | 命令 | 说明 |
 | --- | --- |
-| `init --root <path>` | 接入仓库：登记项目、写 `.twig.json`、播种规范、生成开发索引、补 AGENTS.md 入口（幂等）。可选 `--name` `--archive-root`（默认 `doc/development`）`--spec-file` `--no-agents-md` |
-| `check --root <path>` | 交接自检，exit 1 = 有 error（CI 门禁同此命令） |
+| `init --root <path>` | 接入仓库：登记项目、写 `.twig.json`、播种规范、生成开发索引、补 AGENTS.md 入口（幂等）。**换机后重复 init 即恢复全局队列**：db 无记录的功能 key 从 `features/` 目录与开发索引回写（db 已有记录一律不动）。可选 `--name` `--archive-root`（默认 `doc/development`）`--spec-file` `--no-agents-md` |
+| `check --root <path>` | 交接自检，exit 1 = 有 error（CI 门禁同此命令）；`--with-quality` 顺带执行质量命令（默认不执行，避免拖慢） |
+| `run-quality --root <path>` | 逐条执行 `.twig.json` 的 `qualityCommands`（shell 命令，仓库根执行，单条默认超时 10 分钟，`qualityTimeoutSeconds` 可配），记录 exit code 与输出摘要入库；未配置返回「未配置」不报错；有失败 exit 1 |
+| `update-checklist --key <k>` | 结构化回写验收清单：`--check`/`--uncheck` 按条目序号（1 起）或文本匹配（模糊匹配多个候选时报错列出候选），`--append` 追加新项；穿透写文件并刷新同步基线 |
 | `status` | 全部已登记项目与功能状态一览 |
 | `get-spec --root <path>` | 输出当前生效规范全文（含版本号） |
 | `start-feature --key <k> --type <t> --session <S-xxx>` | 开工登记：新需求从 `--base` 源分支拉 `<源分支>-<key>` 临时分支 + 主处理锁；`--depends-on` 逗号分隔；排队退出码 2 |
@@ -136,7 +138,7 @@ Claude Code：`.mcp.json`
 }
 ```
 
-## Agent 可用工具（13 个）
+## Agent 可用工具（15 个）
 
 | 工具 | 说明 | 规范对应 |
 | --- | --- | --- |
@@ -145,8 +147,10 @@ Claude Code：`.mcp.json`
 | `list_features` / `get_feature_state` | 功能清单 / 单功能完整状态（含**分支、任务类型、依赖与排队状态**、锁持有者）——这就是全局广播，所有 Agent 启动必读 | 启动检查、广播 |
 | `append_session` | 追加会话记录（穿透写仓库文件 + 登记本地库） | 交接 |
 | `record_decision` | 追加决策记录（选项/理由/影响） | 决策记录 |
-| `check_handoff` | 交接自检：规范存在、六件套完整、索引↔目录一致、档案显式暂存、漂移检测 | §12 自检 |
+| `check_handoff` | 交接自检：规范存在、六件套完整、索引↔目录一致、档案显式暂存、漂移检测、质量执行证据、M/L 未勾验收项 | §12 自检 |
 | `update_feature_status` | 更新功能状态与主处理 Session（开发者合并后由 Agent 置「已完成」） | 状态机 |
+| `update_checklist` | 勾选/取消勾选/追加验收项，穿透写 `验收清单.md` 并刷新同步基线（文本模糊匹配歧义时报错列候选） | 验收闭环 |
+| `run_quality` | 执行 `.twig.json` 的 `qualityCommands`，结果（命令/exit code/输出摘要）入库并进入自检报告与看板趋势 | §1.1 验证证据 |
 | `sync_files` | 反向同步：人工直接改过档案文件后重建哈希基线 | 防双事实源漂移 |
 | `acquire_lock` / `release_lock` | 功能主处理锁：同一功能同一时刻仅一个 Session，`force` 兜底 | 多 Session 并发 |
 | `diff_spec` | 规范任意两版本的行级 diff | 规范升级评估 |
@@ -171,7 +175,7 @@ Claude Code：`.mcp.json`
 | 项目配置（路径映射） | 各仓库 `.twig.json`（随仓库走） |
 | 规范与档案权威载体 | 各仓库 `doc/development/`（默认 archive_root）下 Markdown 文件 |
 
-备份 = 拷贝 `~/.twig/` 一个目录；换机 = 整体拷贝 + 各仓库 `.twig.json` 已在仓库里。
+备份 = 拷贝 `~/.twig/` 一个目录；换机 = 整体拷贝 + 各仓库 `.twig.json` 已在仓库里 + 在各仓库重跑一次 `twig init`（自动从 `features/` 目录与开发索引重建 db 功能记录，db 已有记录不动）。
 
 ## 从 devguard 迁移 🔁
 
@@ -242,16 +246,16 @@ tests/                       # vitest：repositories + handoff/穿透 + sync/loc
 - [x] 新需求分支规则（`start_feature --base`：源分支确认 + `<源分支>-<key>` 临时分支 + 依赖排队）
 - [x] 品牌更名 devguard → twig（命令/环境变量/配置文件/桌面端全链路更名 + 旧名兼容回退）
 - [x] 规范升级助手（`upgrade_spec` / `twig upgrade-spec`：模板新版本递增入库 + 物化仓库 + 自动附 diff 摘要的决策记录，支持 `--all` 多项目批量、幂等「已是最新」）
+- [x] 换机状态重建（`init` 扫描 `features/` 与开发索引回写 db 元数据，「init 即恢复全局队列」，db 为准幂等）
+- [x] 质量命令闭环（`run_quality` / `twig run-quality` / `check --with-quality`：执行 `qualityCommands`，结果入库进自检报告与看板趋势）
+- [x] 验收清单结构化回写（`update_checklist` / `twig update-checklist`：勾选/追加穿透写清单文件，check_handoff 对 M/L 级未勾项给 warn）
 
 功能建议（按价值/成本排序，供逐条取舍）：
 
-1. **质量命令闭环**：`.twig.json` 的 `qualityCommands` 字段（types.ts 已定义）目前未被任何代码消费。落地为 `run_quality` 工具/`check` 的附加步骤：执行项目配置的测试/构建命令，把结果（命令、exit code、摘要）记入自检报告与看板趋势。解决「自检只查档案完整性、不查验证证据」的缺口（规范 §1.1 要求测试构建有真实证据）。
-2. **验收清单结构化回写**：新增 `update_checklist` 工具——勾选/追加验收项并穿透写 `验收清单.md`，`check_handoff` 把「高优先级功能存在未勾验收项」升为 warn/error。解决清单只能人工编辑、看板只显示数量无法闭环的问题。
-3. **CI 合并门禁**：workflow 里跑 `npx twig check --root .`，exit 1 阻断合并。把「Agent 自觉自检」变成「合并前硬约束」，成本仅一个 workflow 文件。
-4. **看板操作入口**：看板目前只读 + 自检/同步两个动作；后端 service 已齐备，补 `start_feature`/`update_status` 两个 HTTP 路由 + 表单，让开发者本人零命令行驱动「开工/流转」。
-5. **锁心跳与僵尸锁提示**：`session_locks` 只有 acquired_at、无超时。`check`/`status` 时对持有超过 N 小时的锁给 warn（持有者失联提示 force_release 并留痕），不改表结构、纯查询层即可。
-6. **换机状态重建**：换机后 `status` 看不到功能状态（故障速查已列）。`init` 时扫描 `features/` 目录与开发索引（`listFeatureKeysOnDisk`/`indexStatus` 解析逻辑现成）回写 db 元数据，实现「init 即恢复全局队列」。
-7. **git hook 自动反向同步**：post-commit 钩子调 `twig sync`，消除「人工改过档案忘记 sync → 误报漂移」的常见噪声。
+1. **CI 合并门禁**：workflow 里跑 `npx twig check --root .`，exit 1 阻断合并。把「Agent 自觉自检」变成「合并前硬约束」，成本仅一个 workflow 文件。
+2. **看板操作入口**：看板目前只读 + 自检/同步两个动作；后端 service 已齐备，补 `start_feature`/`update_status` 两个 HTTP 路由 + 表单，让开发者本人零命令行驱动「开工/流转」。
+3. **锁心跳与僵尸锁提示**：`session_locks` 只有 acquired_at、无超时。`check`/`status` 时对持有超过 N 小时的锁给 warn（持有者失联提示 force_release 并留痕），不改表结构、纯查询层即可。
+4. **git hook 自动反向同步**：post-commit 钩子调 `twig sync`，消除「人工改过档案忘记 sync → 误报漂移」的常见噪声。
 
 ## 开发
 

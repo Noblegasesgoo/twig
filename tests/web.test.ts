@@ -88,6 +88,24 @@ describe("Web 看板 API", () => {
     expect(typeof data.runs[0].errors).toBe("number");
   });
 
+  it("GET /api/quality-history 返回时间正序的质量执行记录与失败命令名", async () => {
+    const p = repos.getProjectByRoot(root)!;
+    repos.recordQualityRun(p.id, false, JSON.stringify({
+      results: [
+        { name: "lint", exitCode: 0, timedOut: false },
+        { name: "test", exitCode: 1, timedOut: false },
+      ],
+    }));
+    repos.recordQualityRun(p.id, true, JSON.stringify({ results: [{ name: "lint", exitCode: 0, timedOut: false }] }));
+    const data = await (await fetch(`${base}/api/quality-history/${encodeURIComponent("web-demo")}`)).json();
+    expect(data.runs).toHaveLength(2);
+    expect(data.runs[0].ok).toBe(false);
+    expect(data.runs[0].failed).toEqual(["test"]);
+    expect(data.runs[1].ok).toBe(true);
+    expect(data.runs[1].failed).toEqual([]);
+    expect((await fetch(`${base}/api/quality-history/nope`)).status).toBe(404);
+  });
+
   it("档案文件浏览与编辑：列表/读取/保存往返/路径穿越防护/基线刷新", async () => {
     const p = repos.getProjectByRoot(root)!;
     const features = new FeatureService(repos, p);

@@ -1,0 +1,182 @@
+import { spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openMemoryDb } from "../src/storage/db.js";
+import { Repositories } from "../src/storage/repositories.js";
+import { QualityService } from "../src/services/qualityService.js";
+import { HandoffService } from "../src/services/handoffService.js";
+import type { ProjectFile } from "../src/domain/types.js";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+let root: string;
+let repos: Repositories;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "twig-quality-"));
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  repos = new Repositories(openMemoryDb());
+  repos.upsertProject("demo", root, "doc/development", "doc/development/spec.md");
+  mkdirSync(join(root, "doc/development"), { recursive: true });
+  writeFileSync(join(root, "doc/development/spec.md"), "# spec\n");
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function project() {
+  return repos.getProjectByRoot(root)!;
+}
+
+function writeConfig(file: Partial<ProjectFile>) {
+  writeFileSync(join(root, ".twig.json"), JSON.stringify({ name: "demo", archiveRoot: "doc/development", specFile: "doc/development/spec.md", ...file }, null, 2));
+}
+
+describe("QualityService.run", () => {
+  it("命令成功：exit code 0、输出尾部摘要、结果入库", async () => {
+    writeConfig({ qualityCommands: { test: "node -e \"console.log('all tests passed')\"" } });
+    const svc = new QualityService(repos, project());
+    const r = await svc.run();
+    expect(r.configured).toBe(true);
+    expect(r.ok).toBe(true);
+    expect(r.results).toHaveLength(1);
+    expect(r.results[0].exitCode).toBe(0);
+    expect(r.results[0].outputTail).toContain("all tests passed");
+    // 入库：check 检查项与看板趋势消费同一份记录
+    expect(repos.listQualityRuns(project().id)).toHaveLength(1);
+    expect(svc.latestRun()?.ok).toBe(true);
+  });
+
+  it("命令失败：捕获非零 exit code，ok=false，摘要留痕定位", async () => {
+    writeConfig({ qualityCommands: { build: "node -e \"console.error('boom'); process.exit(3)\"" } });
+    const r = await new QualityService(repos, project()).run();
+    expect(r.ok).toBe(false);
+    expect(r.results[0].exitCode).toBe(3);
+    expect(r.results[0].outputTail).toContain("boom");
+    expect(repos.listQualityRuns(project().id)[0].ok).toBe(0);
+  });
+
+  it("多条命令逐条执行，任一失败则整体未通过", async () => {
+    writeConfig({
+      qualityCommands: {
+        lint: "node -e \"\"",
+        test: "node -e \"process.exit(1)\"",
+        build: "node -e \"\"",
+      },
+    });
+    const r = await new QualityService(repos, project()).run();
+    expect(r.results.map((x) => x.name)).toEqual(["lint", "test", "build"]);
+    expect(r.ok).toBe(false);
+    expect(r.results.filter((x) => x.exitCode === 0)).toHaveLength(2);
+  });
+
+  it("单条超时保护：超时强杀并标记 timedOut", async () => {
+    writeConfig({
+      qualityCommands: { slow: "node -e \"setTimeout(() => {}, 10000)\"" },
+      qualityTimeoutSeconds: 1,
+    });
+    const started = Date.now();
+    const r = await new QualityService(repos, project()).run();
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(r.ok).toBe(false);
+    expect(r.results[0].timedOut).toBe(true);
+    expect(r.results[0].exitCode).toBeNull();
+  });
+
+  it("qualityCommands 未配置/为空：明确返回未配置，不报错、不入库", async () => {
+    const r = await new QualityService(repos, project()).run();
+    expect(r.configured).toBe(false);
+    expect(r.ok).toBe(true);
+    expect(r.results).toEqual([]);
+    expect(repos.listQualityRuns(project().id)).toHaveLength(0);
+  });
+});
+
+describe("check_handoff 质量检查项分级", () => {
+  function qualityIssues() {
+    return new HandoffService(repos, project()).check().issues.filter((i) => i.check === "quality");
+  }
+
+  it("已配置但从未执行：warn（启发式提醒），不阻断自检", () => {
+    writeConfig({ qualityCommands: { test: "node -e \"\"" } });
+    const issues = qualityIssues();
+    expect(issues).toHaveLength(1);
+    expect(issues[0].level).toBe("warn");
+    expect(issues[0].message).toContain("尚未执行");
+  });
+
+  it("最近一次执行失败：error（exit code 是客观证据），阻断自检", async () => {
+    writeConfig({ qualityCommands: { test: "node -e \"process.exit(1)\"" } });
+    await new QualityService(repos, project()).run();
+    const report = new HandoffService(repos, project()).check();
+    const issues = report.issues.filter((i) => i.check === "quality");
+    expect(issues).toHaveLength(1);
+    expect(issues[0].level).toBe("error");
+    expect(issues[0].message).toContain("test");
+    expect(report.ok).toBe(false);
+  });
+
+  it("最近一次执行通过：无质量检查项", async () => {
+    writeConfig({ qualityCommands: { test: "node -e \"\"" } });
+    await new QualityService(repos, project()).run();
+    expect(qualityIssues()).toHaveLength(0);
+  });
+
+  it("未配置：跳过本检查项（无 quality issue）", () => {
+    expect(qualityIssues()).toHaveLength(0);
+  });
+});
+
+describe("run-quality CLI", () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "twig-home-"));
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function runCli(args: string[]) {
+    return spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
+      cwd: repoRoot,
+      env: { ...process.env, TWIG_HOME: home },
+      encoding: "utf8",
+    });
+  }
+
+  it("成功 exit 0、失败 exit 1、未配置 exit 0 且明示", async () => {
+    const init = runCli(["init", "--root", root, "--no-agents-md"]);
+    expect(init.status, init.stderr).toBe(0);
+    writeConfig({ qualityCommands: { test: "node -e \"\"" } });
+    const ok = runCli(["run-quality", "--root", root]);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout).toContain("全部通过");
+
+    writeConfig({ qualityCommands: { test: "node -e \"process.exit(1)\"" } });
+    const bad = runCli(["run-quality", "--root", root]);
+    expect(bad.status).toBe(1);
+    expect(bad.stdout).toContain("失败（exit 1）");
+
+    writeConfig({});
+    const none = runCli(["run-quality", "--root", root]);
+    expect(none.status, none.stderr).toBe(0);
+    expect(none.stdout).toContain("未配置");
+  });
+
+  it("check --with-quality：顺带执行质量命令并进入自检报告", async () => {
+    const init = runCli(["init", "--root", root, "--no-agents-md"]);
+    expect(init.status, init.stderr).toBe(0);
+    writeConfig({ qualityCommands: { test: "node -e \"process.exit(1)\"" } });
+    const r = runCli(["check", "--with-quality", "--root", root]);
+    expect(r.stdout).toContain("质量命令执行");
+    expect(r.stdout).toContain("[FAIL] [quality]");
+    expect(r.status).toBe(1);
+  });
+});

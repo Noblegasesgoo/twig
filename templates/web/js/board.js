@@ -1,5 +1,5 @@
 /** 功能看板视图：项目卡片、功能表、交接自检、趋势图。 */
-import { fetchHandoffHistory, runHandoff, runSync, runUpgradeSpec } from "./api.js";
+import { fetchHandoffHistory, fetchQualityHistory, runHandoff, runSync, runUpgradeSpec } from "./api.js";
 import { STATUS_ORDER, cssId, esc, icon, statusCell } from "./ui.js";
 
 /** 渲染全部项目卡片，返回已登记的项目名列表。 */
@@ -61,6 +61,7 @@ function projectHtml(p) {
       </span>
     </div>
     <div class="chart" id="chart-${cssId(p.name)}"><div class="title">交接自检趋势<span class="stats">加载中…</span></div></div>
+    <div class="chart" id="qchart-${cssId(p.name)}"><div class="title">质量执行趋势<span class="stats">加载中…</span></div></div>
     ${table}
     <div class="issues" id="issues-${cssId(p.name)}" style="display:none"></div>
   </section>`;
@@ -129,6 +130,11 @@ export async function runUpgradeSpecAction(name) {
 
 /** 历史自检趋势：SVG 柱状图（绿=通过，红=失败，高度∝错误数，悬停看详情） */
 export async function loadHistory(name) {
+  loadHandoffHistory(name);
+  loadQualityHistory(name);
+}
+
+async function loadHandoffHistory(name) {
   const el = document.getElementById("chart-" + cssId(name));
   if (!el) return;
   try {
@@ -158,5 +164,39 @@ export async function loadHistory(name) {
       </svg>`;
   } catch (e) {
     el.innerHTML = '<div class="title">交接自检趋势</div><div class="empty-hist">历史加载失败：' + esc(e.message) + "</div>";
+  }
+}
+
+/** 质量执行趋势：SVG 柱状图（绿=全部命令通过，红=存在失败/超时，悬停看失败命令名） */
+async function loadQualityHistory(name) {
+  const el = document.getElementById("qchart-" + cssId(name));
+  if (!el) return;
+  try {
+    const data = await fetchQualityHistory(name);
+    const runs = data.runs;
+    if (!runs.length) {
+      el.innerHTML = '<div class="title">质量执行趋势</div><div class="empty-hist">暂无质量执行记录——配置 .twig.json qualityCommands 后执行 twig run-quality</div>';
+      return;
+    }
+    const W = 1000, H = 54, n = runs.length;
+    const bw = Math.max(2, Math.min(20, (W - 10) / n - 2));
+    const step = (W - 10) / n;
+    const bars = runs.map((r, i) => {
+      const h = r.ok ? 8 : Math.min(H - 6, 10 + r.failed.length * 8);
+      const x = 5 + i * step + (step - bw) / 2;
+      const y = H - h;
+      const time = r.createdAt.replace(" ", "T");
+      const tip = new Date(time).toLocaleString("zh-CN") + (r.ok ? " · 全部通过" : ` · 未通过（${r.failed.join("、")}）`);
+      return `<rect class="${r.ok ? "bar-ok" : "bar-fail"}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h}"><title>${esc(tip)}</title></rect>`;
+    }).join("");
+    const passRate = Math.round((runs.filter((r) => r.ok).length / n) * 100);
+    const latest = runs[runs.length - 1];
+    el.innerHTML = `<div class="title">质量执行趋势<span class="stats">最近 ${n} 次 · 通过率 <b>${passRate}%</b> · 最新 ${latest.createdAt}：${latest.ok ? "全部通过" : "未通过（" + esc(latest.failed.join("、")) + "）"}</span></div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+        <line class="grid-line" x1="0" y1="${H - 1}" x2="${W}" y2="${H - 1}"/>
+        ${bars}
+      </svg>`;
+  } catch (e) {
+    el.innerHTML = '<div class="title">质量执行趋势</div><div class="empty-hist">历史加载失败：' + esc(e.message) + "</div>";
   }
 }

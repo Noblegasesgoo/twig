@@ -1,5 +1,7 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Project } from "../domain/types.js";
-import { assertFeatureStatus } from "../domain/types.js";
+import { assertFeatureStatus, FEATURE_STATUSES } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
@@ -98,5 +100,94 @@ export class FeatureService {
   /** 功能标记"已完成"或锁持有者失联时的强制释放（需在会话记录中说明理由）。 */
   forceReleaseLock(key: string) {
     this.repos.forceReleaseLock(this.project.id, key);
+  }
+
+  /**
+   * 换机状态重建（init 步骤）：扫描 features/ 目录与开发索引，把 db 中无记录的功能 key
+   * 回写为 db 元数据（title/status 取自开发索引行；索引缺失/损坏时降级为默认标题 + 待澄清）。
+   * db 已有记录一律不动（db 为准）；主 Session 无法从档案得知，一律置空并在 notes 中说明。
+   * 幂等：重复执行只补新出现的 key。
+   */
+  rebuildFromArchive(): {
+    restored: { key: string; title: string; status: string }[];
+    skipped: string[];
+    notes: string[];
+  } {
+    const archive = new ArchiveService(this.project);
+    const keys = [...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex()])].sort();
+    const restored: { key: string; title: string; status: string }[] = [];
+    const skipped: string[] = [];
+    const notes: string[] = [];
+    for (const key of keys) {
+      if (this.repos.getFeature(this.project.id, key)) {
+        skipped.push(key);
+        continue;
+      }
+      const row = archive.indexRow(key);
+      const raw = row?.status ?? "";
+      const status = (FEATURE_STATUSES as readonly string[]).includes(raw) ? raw : "待澄清";
+      if (row?.status && status !== row.status) {
+        notes.push(`${key}：索引状态「${row.status}」非法，回落为「待澄清」`);
+      }
+      if (!row) notes.push(`${key}：开发索引无该行，按默认标题/待澄清 回写`);
+      this.repos.upsertFeature(this.project.id, key, { title: row?.title ?? key, status });
+      restored.push({ key, title: row?.title ?? key, status });
+    }
+    if (restored.length > 0) {
+      notes.push("主处理 Session 无法从档案得知，已置空；如需恢复请 update-status --session");
+    }
+    return { restored, skipped, notes };
+  }
+
+  /**
+   * 写入穿透：结构化更新验收清单（勾选/取消勾选/追加），重写 features/<key>/验收清单.md
+   * （文件为源，checkbox 格式与模板一致）并刷新同步基线。
+   * 定位方式：纯数字按条目序号（1 起）；其余按文本子串模糊匹配，多个候选时报错列出全部候选。
+   */
+  updateChecklist(
+    key: string,
+    ops: { check?: string[]; uncheck?: string[]; append?: string[] },
+  ): { path: string; updated: number; appended: number; items: ReturnType<ArchiveService["checklistItems"]> } {
+    const archive = new ArchiveService(this.project);
+    archive.initFeature(key, key); // 确保六件套与清单文件存在（幂等，已有文件保留）
+    const target = join(archive.featureDir(key), "验收清单.md");
+    const lines = readFileSync(target, "utf8").split("\n");
+    const items = archive.checklistItems(key);
+    const apply = (spec: string, checked: boolean) => {
+      const item = this.resolveChecklistItem(items, spec);
+      lines[item.lineIndex] = lines[item.lineIndex].replace(/- \[[ xX]\]/, checked ? "- [x]" : "- [ ]");
+      item.checked = checked;
+    };
+    for (const s of ops.check ?? []) apply(s, true);
+    for (const s of ops.uncheck ?? []) apply(s, false);
+    const appended = (ops.append ?? []).map((t) => t.trim()).filter(Boolean);
+    let content = lines.join("\n");
+    for (const text of appended) {
+      content += content.endsWith("\n") || content === "" ? `- [ ] ${text}\n` : `\n- [ ] ${text}\n`;
+    }
+    writeFileSync(target, content);
+    archive.gitAdd([target]);
+    this.sync.recordFile(target); // 经 twig 写入即刷新基线，不产生漂移
+    return { path: target, updated: (ops.check?.length ?? 0) + (ops.uncheck?.length ?? 0), appended: appended.length, items: archive.checklistItems(key) };
+  }
+
+  private resolveChecklistItem(
+    items: { index: number; lineIndex: number; text: string; checked: boolean }[],
+    spec: string,
+  ) {
+    const s = spec.trim();
+    if (/^\d+$/.test(s)) {
+      const item = items.find((i) => i.index === Number(s));
+      if (!item) throw new Error(`验收清单无第 ${s} 项（共 ${items.length} 项）`);
+      return item;
+    }
+    const candidates = items.filter((i) => i.text.includes(s));
+    if (candidates.length === 0) {
+      throw new Error(`验收清单无匹配「${s}」的条目`);
+    }
+    if (candidates.length > 1) {
+      throw new Error(`「${s}」匹配到多个验收项，请用序号或更完整文本：\n${candidates.map((c) => `  ${c.index}. ${c.text}`).join("\n")}`);
+    }
+    return candidates[0];
   }
 }

@@ -5,6 +5,7 @@ import { SIX_FILES } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
+import { QualityService } from "./qualityService.js";
 
 /** 交接自检：对应通用规范 §11/§14.2。结构客观项为 error，启发式为 warn。 */
 export class HandoffService {
@@ -86,6 +87,52 @@ export class HandoffService {
         check: "drift",
         message: `档案在 twig 之外被修改（${rel}），运行 twig sync 重建基线前请确认内容应保留`,
       });
+    }
+
+    // 9. 质量命令证据：失败=error（exit code 是客观证据，且规范 §1.1 要求测试构建有真实证据）；
+    //    已配置但从未执行=warn（启发式提醒，不阻断）；未配置=跳过本检查项
+    const quality = new QualityService(this.repos, this.project);
+    const qualityCfg = quality.config();
+    const qualityNames = Object.keys(qualityCfg.commands);
+    if (qualityNames.length > 0) {
+      const latest = quality.latestRun();
+      if (!latest) {
+        issues.push({
+          level: "warn",
+          check: "quality",
+          message: `已配置质量命令（${qualityNames.join("、")}）但尚未执行：运行 twig run-quality（或 twig check --with-quality）留存证据`,
+        });
+      } else if (!latest.ok) {
+        let failed: string[] = [];
+        try {
+          const parsed = JSON.parse(latest.summary) as { results?: { name: string; exitCode: number | null; timedOut: boolean }[] };
+          failed = (parsed.results ?? [])
+            .filter((r) => r.exitCode !== 0 || r.timedOut)
+            .map((r) => `${r.name}（exit ${r.exitCode ?? "未启动"}${r.timedOut ? "，超时" : ""}）`);
+        } catch {
+          // 摘要解析失败时退化为笼统表述
+        }
+        issues.push({
+          level: "error",
+          check: "quality",
+          message: `最近一次质量执行未通过（${latest.createdAt}）：${failed.join("、") || "详见 quality_runs 记录"}；修复后重跑 twig run-quality`,
+        });
+      }
+    }
+
+    // 10. 验收清单闭环：任务级别 M/L（功能契约）存在未勾验收项=warn（完成度是启发式判断，
+    //     对齐 drift/checklist-heuristic 的 warn 惯例，不阻断交接）；S 级与未知级别维持现状
+    for (const key of archive.listFeatureKeysOnDisk()) {
+      const open = archive.checklistUnchecked(key).length;
+      if (open === 0) continue;
+      const level = archive.taskLevel(key);
+      if (level === "M" || level === "L") {
+        issues.push({
+          level: "warn",
+          check: "checklist-open",
+          message: `任务级别 ${level} 的功能有 ${open} 项未勾验收项（features/${key}/验收清单.md），用 update_checklist 逐项闭环`,
+        });
+      }
     }
 
     const errors = issues.filter((i) => i.level === "error").length;

@@ -89,7 +89,7 @@ The standard loop from kickoff to handoff (every step has an equivalent CLI comm
 
 **5. Before handoff** — `append-session` appends a session record (goal / actions / verification / handoff); `check` must pass (exit 0); explicitly `git add` the paths relevant to your task. **Commit / push / merge are always executed by the developer in person.**
 
-Self-check coverage (`check` / `check_handoff`, hard errors + heuristic warnings): spec file exists, dev index exists, the six-part archive is complete for every feature, index↔directory consistency in both directions, archive .md files explicitly staged; warnings: acceptance items "checked but containing negative wording" heuristic, drift detection for archive files modified outside twig (run `sync` to rebuild the baseline after manual edits).
+Self-check coverage (`check` / `check_handoff`, hard errors + heuristic warnings): spec file exists, dev index exists, the six-part archive is complete for every feature, index↔directory consistency in both directions, archive .md files explicitly staged; warnings: acceptance items "checked but containing negative wording" heuristic, drift detection for archive files modified outside twig (run `sync` to rebuild the baseline after manual edits), unchecked acceptance items on M/L-level features; evidence: configured `qualityCommands` that were never executed → warn, a failed latest quality run → **error** (exit codes are objective evidence).
 
 ## CLI reference
 
@@ -97,8 +97,10 @@ With a global install (`npm i -g`) the command is `twig`; from source use `node 
 
 | Command | Description |
 | --- | --- |
-| `init --root <path>` | Onboard a repo: register project, write `.twig.json`, seed spec, generate dev index, append AGENTS.md entry (idempotent). Optional `--name` `--archive-root` (default `doc/development`) `--spec-file` `--no-agents-md` |
-| `check --root <path>` | Handoff self-check, exit 1 = has errors (same command for CI gates) |
+| `init --root <path>` | Onboard a repo: register project, write `.twig.json`, seed spec, generate dev index, append AGENTS.md entry (idempotent). **Re-running init after moving machines restores the global queue**: feature keys missing from the DB are backfilled from the `features/` directory and dev index (existing DB records are never touched). Optional `--name` `--archive-root` (default `doc/development`) `--spec-file` `--no-agents-md` |
+| `check --root <path>` | Handoff self-check, exit 1 = has errors (same command for CI gates); `--with-quality` also runs quality commands first (off by default to keep the check fast) |
+| `run-quality --root <path>` | Run each command in `.twig.json`'s `qualityCommands` (shell commands, run at repo root, 10-minute per-command timeout by default, tunable via `qualityTimeoutSeconds`); records exit codes and output tails into the local DB; prints "not configured" without error when empty; exit 1 on any failure |
+| `update-checklist --key <k>` | Structured acceptance-checklist write-back: `--check`/`--uncheck` by item number (1-based) or text match (ambiguous fuzzy matches error out listing candidates), `--append` adds new items; writes through to the file and refreshes the sync baseline |
 | `status` | Overview of all registered projects and feature states |
 | `get-spec --root <path>` | Print the full currently effective spec (with version) |
 | `start-feature --key <k> --type <t> --session <S-xxx>` | Kickoff: for new features cut `<base>-<key>` from `--base` + main-session lock; `--depends-on` comma-separated; exit code 2 when queued |
@@ -136,7 +138,7 @@ Claude Code: `.mcp.json`
 }
 ```
 
-## Tools available to agents (13)
+## Tools available to agents (15)
 
 | Tool | Description |
 | --- | --- |
@@ -145,8 +147,10 @@ Claude Code: `.mcp.json`
 | `list_features` / `get_feature_state` | Feature list / full state of one feature (branch, task type, dependency & queue status, lock holder) — this is the global broadcast every agent reads on startup |
 | `append_session` | Append a session record (written through to repo files + local DB) |
 | `record_decision` | Append a decision record (options / rationale / impact) |
-| `check_handoff` | Handoff self-check: spec exists, six-part archive complete, index↔directory consistent, archives staged, drift detection |
+| `check_handoff` | Handoff self-check: spec exists, six-part archive complete, index↔directory consistent, archives staged, drift detection, quality-run evidence, unchecked items on M/L features |
 | `update_feature_status` | Update feature status and main session (agent marks "已完成" after the developer merges) |
+| `update_checklist` | Check/uncheck/append acceptance items, written through to `验收清单.md` with the sync baseline refreshed (ambiguous fuzzy text matches error out listing candidates) |
+| `run_quality` | Execute `.twig.json`'s `qualityCommands`; results (command / exit code / output tail) go into the local DB, the check report, and dashboard trends |
 | `sync_files` | Reverse sync: rebuild hash baselines after manually editing archive files |
 | `acquire_lock` / `release_lock` | Main-session lock: one session per feature at a time; `force` as fallback |
 | `diff_spec` | Line-level diff between any two spec versions |
@@ -171,7 +175,7 @@ Claude Code: `.mcp.json`
 | Project config (path mapping) | `.twig.json` in each repo (travels with the repo) |
 | Spec & archive authoritative carriers | Markdown files under `doc/development/` (default archive_root) in each repo |
 
-Backup = copy the `~/.twig/` directory; moving machines = copy it wholesale + each repo's `.twig.json` is already in the repo.
+Backup = copy the `~/.twig/` directory; moving machines = copy it wholesale + each repo's `.twig.json` is already in the repo + re-run `twig init` in each repo (backfills DB feature records from the `features/` directory and dev index; existing DB records are untouched).
 
 ## Migrating from devguard 🔁
 
@@ -233,16 +237,16 @@ Done:
 - [x] New-feature branch rule (`start_feature --base`: base confirmation + `<base>-<key>` temp branch + dependency queue)
 - [x] Rebrand devguard → twig (command / env var / config file / desktop app renamed across the whole chain, with legacy-name compatibility)
 - [x] Spec upgrade assistant (`upgrade_spec` / `twig upgrade-spec`: template version bump + materialize to repo + auto-attached diff-summary decision record; `--all` multi-project batch, idempotent "already up to date")
+- [x] State rebuild on machine switch (`init` scans `features/` and the dev index to backfill DB metadata — "init = global queue restored", DB wins, idempotent)
+- [x] Quality-command loop (`run_quality` / `twig run-quality` / `check --with-quality`: run `qualityCommands`, record results into the check report and dashboard trends)
+- [x] Structured acceptance-checklist write-back (`update_checklist` / `twig update-checklist`: check/append items written through to the file; check_handoff warns on unchecked items for M/L-level features)
 
 Ideas (ranked by value/cost):
 
-1. **Quality-command loop**: the `qualityCommands` field in `.twig.json` (defined in types.ts) is not yet consumed by any code. Land it as a `run_quality` tool / extra step of `check`: run the project's configured test/build commands and record results (command, exit code, summary) into the check report and dashboard trends. Closes the gap where "self-check only verifies archive completeness, not verification evidence" (spec §1.1 requires real evidence of tests/builds).
-2. **Structured acceptance-checklist write-back**: a new `update_checklist` tool — check/append acceptance items and write them through to `验收清单.md`; `check_handoff` upgrades "high-priority feature with unchecked acceptance items" to warn/error. Solves the checklist being human-editable only, with the dashboard showing counts but no closed loop.
-3. **CI merge gate**: run `npx twig check --root .` in a workflow; exit 1 blocks the merge. Turns "agents self-check voluntarily" into a hard pre-merge constraint — costs only one workflow file.
-4. **Dashboard action entries**: the dashboard is currently read-only + check/sync actions; backend services are ready — add `start_feature`/`update_status` HTTP routes + forms so the developer can drive "kickoff / transition" with zero command line.
-5. **Lock heartbeat & zombie-lock hints**: `session_locks` only has acquired_at, no timeout. Warn on locks held longer than N hours in `check`/`status` (hint at force_release with an audit trail); pure query layer, no schema change.
-6. **State rebuild on machine switch**: after moving machines, `status` shows no features (already in troubleshooting). `init` could scan the `features/` directory and the dev index (the `listFeatureKeysOnDisk`/`indexStatus` parsing logic already exists) to backfill DB metadata — "init = global queue restored".
-7. **Git hook auto reverse-sync**: a post-commit hook calling `twig sync` removes the common noise of "edited archives manually, forgot to sync → false drift alarms".
+1. **CI merge gate**: run `npx twig check --root .` in a workflow; exit 1 blocks the merge. Turns "agents self-check voluntarily" into a hard pre-merge constraint — costs only one workflow file.
+2. **Dashboard action entries**: the dashboard is currently read-only + check/sync actions; backend services are ready — add `start_feature`/`update_status` HTTP routes + forms so the developer can drive "kickoff / transition" with zero command line.
+3. **Lock heartbeat & zombie-lock hints**: `session_locks` only has acquired_at, no timeout. Warn on locks held longer than N hours in `check`/`status` (hint at force_release with an audit trail); pure query layer, no schema change.
+4. **Git hook auto reverse-sync**: a post-commit hook calling `twig sync` removes the common noise of "edited archives manually, forgot to sync → false drift alarms".
 
 ## Development
 

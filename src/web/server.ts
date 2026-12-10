@@ -156,6 +156,31 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
         return;
       }
 
+      // 质量执行趋势：最近 run_quality 结果的通过与否与失败命令名
+      const qualityHistoryMatch = url.pathname.match(/^\/api\/quality-history\/(.+)$/);
+      if (route.startsWith("GET ") && qualityHistoryMatch) {
+        const p = repos.getProjectByName(decodeURIComponent(qualityHistoryMatch[1]));
+        if (!p) return json(res, 404, { error: "项目未找到" });
+        const limit = Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200);
+        const runs = repos
+          .listQualityRuns(p.id, limit)
+          .reverse() // 时间正序，便于趋势图从左到右绘制
+          .map((r) => {
+            let failed: string[] = [];
+            try {
+              const parsed = JSON.parse(r.summary) as { results?: { name: string; exitCode: number | null; timedOut: boolean }[] };
+              failed = (parsed.results ?? [])
+                .filter((x) => x.exitCode !== 0 || x.timedOut)
+                .map((x) => x.name);
+            } catch {
+              // 忽略历史摘要解析失败
+            }
+            return { ok: r.ok === 1, failed, createdAt: r.createdAt };
+          });
+        json(res, 200, { project: p.name, runs });
+        return;
+      }
+
       // ---- 档案文件浏览与编辑（仅 archiveRoot 内 .md，路径穿越防护在 ArchiveService） ----
       const filesMatch = url.pathname.match(/^\/api\/files\/(.+)$/);
       if (route.startsWith("GET ") && filesMatch) {
