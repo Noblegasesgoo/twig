@@ -112,7 +112,9 @@ const MIGRATIONS: string[] = [
   `,
 ];
 
-/** 首次启动时把旧版 ~/.devguard/devguard.db 整体拷贝到 ~/.twig/twig.db（旧文件保留不动）。 */
+/** 首次启动时把旧版 ~/.devguard/devguard.db 整体拷贝到默认数据目录 ~/.twig/twig.db（旧文件保留不动）。
+ *  仅在数据目录为默认 ~/.twig（即调用方未显式指定 TWIG_HOME/DEVGUARD_HOME）时执行：
+ *  显式指定（测试/隔离环境）时跳过，避免把真实旧数据拷进隔离目录。 */
 function migrateLegacyDb(target: string): void {
   if (existsSync(target)) return;
   const legacy = join(homedir(), ".devguard", "devguard.db");
@@ -122,9 +124,14 @@ function migrateLegacyDb(target: string): void {
   }
 }
 
+/** 调用方是否显式指定了数据目录（TWIG_HOME 或旧 DEVGUARD_HOME）。 */
+function homeExplicitlySet(): boolean {
+  return Boolean(process.env.TWIG_HOME) || Boolean(process.env.DEVGUARD_HOME);
+}
+
 export function openDb(file?: string): Database.Database {
   const target = file ?? join(twigHome(), "twig.db");
-  if (!file) migrateLegacyDb(target);
+  if (!file && !homeExplicitlySet()) migrateLegacyDb(target);
   const db = new Database(target);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");

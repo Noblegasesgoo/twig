@@ -150,13 +150,13 @@ export class SpecService {
       `完整行级 diff：twig diff-spec --from ${current.version} --to ${version}`,
     ].join("\n");
     const title = `规范升级至 v${version}`;
-    const decisionSeq = this.repos.nextDecisionSeq(project.id, SPEC_UPGRADE_FEATURE_KEY);
+    const decisionEntry = this.repos.appendDecision(project.id, SPEC_UPGRADE_FEATURE_KEY, title, body);
+    const decisionSeq = decisionEntry.seq;
     const decisionPath = archive.appendToFile(
       SPEC_UPGRADE_FEATURE_KEY,
       "决策记录.md",
       [`## D-${decisionSeq}：${title}`, ``, body, ``].join("\n"),
     );
-    this.repos.appendDecision(project.id, SPEC_UPGRADE_FEATURE_KEY, decisionSeq, title, body);
     new SyncService(this.repos, project).recordFile(decisionPath);
     return {
       upgraded: true,

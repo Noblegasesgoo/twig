@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,16 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
   rmSync(home, { recursive: true, force: true });
+});
+
+describe("CLI 版本号", () => {
+  it("--version 输出与 package.json 版本一致（不再硬编码 0.1.0）", () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { version: string };
+    expect(pkg.version).not.toBe("0.1.0"); // 防护：若包版本回退到旧硬编码值，本用例会先在此失败
+    const r = runCli(["--version"], home);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe(pkg.version);
+  });
 });
 
 describe("CLI lock 动作校验", () => {
