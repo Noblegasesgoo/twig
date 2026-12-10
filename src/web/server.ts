@@ -237,16 +237,26 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
         return;
       }
 
+      // 规范升级可选请求体：{ "force": true } 表示本地有修改仍强制覆盖（决策记录正文留痕）
+      const upgradeForce = async (): Promise<boolean> => {
+        const raw = await readBody(req);
+        if (!raw.trim()) return false;
+        try {
+          return (JSON.parse(raw) as { force?: unknown }).force === true;
+        } catch {
+          return false;
+        }
+      };
       const upgradeMatch = url.pathname.match(/^\/api\/upgrade-spec\/(.+)$/);
       if (route.startsWith("POST ") && upgradeMatch) {
         const p = repos.getProjectByName(decodeURIComponent(upgradeMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
-        json(res, 200, new SpecService(repos).upgrade(p));
+        json(res, 200, new SpecService(repos).upgrade(p, { force: await upgradeForce() }));
         return;
       }
 
       if (route === "POST /api/upgrade-spec") {
-        json(res, 200, { results: new SpecService(repos).upgradeAll() });
+        json(res, 200, { results: new SpecService(repos).upgradeAll({ force: await upgradeForce() }) });
         return;
       }
 

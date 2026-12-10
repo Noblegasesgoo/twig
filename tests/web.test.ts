@@ -189,6 +189,27 @@ describe("Web 看板 API", () => {
     expect((await fetch(`${base}/api/upgrade-spec/nope`, { method: "POST" })).status).toBe(404);
   });
 
+  it("POST /api/upgrade-spec/<name> M4：本地修改拒绝（错误透传），请求体 force=true 覆盖并留痕", async () => {
+    const p = repos.getProjectByRoot(realRoot)!;
+    repos.saveSpec(p.id, "1.0.0", "# old\n");
+    mkdirSync(join(realRoot, "doc/development"), { recursive: true });
+    writeFileSync(join(realRoot, "doc/development/spec.md"), "# old\n\n本地增补\n");
+    const rejected = await fetch(`${base}/api/upgrade-spec/${encodeURIComponent("web-demo")}`, { method: "POST" });
+    expect(rejected.status).toBe(500);
+    expect((await rejected.json()).error).toContain("本地修改");
+
+    const forced = await (
+      await fetch(`${base}/api/upgrade-spec/${encodeURIComponent("web-demo")}`, {
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ force: true }),
+      })
+    ).json();
+    expect(forced.upgraded).toBe(true);
+    expect(forced.localEditsOverridden).toBe(true);
+    expect(repos.listDecisions(p.id, "规范升级")[0].body).toContain("--force 覆盖了对规范文件的本地修改");
+  });
+
   it("未知路由 404、未知项目 404", async () => {
     expect((await fetch(`${base}/api/nope`)).status).toBe(404);
     expect((await fetch(`${base}/api/handoff/nope`, { method: "POST" })).status).toBe(404);

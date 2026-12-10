@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../domain/types.js";
-import { assertFeatureStatus, FEATURE_STATUSES, resolveStaleLockHours } from "../domain/types.js";
+import { assertFeatureStatus, FEATURE_STATUSES, resolveStaleLockHours, SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
@@ -55,7 +55,9 @@ export class FeatureService {
     const dbKeys = this.repos.listFeatures(this.project.id).map((f) => f.key);
     const keys = [
       ...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex(), ...dbKeys]),
-    ].sort();
+    ]
+      .filter((key) => key !== SPEC_UPGRADE_FEATURE_KEY) // 保留 key：规范升级决策记录载体，不是真实功能
+      .sort();
     return keys.map((key) => this.getState(key));
   }
 
@@ -158,6 +160,11 @@ export class FeatureService {
     const skipped: string[] = [];
     const notes: string[] = [];
     for (const key of keys) {
+      if (key === SPEC_UPGRADE_FEATURE_KEY) {
+        // 保留 key 兜底：升级决策记录载体（含存量六件套目录），一律不回写为功能
+        skipped.push(key);
+        continue;
+      }
       if (this.repos.getFeature(this.project.id, key)) {
         skipped.push(key);
         continue;

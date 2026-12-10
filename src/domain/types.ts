@@ -1,5 +1,11 @@
 /** 领域模型：twig 各层共用的纯类型定义。 */
 
+/**
+ * 规范升级决策记录的保留功能标识：项目级升级决策统一归档在 features/规范升级/决策记录.md。
+ * 保留 key——不建六件套、不进入功能队列/看板（rebuildFromArchive/listFeatures 均排除）。
+ */
+export const SPEC_UPGRADE_FEATURE_KEY = "规范升级";
+
 export interface Project {
   id: number;
   name: string;
@@ -108,6 +114,8 @@ export interface SpecUpgradeResult {
   decisionSeq?: number;
   /** 段落/条目级变更摘要（仅升级时） */
   summary?: string;
+  /** true = 本次以 --force 覆盖了对规范文件的本地修改（决策记录正文已留痕） */
+  localEditsOverridden?: boolean;
 }
 
 /** upgrade_spec 批量（--all）结果：逐项目独立成败，互不影响 */

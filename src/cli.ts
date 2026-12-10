@@ -328,24 +328,28 @@ program
   .description("规范升级助手：以当前内置模板为新版本——递增写入 spec_versions + 物化覆盖仓库规范文件 + 自动追加含 diff 摘要的决策记录；--all 批量升级全部已登记项目（等价 MCP upgrade_spec）")
   .option("--root <path>", "仓库根目录", process.cwd())
   .option("--all", "对所有已登记项目执行（逐项目独立成败，汇总报告）")
-  .option("--to <version>", "显式指定新版本号（默认按当前版本递增修订号，如 1.0.1-twig → 1.0.2）")
+  .option("--to <version>", "显式指定新版本号（必须大于当前版本，默认按当前版本递增修订号，如 1.0.1-twig → 1.0.2）")
+  .option("--force", "规范文件存在本地修改时仍强制覆盖（决策记录正文会注明覆盖了本地修改）")
   .action((opts) => {
     const spec = new SpecService(repos);
     if (opts.all) {
-      const results = spec.upgradeAll({ to: opts.to });
+      const results = spec.upgradeAll({ to: opts.to, force: opts.force });
       for (const r of results) {
-        if (!r.ok) console.log(`✗ ${r.name}：失败——${r.error}`);
+        if (!r.ok && r.error?.startsWith("目录不存在")) {
+          console.log(`⊘ ${r.name}：目录不存在，跳过（未做任何写入）`);
+        } else if (!r.ok) console.log(`✗ ${r.name}：失败——${r.error}`);
         else if (r.result!.upgraded) console.log(`✔ ${r.name}：v${r.result!.fromVersion} → v${r.result!.version}`);
         else console.log(`✔ ${r.name}：已是最新（v${r.result!.version}）`);
       }
       const upgraded = results.filter((r) => r.ok && r.result!.upgraded).length;
       const latest = results.filter((r) => r.ok && !r.result!.upgraded).length;
-      const failed = results.filter((r) => !r.ok).length;
-      console.log(`---- 汇总：${upgraded} 升级 / ${latest} 已最新 / ${failed} 失败`);
+      const missing = results.filter((r) => !r.ok && r.error?.startsWith("目录不存在")).length;
+      const failed = results.filter((r) => !r.ok && !r.error?.startsWith("目录不存在")).length;
+      console.log(`---- 汇总：${upgraded} 升级 / ${latest} 已最新 / ${missing} 跳过（目录不存在） / ${failed} 失败`);
       process.exit(failed > 0 ? 1 : 0);
     }
     const { project } = new ProjectResolver(repos).resolve(opts.root);
-    const r = spec.upgrade(project, { to: opts.to });
+    const r = spec.upgrade(project, { to: opts.to, force: opts.force });
     if (!r.upgraded) {
       console.log(`✔ ${project.name}：已是最新（v${r.version}），未产生任何写入`);
       return;
@@ -353,6 +357,7 @@ program
     console.log(`✔ 规范已升级：${project.name} v${r.fromVersion} → v${r.version}`);
     console.log(`  物化：${r.specPath}`);
     console.log(`  决策记录：${r.decisionPath}（D-${r.decisionSeq}）`);
+    if (r.localEditsOverridden) console.log("  ⚠️ 本次 --force 覆盖了对规范文件的本地修改（已在决策记录正文留痕）");
     console.log("  变更摘要：");
     console.log(r.summary);
   });

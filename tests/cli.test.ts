@@ -79,7 +79,7 @@ describe("CLI upgrade-spec（规范升级助手）", () => {
     const r = runCli(["upgrade-spec", "--all"], home);
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain("汇总");
-    expect(r.stdout).toContain("0 升级 / 2 已最新 / 0 失败");
+    expect(r.stdout).toContain("0 升级 / 2 已最新 / 0 跳过（目录不存在） / 0 失败");
     rmSync(root2, { recursive: true, force: true });
   });
 });
