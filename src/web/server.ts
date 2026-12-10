@@ -79,6 +79,24 @@ function fieldStringArray(payload: Record<string, unknown>, name: string, maxIte
   return v.map((x) => (x as string).trim());
 }
 
+/**
+ * 写路由 CSRF 防护：浏览器跨站页面可用 text/plain 发合法 JSON 绕过 preflight 静默触发写操作，
+ * 故所有 POST/PUT 统一校验 Origin/Referer 来源。
+ * 放行规则：头缺失（curl/MCP 等非浏览器客户端）直接放行；
+ * 存在则必须是本服务自身——回环主机（127.0.0.1/localhost/::1）且端口与监听端口一致，否则 403。
+ */
+function isWriteOriginAllowed(req: IncomingMessage, port: number): boolean {
+  const raw = req.headers.origin ?? req.headers.referer;
+  if (!raw) return true; // 非浏览器客户端没有 Origin，不拦
+  try {
+    const u = new URL(raw);
+    const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1" || u.hostname === "[::1]";
+    return loopback && u.port === String(port);
+  } catch {
+    return false; // Origin 存在但无法解析（如 "null"）一律拒绝
+  }
+}
+
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -104,11 +122,18 @@ export interface WebServerHandle {
 }
 
 export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"): Promise<WebServerHandle> {
+  let actualPort = port; // listen 完成后更新为实际端口；写路由同源校验用它比对 Origin
   const server: HttpServer = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${host}`);
     const route = (req.method ?? "GET") + " " + url.pathname;
 
     try {
+      // 写路由统一 CSRF 防护：恶意网页 Origin/Referer 一律 403，curl（无头）放行
+      if ((req.method === "POST" || req.method === "PUT") && !isWriteOriginAllowed(req, actualPort)) {
+        json(res, 403, { error: "拒绝跨站写请求：Origin/Referer 与本服务不一致" });
+        return;
+      }
+
       if (route === "GET /" || route === "GET /index.html") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(readFileSync(join(webDir(), "index.html"), "utf8"));
@@ -229,7 +254,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
       if (route.startsWith("GET ") && historyMatch) {
         const p = repos.getProjectByName(decodeURIComponent(historyMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
-        const limit = Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200);
+        const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200));
         const runs = repos
           .listHandoffRuns(p.id, limit)
           .reverse() // 时间正序，便于趋势图从左到右绘制
@@ -254,7 +279,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
       if (route.startsWith("GET ") && qualityHistoryMatch) {
         const p = repos.getProjectByName(decodeURIComponent(qualityHistoryMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
-        const limit = Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200);
+        const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200));
         const runs = repos
           .listQualityRuns(p.id, limit)
           .reverse() // 时间正序，便于趋势图从左到右绘制
@@ -332,7 +357,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
     server.listen(port, host, () => {
       server.removeListener("error", onError);
       const address = server.address();
-      const actualPort = typeof address === "object" && address ? address.port : port;
+      actualPort = typeof address === "object" && address ? address.port : port;
       resolve({
         port: actualPort,
         host,

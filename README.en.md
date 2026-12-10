@@ -37,7 +37,7 @@ Once onboarded, every agent session follows the workflow automatically; `twig we
 
 ## Interfaces
 
-**Feature dashboard** (`twig web`, default <http://127.0.0.1:8577>): a single-screen overview of all projects — feature status, temporary branches and main-session locks, dependency blockers, unchecked acceptance items, handoff-check trend chart (green = pass / red = fail), one-click self-check / reverse sync / spec upgrade, per-project filtering, light/dark themes (persisted in localStorage; deep-linkable via `?theme=light|dark`), 30-second auto-refresh.
+**Feature dashboard** (`twig web`, default <http://127.0.0.1:8577>): a single-screen overview of all projects — feature status, temporary branches and main-session locks, dependency blockers, unchecked acceptance items, handoff-check trend chart (green = pass / red = fail), one-click self-check / reverse sync / spec upgrade, per-project filtering, light/dark themes (persisted in localStorage; deep-linkable via `?theme=light|dark`), 30-second auto-refresh. Write endpoints are CSRF-guarded: every POST/PUT validates that Origin/Referer points at this server (absent = non-browser client such as curl, allowed; foreign origin = 403), and feature keys pass an allowlist check (letters including CJK / digits / `-` / `_`) to block path-traversal writes.
 
 ![Dashboard (dark)](docs/images/dashboard-board.png)
 
@@ -209,7 +209,7 @@ src/
 │   ├── syncService.ts       # reverse-sync baselines (sha1) and drift detection
 │   └── handoffService.ts    # handoff self-check (hard errors / heuristic warnings / drift)
 ├── mcp/server.ts            # MCP protocol layer (low-level Server API, 15 tool registrations)
-└── web/server.ts            # dashboard HTTP layer (overview/check/sync/spec-upgrade/kickoff/transition APIs + archive file RW, path-traversal guard)
+└── web/server.ts            # dashboard HTTP layer (overview/check/sync/spec-upgrade/kickoff/transition APIs + archive file RW, path-traversal guard; write routes validate Origin/Referer same-origin against CSRF, history limit clamped to 1-200)
 templates/
 ├── spec/通用开发工作流规范.md   # generalized spec template ({{archive_root}} placeholder)
 ├── archive/*.md             # six-part archive templates ({{feature_key}}/{{feature_name}} placeholders)

@@ -268,6 +268,90 @@ describe("Web 看板操作入口（start-feature / update-status）", () => {
   });
 });
 
+describe("写路由 CSRF 防护（review M2）", () => {
+  it("恶意 Origin/Referer 403 且零副作用；本服务 Origin 与无 Origin 放行", async () => {
+    gitInitWithCommit();
+    const p = repos.getProjectByRoot(realRoot)!;
+    const body = { key: "csrf-feat", taskType: "缺陷", sessionId: "S-1" };
+    const postWith = (headers: Record<string, string>) =>
+      fetch(`${base}/api/start-feature/web-demo`, { method: "POST", headers: { "content-type": "text/plain", ...headers }, body: JSON.stringify(body) });
+
+    // 恶意网页（text/plain 绕 preflight）→ 403，未登记、未加锁
+    const evil = await postWith({ origin: "https://evil.example.com" });
+    expect(evil.status).toBe(403);
+    expect(repos.getFeature(p.id, "csrf-feat")).toBeUndefined();
+    expect(repos.getLock(p.id, "csrf-feat")).toBeUndefined();
+
+    // 回环主机但端口不符（本机另一服务/网页）→ 403
+    const wrongPort = await postWith({ origin: `http://127.0.0.1:${server.port + 1}` });
+    expect(wrongPort.status).toBe(403);
+
+    // Origin: null（沙箱 iframe）→ 403
+    expect((await postWith({ origin: "null" })).status).toBe(403);
+
+    // 恶意 Referer（无 Origin 时 Referer 兜底校验）→ 403
+    const evilReferer = await fetch(`${base}/api/update-status/web-demo`, {
+      method: "POST",
+      headers: { "content-type": "application/json", referer: "https://evil.example.com/page" },
+      body: JSON.stringify({ key: "csrf-feat", status: "开发中" }),
+    });
+    expect(evilReferer.status).toBe(403);
+
+    // 本服务 Origin 的两种等价形式（127.0.0.1 / localhost）→ 放行
+    for (const origin of [`http://127.0.0.1:${server.port}`, `http://localhost:${server.port}`]) {
+      const res = await postWith({ origin });
+      expect(res.status, origin).toBe(200);
+      expect(repos.getLock(p.id, "csrf-feat")?.sessionId).toBe("S-1");
+      repos.releaseLock(p.id, "csrf-feat", "S-1");
+    }
+
+    // 无 Origin/Referer（curl/MCP 场景）→ 放行
+    expect((await postWith({})).status).toBe(200);
+  });
+
+  it("PUT /api/file 与 upgrade-spec 同样受 Origin 校验保护", async () => {
+    const p = repos.getProjectByRoot(realRoot)!;
+    new FeatureService(repos, p).appendSession("feat-csrf", "会话", "内容", "2026-12-08T16:00:00+08:00", null);
+    const list = await (await fetch(`${base}/api/files/${encodeURIComponent("web-demo")}`)).json();
+    const target = list.files.find((f: string) => f.includes("会话记录.md"));
+    const evil = await fetch(`${base}/api/file/${encodeURIComponent("web-demo")}?path=${encodeURIComponent(target)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", origin: "https://evil.example.com" },
+      body: JSON.stringify({ path: target, content: "被篡改" }),
+    });
+    expect(evil.status).toBe(403);
+    const got = await (await fetch(`${base}/api/file/${encodeURIComponent("web-demo")}?path=${encodeURIComponent(target)}`)).json();
+    expect(got.content).toContain("feat-csrf");
+    expect((await fetch(`${base}/api/upgrade-spec/${encodeURIComponent("web-demo")}`, { method: "POST", headers: { origin: "https://evil.example.com" } })).status).toBe(403);
+  });
+});
+
+describe("history limit 夹取（review L4）", () => {
+  it("quality-history：负数不再变成不限条数，0 回退默认，超大奖上限 200", async () => {
+    const p = repos.getProjectByRoot(realRoot)!;
+    for (let i = 0; i < 3; i++) repos.recordQualityRun(p.id, true, JSON.stringify({ results: [] }));
+    const count = async (limit: string) =>
+      (await (await fetch(`${base}/api/quality-history/${encodeURIComponent("web-demo")}?limit=${limit}`)).json()).runs.length;
+    expect(await count("-1")).toBe(1); // 夹到 1；修复前 LIMIT -1 = 不限，返回 3
+    expect(await count("-999")).toBe(1);
+    expect(await count("0")).toBe(3); // 0 回退默认 50，库内 3 条全返
+    expect(await count("2")).toBe(2);
+    expect(await count("99999")).toBe(3); // 上限 200，库内 3 条全返
+  });
+
+  it("handoff-history：负数同样夹到 1", async () => {
+    const p = repos.getProjectByRoot(realRoot)!;
+    gitInitWithCommit();
+    mkdirSync(join(root, "doc/development"), { recursive: true });
+    writeFileSync(join(root, "doc/development/spec.md"), "# spec\n");
+    writeFileSync(join(root, "doc/development/开发索引.md"), "# 开发索引\n");
+    new HandoffService(repos, p).check();
+    new HandoffService(repos, p).check();
+    const data = await (await fetch(`${base}/api/handoff-history/${encodeURIComponent("web-demo")}?limit=-1`)).json();
+    expect(data.runs).toHaveLength(1);
+  });
+});
+
 describe("Web 看板僵尸锁标记", () => {
   it("overview 对超阈值锁给 stale 标记与持有时长，未超时锁无标记", async () => {
     const p = repos.getProjectByRoot(realRoot)!;

@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, relative, resolve } from "node:path";
-import { SIX_FILES, type Project, type SixFile } from "../domain/types.js";
+import { SIX_FILES, type Project, type SixFile, assertFeatureKey } from "../domain/types.js";
 import { loadTemplate, render } from "./specService.js";
 
 /**
@@ -37,6 +37,7 @@ export class ArchiveService {
 
   /** 初始化功能目录（若不存在），返回实际创建的文件列表。已有文件一律保留。 */
   initFeature(key: string, title: string): { created: string[]; dir: string } {
+    assertFeatureKey(key);
     const dir = this.featureDir(key);
     const created: string[] = [];
     mkdirSync(dir, { recursive: true });
@@ -172,6 +173,7 @@ export class ArchiveService {
   }
 
   appendToFile(key: string, file: SixFile, markdown: string): string {
+    assertFeatureKey(key);
     const target = join(this.featureDir(key), file);
     if (!existsSync(target)) {
       mkdirSync(this.featureDir(key), { recursive: true });
