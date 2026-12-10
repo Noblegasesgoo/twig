@@ -89,7 +89,7 @@ The standard loop from kickoff to handoff (every step has an equivalent CLI comm
 
 **5. Before handoff** — `append-session` appends a session record (goal / actions / verification / handoff); `check` must pass (exit 0); explicitly `git add` the paths relevant to your task. **Commit / push / merge are always executed by the developer in person.**
 
-Self-check coverage (`check` / `check_handoff`, hard errors + heuristic warnings): spec file exists, dev index exists, the six-part archive is complete for every feature, index↔directory consistency in both directions, archive .md files explicitly staged; warnings: acceptance items "checked but containing negative wording" heuristic, drift detection for archive files modified outside twig (run `sync` to rebuild the baseline after manual edits), unchecked acceptance items on M/L-level features; evidence: configured `qualityCommands` that were never executed → warn, a failed latest quality run → **error** (exit codes are objective evidence).
+Self-check coverage (`check` / `check_handoff`, hard errors + heuristic warnings): spec file exists, dev index exists, the six-part archive is complete for every feature, index↔directory consistency in both directions, archive .md files explicitly staged; warnings: acceptance items "checked but containing negative wording" heuristic, drift detection for archive files modified outside twig (run `sync` to rebuild the baseline after manual edits), unchecked acceptance items on M/L-level features, and zombie-lock hints for locks held past the threshold (24h by default, overridable via `staleLockHours` in `.twig.json`); evidence: configured `qualityCommands` that were never executed → warn, a failed latest quality run → **error** (exit codes are objective evidence).
 
 ## CLI reference
 
@@ -111,7 +111,7 @@ With a global install (`npm i -g`) the command is `twig`; from source use `node 
 | `sync --root <path>` | Reverse sync: rebuild archive hash baselines (basis of drift detection in check) |
 | `diff-spec --root <path> [--from v1] [--to v2]` | Line-level diff of spec versions (earliest vs latest when versions omitted) |
 | `upgrade-spec --root <path> [--all] [--to v]` | Spec upgrade assistant: bump the built-in template into `spec_versions` + materialize over the repo spec file + auto-append a decision record with a diff summary; zero writes ("already up to date") when the template is unchanged; `--all` upgrades every registered project (per-project success/failure with a summary report) |
-| `web [--port 8577] [--host 127.0.0.1]` | Web dashboard (read-only + self-check / sync / spec-upgrade actions) |
+| `web [--port 8577] [--host 127.0.0.1]` | Web dashboard (self-check / sync / spec-upgrade / kickoff / status transitions) |
 | `serve` | stdio MCP server (default command) |
 
 ## MCP client registration
@@ -208,8 +208,8 @@ src/
 │   ├── featureService.ts    # feature state aggregation + write-through orchestration + session locks
 │   ├── syncService.ts       # reverse-sync baselines (sha1) and drift detection
 │   └── handoffService.ts    # handoff self-check (hard errors / heuristic warnings / drift)
-├── mcp/server.ts            # MCP protocol layer (low-level Server API, 13 tool registrations)
-└── web/server.ts            # dashboard HTTP layer (read-only APIs + check/sync/spec-upgrade + archive file RW, path-traversal guard)
+├── mcp/server.ts            # MCP protocol layer (low-level Server API, 15 tool registrations)
+└── web/server.ts            # dashboard HTTP layer (overview/check/sync/spec-upgrade/kickoff/transition APIs + archive file RW, path-traversal guard)
 templates/
 ├── spec/通用开发工作流规范.md   # generalized spec template ({{archive_root}} placeholder)
 ├── archive/*.md             # six-part archive templates ({{feature_key}}/{{feature_name}} placeholders)
@@ -240,13 +240,13 @@ Done:
 - [x] State rebuild on machine switch (`init` scans `features/` and the dev index to backfill DB metadata — "init = global queue restored", DB wins, idempotent)
 - [x] Quality-command loop (`run_quality` / `twig run-quality` / `check --with-quality`: run `qualityCommands`, record results into the check report and dashboard trends)
 - [x] Structured acceptance-checklist write-back (`update_checklist` / `twig update-checklist`: check/append items written through to the file; check_handoff warns on unchecked items for M/L-level features)
+- [x] Dashboard action entries (`POST /api/start-feature` / `POST /api/update-status` reusing the service layer + kickoff form / per-row transition dropdown — zero command line for kickoff & transitions)
+- [x] Lock heartbeat & zombie-lock hints (warn when a main-session lock is held past the threshold, 24h by default: `check` / MCP `check_handoff`, `status`, and a ⚠ marker on the dashboard; `.twig.json` `staleLockHours` overrides; pure query layer, no schema change)
 
 Ideas (ranked by value/cost):
 
 1. **CI merge gate**: run `npx twig check --root .` in a workflow; exit 1 blocks the merge. Turns "agents self-check voluntarily" into a hard pre-merge constraint — costs only one workflow file.
-2. **Dashboard action entries**: the dashboard is currently read-only + check/sync actions; backend services are ready — add `start_feature`/`update_status` HTTP routes + forms so the developer can drive "kickoff / transition" with zero command line.
-3. **Lock heartbeat & zombie-lock hints**: `session_locks` only has acquired_at, no timeout. Warn on locks held longer than N hours in `check`/`status` (hint at force_release with an audit trail); pure query layer, no schema change.
-4. **Git hook auto reverse-sync**: a post-commit hook calling `twig sync` removes the common noise of "edited archives manually, forgot to sync → false drift alarms".
+2. **Git hook auto reverse-sync**: a post-commit hook calling `twig sync` removes the common noise of "edited archives manually, forgot to sync → false drift alarms".
 
 ## Development
 

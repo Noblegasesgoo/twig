@@ -47,6 +47,7 @@ document.getElementById("tab-board").addEventListener("click", () => switchView(
 document.getElementById("tab-files").addEventListener("click", () => switchView("files"));
 document.getElementById("filter").addEventListener("input", applyFilter);
 document.querySelector('button[data-role="refresh"]').addEventListener("click", load);
+document.addEventListener("board:reload", load); // 开工/流转成功后由 board.js 触发刷新
 document.getElementById("editor-save").addEventListener("click", saveFile);
 bindBoardActions();
 bindFilesView();

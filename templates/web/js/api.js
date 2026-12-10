@@ -7,8 +7,12 @@ async function getJSON(url) {
   return data;
 }
 
-async function postJSON(url) {
-  const res = await fetch(url, { method: "POST" });
+async function postJSON(url, body) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
   return data;
@@ -28,6 +32,14 @@ export function runSync(project) {
 
 export function runUpgradeSpec(project) {
   return postJSON("/api/upgrade-spec/" + encodeURIComponent(project));
+}
+
+export function startFeature(project, payload) {
+  return postJSON("/api/start-feature/" + encodeURIComponent(project), payload);
+}
+
+export function updateStatus(project, payload) {
+  return postJSON("/api/update-status/" + encodeURIComponent(project), payload);
 }
 
 export function fetchHandoffHistory(project, limit = 50) {

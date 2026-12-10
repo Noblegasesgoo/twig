@@ -1,21 +1,39 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../domain/types.js";
-import { assertFeatureStatus, FEATURE_STATUSES } from "../domain/types.js";
+import { assertFeatureStatus, FEATURE_STATUSES, resolveStaleLockHours } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
 import { BranchService } from "./branchService.js";
 
+/** 锁已持有时长（毫秒）：acquired_at 为 SQLite datetime('now','localtime') 的 "YYYY-MM-DD HH:MM:SS" */
+export function lockHeldMs(acquiredAt: string, now: number = Date.now()): number {
+  const parsed = new Date(acquiredAt.replace(" ", "T")).getTime();
+  return Number.isNaN(parsed) ? 0 : Math.max(0, now - parsed);
+}
+
+/** 锁已持有时长的人话格式：不足两天用小时，否则用「X 天 Y 小时」 */
+export function formatHeldAge(ms: number): string {
+  const hours = ms / 3_600_000;
+  if (hours < 48) return `${hours >= 10 ? Math.round(hours) : Math.round(hours * 10) / 10} 小时`;
+  const days = Math.floor(hours / 24);
+  const rest = Math.round(hours % 24);
+  return rest > 0 ? `${days} 天 ${rest} 小时` : `${days} 天`;
+}
+
 /** 功能状态聚合：磁盘档案 + db 元数据 → agent 一眼可读的状态视图。 */
 export class FeatureService {
   private sync: SyncService;
+  private staleLockHours: number;
 
   constructor(
     private repos: Repositories,
     private project: Project,
+    staleLockHours?: number,
   ) {
     this.sync = new SyncService(repos, project);
+    this.staleLockHours = resolveStaleLockHours(staleLockHours);
   }
 
   listFeatures() {
@@ -46,7 +64,14 @@ export class FeatureService {
       blockedBy,
       mainSession: meta?.mainSession ?? "",
       onDisk,
-      lock: lock ? { sessionId: lock.sessionId, acquiredAt: lock.acquiredAt } : null,
+      lock: lock
+        ? {
+            sessionId: lock.sessionId,
+            acquiredAt: lock.acquiredAt,
+            heldMs: lockHeldMs(lock.acquiredAt),
+            stale: lockHeldMs(lock.acquiredAt) / 3_600_000 > this.staleLockHours,
+          }
+        : null,
       sixFiles: onDisk ? archive.sixFileStatus(key) : null,
       openChecklistItems: onDisk ? archive.checklistUnchecked(key) : [],
       latestSession: this.repos.latestSession(this.project.id, key) ?? null,
@@ -189,5 +214,13 @@ export class FeatureService {
       throw new Error(`「${s}」匹配到多个验收项，请用序号或更完整文本：\n${candidates.map((c) => `  ${c.index}. ${c.text}`).join("\n")}`);
     }
     return candidates[0];
+  }
+
+  /** 疑似僵尸锁清单：持有超过阈值（.twig.json 的 staleLockHours，默认 24 小时）的主处理锁，纯查询不改结构。 */
+  staleLocks(): { key: string; sessionId: string; acquiredAt: string; heldMs: number }[] {
+    return this.repos
+      .listLocks(this.project.id)
+      .map((l) => ({ key: l.featureKey, sessionId: l.sessionId, acquiredAt: l.acquiredAt, heldMs: lockHeldMs(l.acquiredAt) }))
+      .filter((l) => l.heldMs / 3_600_000 > this.staleLockHours);
   }
 }

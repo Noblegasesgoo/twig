@@ -125,6 +125,14 @@ export interface HandoffReport {
   issues: HandoffIssue[];
 }
 
+/** 僵尸锁阈值默认值（小时）：主处理锁持有超过该时长即视为疑似持有者失联 */
+export const STALE_LOCK_HOURS_DEFAULT = 24;
+
+/** 解析僵尸锁阈值：配置缺失/非正数回退默认值 */
+export function resolveStaleLockHours(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : STALE_LOCK_HOURS_DEFAULT;
+}
+
 /** 仓库内 .twig.json 的项目配置（随仓库走，便于多人/多机共享路径映射；旧文件名 .devguard.json 仍兼容读取） */
 export interface ProjectFile {
   name: string;
@@ -134,6 +142,8 @@ export interface ProjectFile {
   qualityCommands?: Record<string, string>;
   /** 单条质量命令超时秒数（可选，默认 600 = 10 分钟） */
   qualityTimeoutSeconds?: number;
+  /** 僵尸锁阈值（小时，可选）：主处理锁持有超过该时长，check/status/看板给出持有者失联提示；缺省 24 */
+  staleLockHours?: number;
 }
 
 /** 单条质量命令的执行结果（run_quality 产物，JSON 存 quality_runs.summary） */

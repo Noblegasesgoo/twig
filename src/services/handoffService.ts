@@ -1,18 +1,24 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HandoffIssue, HandoffReport, Project } from "../domain/types.js";
-import { SIX_FILES } from "../domain/types.js";
+import { SIX_FILES, resolveStaleLockHours } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
 import { QualityService } from "./qualityService.js";
+import { FeatureService, formatHeldAge } from "./featureService.js";
 
 /** 交接自检：对应通用规范 §11/§14.2。结构客观项为 error，启发式为 warn。 */
 export class HandoffService {
+  private staleLockHours: number;
+
   constructor(
     private repos: Repositories,
     private project: Project,
-  ) {}
+    staleLockHours?: number,
+  ) {
+    this.staleLockHours = resolveStaleLockHours(staleLockHours);
+  }
 
   check(): HandoffReport {
     const issues: HandoffIssue[] = [];
@@ -133,6 +139,15 @@ export class HandoffService {
           message: `任务级别 ${level} 的功能有 ${open} 项未勾验收项（features/${key}/验收清单.md），用 update_checklist 逐项闭环`,
         });
       }
+    }
+
+    // 11. 僵尸锁提示：持有超阈值（默认 24h，.twig.json 的 staleLockHours 可覆盖）的锁疑似持有者失联；warn 不阻断
+    for (const l of new FeatureService(this.repos, this.project, this.staleLockHours).staleLocks()) {
+      issues.push({
+        level: "warn",
+        check: "stale-lock",
+        message: `主处理锁疑似僵尸锁：${l.key} 由持有 Session ${l.sessionId} 持有 ${formatHeldAge(l.heldMs)}（超过 ${this.staleLockHours} 小时未释放）。确认持有者失联后执行 twig lock release --force --key ${l.key}，并按规范在 决策记录.md 留痕说明理由`,
+      });
     }
 
     const errors = issues.filter((i) => i.level === "error").length;

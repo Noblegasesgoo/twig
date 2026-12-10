@@ -13,6 +13,7 @@ import { ArchiveService } from "./services/archiveService.js";
 import { SyncService } from "./services/syncService.js";
 import { BranchService } from "./services/branchService.js";
 import { QualityService } from "./services/qualityService.js";
+import { formatHeldAge } from "./services/featureService.js";
 import { startMcpServer } from "./mcp/server.js";
 import type { ProjectFile, QualityRunReport } from "./domain/types.js";
 
@@ -129,12 +130,12 @@ program
   .option("--root <path>", "仓库根目录", process.cwd())
   .option("--with-quality", "自检前顺带执行质量命令 run-quality（默认不执行，避免拖慢自检）")
   .action(async (opts) => {
-    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const { project, file } = new ProjectResolver(repos).resolve(opts.root);
     if (opts.withQuality) {
       const q = await new QualityService(repos, project).run();
       console.log(formatQualityReport(q));
     }
-    const report = new HandoffService(repos, project).check();
+    const report = new HandoffService(repos, project, file.staleLockHours).check();
     for (const i of report.issues) {
       console.log(`${i.level === "error" ? "[FAIL]" : "[WARN]"} [${i.check}] ${i.message}`);
     }
@@ -182,14 +183,22 @@ program
 
 program
   .command("status")
-  .description("查看全部已登记项目与功能状态")
+  .description("查看全部已登记项目与功能状态（僵尸锁以 ⚠ 标注）")
   .action(() => {
+    const resolver = new ProjectResolver(repos);
     for (const p of repos.listProjects()) {
       console.log(`\n■ ${p.name}（${p.rootPath}）档案：${p.archiveRoot}`);
-      const features = new FeatureService(repos, p).listFeatures();
+      let staleLockHours: number | undefined;
+      try {
+        staleLockHours = resolver.resolve(p.rootPath).file.staleLockHours;
+      } catch {
+        // 目录已删除/不可达的项目按默认阈值，status 整体不因此失败
+      }
+      const features = new FeatureService(repos, p, staleLockHours).listFeatures();
       if (features.length === 0) console.log("  （无功能档案）");
       for (const f of features) {
-        console.log(`  - ${f.key} [${f.status}] 主Session=${f.mainSession || "无"} 未勾验收项=${f.openChecklistItems.length}`);
+        const stale = f.lock?.stale ? ` ⚠锁疑似僵尸（${f.lock.sessionId} 已持有 ${formatHeldAge(f.lock.heldMs)}，确认失联后 lock release --force）` : "";
+        console.log(`  - ${f.key} [${f.status}] 主Session=${f.mainSession || "无"} 未勾验收项=${f.openChecklistItems.length}${stale}`);
       }
     }
   });
@@ -350,7 +359,7 @@ program
 
 program
   .command("web")
-  .description("启动 Web 可视化看板（默认 127.0.0.1:8577，只读 + 自检/同步两个动作）")
+  .description("启动 Web 可视化看板（默认 127.0.0.1:8577，自检/同步/开工登记/状态流转）")
   .option("--port <port>", "端口号", "8577")
   .option("--host <host>", "监听地址（默认仅本机）", "127.0.0.1")
   .action(async (opts) => {

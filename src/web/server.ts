@@ -8,9 +8,11 @@ import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
 import { SyncService } from "../services/syncService.js";
 import { ArchiveService } from "../services/archiveService.js";
+import { BranchService } from "../services/branchService.js";
+import { ProjectResolver } from "../services/projectResolver.js";
 
 /**
- * Web 可视化层：只读看板 + 三个动作接口（自检/同步/规范升级）。
+ * Web 可视化层：看板 + 动作接口（自检/同步/规范升级/开工/流转）。
  * 与 mcp 层平级的协议层，业务全部复用 service 层；只绑 127.0.0.1，零外部前端依赖。
  */
 
@@ -52,6 +54,31 @@ function json(res: import("node:http").ServerResponse, status: number, body: unk
   res.end(JSON.stringify(body));
 }
 
+/** POST 入参校验（协议层）：只查形状/必填/长度，枚举与 git ref 校验复用 service 层，不引入注入面。 */
+function fieldString(payload: Record<string, unknown>, name: string, max: number): string {
+  const v = payload[name];
+  if (typeof v !== "string" || v.trim() === "") throw new Error(`字段 ${name} 必填且必须为字符串`);
+  const s = v.trim();
+  if (s.length > max) throw new Error(`字段 ${name} 超长（上限 ${max} 字符）`);
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s)) throw new Error(`字段 ${name} 含非法控制字符`);
+  return s;
+}
+
+function fieldStringOptional(payload: Record<string, unknown>, name: string, max: number): string | undefined {
+  const v = payload[name];
+  if (v === undefined || v === null || v === "") return undefined;
+  return fieldString(payload, name, max);
+}
+
+function fieldStringArray(payload: Record<string, unknown>, name: string, maxItems: number): string[] {
+  const v = payload[name];
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > maxItems || v.some((x) => typeof x !== "string" || x.trim() === "")) {
+    throw new Error(`字段 ${name} 必须为字符串数组（上限 ${maxItems} 项）`);
+  }
+  return v.map((x) => (x as string).trim());
+}
+
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -91,15 +118,81 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
       if (route.startsWith("GET /") && serveStatic(res, url.pathname)) return;
 
       if (route === "GET /api/overview") {
+        const resolver = new ProjectResolver(repos);
+        // 僵尸锁阈值来自各项目 .twig.json（staleLockHours）；解析失败（如未 realpath 登记的测试库）按默认 24h
+        const staleHoursOf = (rootPath: string): number | undefined => {
+          try {
+            return resolver.resolve(rootPath).file.staleLockHours;
+          } catch {
+            return undefined;
+          }
+        };
         const projects = repos.listProjects().map((p) => ({
           name: p.name,
           rootPath: p.rootPath,
           archiveRoot: p.archiveRoot,
           specVersion: new SpecService(repos).getSpec(p).version,
           specVersionCount: new SpecService(repos).listVersions(p).length,
-          features: new FeatureService(repos, p).listFeatures(),
+          features: new FeatureService(repos, p, staleHoursOf(p.rootPath)).listFeatures(),
         }));
         json(res, 200, { generatedAt: new Date().toISOString(), projects });
+        return;
+      }
+
+      // ---- 开工登记：复用 branchService.startFeature（枚举/ref/锁校验全在 service 层） ----
+      const startMatch = url.pathname.match(/^\/api\/start-feature\/(.+)$/);
+      if (route.startsWith("POST ") && startMatch) {
+        const p = repos.getProjectByName(decodeURIComponent(startMatch[1]));
+        if (!p) return json(res, 404, { error: "项目未找到" });
+        let payload: Record<string, unknown>;
+        try {
+          payload = JSON.parse(await readBody(req)) as Record<string, unknown>;
+        } catch {
+          return json(res, 400, { error: "请求体不是合法 JSON" });
+        }
+        try {
+          const key = fieldString(payload, "key", 100);
+          const taskType = fieldString(payload, "taskType", 20);
+          const sessionId = fieldString(payload, "sessionId", 100);
+          const result = new BranchService(repos, p).startFeature(
+            key,
+            taskType,
+            sessionId,
+            fieldStringOptional(payload, "title", 200),
+            fieldStringArray(payload, "dependsOn", 50),
+            fieldStringOptional(payload, "base", 200),
+          );
+          json(res, 200, result);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          // 锁冲突透传为 409，其余入参/业务错误为 400，body 均为人话
+          json(res, msg.includes("主处理锁被") ? 409 : 400, { error: msg });
+        }
+        return;
+      }
+
+      // ---- 状态流转：复用 featureService.updateStatus（枚举校验在 service 层） ----
+      const updateMatch = url.pathname.match(/^\/api\/update-status\/(.+)$/);
+      if (route.startsWith("POST ") && updateMatch) {
+        const p = repos.getProjectByName(decodeURIComponent(updateMatch[1]));
+        if (!p) return json(res, 404, { error: "项目未找到" });
+        let payload: Record<string, unknown>;
+        try {
+          payload = JSON.parse(await readBody(req)) as Record<string, unknown>;
+        } catch {
+          return json(res, 400, { error: "请求体不是合法 JSON" });
+        }
+        try {
+          const f = new FeatureService(repos, p).updateStatus(
+            fieldString(payload, "key", 100),
+            fieldString(payload, "status", 20),
+            fieldStringOptional(payload, "mainSession", 100),
+            fieldStringOptional(payload, "title", 200),
+          );
+          json(res, 200, f);
+        } catch (e) {
+          json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
         return;
       }
 

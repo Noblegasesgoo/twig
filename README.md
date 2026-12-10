@@ -89,7 +89,7 @@ npm run dist:mac       # 打包出未签名的 twig.app（release/）
 
 **5. 交接前**——`append-session` 追加会话记录（目标/操作/验证/交接）；`check` 交接自检通过（exit 0）才可交接；显式 `git add` 本任务相关路径。**commit / push / 合并永远由开发者本人执行**。
 
-自检覆盖（`check` / `check_handoff`，error 硬检查 + warn 启发式）：规范文件存在、开发索引存在、每个功能六件套完整、索引↔目录双向一致、档案 .md 显式暂存；警告项：验收清单「已勾选但含否定措辞」启发式、档案在 twig 之外被修改的漂移检测（人工改过档案后跑 `sync` 重建基线）、任务级别 M/L 的功能存在未勾验收项；证据项：配置了 `qualityCommands` 但从未执行给 warn，最近一次质量执行失败给 **error**（exit code 是客观证据）。
+自检覆盖（`check` / `check_handoff`，error 硬检查 + warn 启发式）：规范文件存在、开发索引存在、每个功能六件套完整、索引↔目录双向一致、档案 .md 显式暂存；警告项：验收清单「已勾选但含否定措辞」启发式、档案在 twig 之外被修改的漂移检测（人工改过档案后跑 `sync` 重建基线）、任务级别 M/L 的功能存在未勾验收项、持有超阈值（默认 24h，`.twig.json` 的 `staleLockHours` 可覆盖）的僵尸锁提示；证据项：配置了 `qualityCommands` 但从未执行给 warn，最近一次质量执行失败给 **error**（exit code 是客观证据）。
 
 ## CLI 参考
 
@@ -111,7 +111,7 @@ npm run dist:mac       # 打包出未签名的 twig.app（release/）
 | `sync --root <path>` | 反向同步：重建档案哈希基线（check 的漂移检测以此为依据） |
 | `diff-spec --root <path> [--from v1] [--to v2]` | 规范版本行级 diff（不传版本则最早 vs 最新） |
 | `upgrade-spec --root <path> [--all] [--to v]` | 规范升级助手：内置模板新版本递增写入 spec_versions + 物化覆盖仓库规范文件 + 自动追加含 diff 摘要的决策记录；模板未变时零写入返回「已是最新」；`--all` 批量升级全部已登记项目（逐项目独立成败，汇总报告） |
-| `web [--port 8577] [--host 127.0.0.1]` | Web 看板（只读 + 自检/同步/升级规范三个动作） |
+| `web [--port 8577] [--host 127.0.0.1]` | Web 看板（自检/同步/升级规范/开工登记/状态流转） |
 | `serve` | stdio MCP Server（默认命令） |
 
 ## MCP 客户端注册
@@ -208,8 +208,8 @@ src/
 │   ├── featureService.ts    # 功能状态聚合 + 写入穿透编排 + Session 锁
 │   ├── syncService.ts       # 反向同步基线（sha1）与漂移检测
 │   └── handoffService.ts    # 交接自检（error 硬检查 / warn 启发式 / drift 漂移）
-├── mcp/server.ts            # MCP 协议层（低层 Server API，13 个工具注册）
-└── web/server.ts            # 看板 HTTP 层（只读 API + 自检/同步/升级规范 + 档案文件读写，路径穿越防护）
+├── mcp/server.ts            # MCP 协议层（低层 Server API，15 个工具注册）
+└── web/server.ts            # 看板 HTTP 协议层（overview/自检/同步/升级规范/开工/流转 API + 档案文件读写，路径穿越防护）
 templates/
 ├── spec/通用开发工作流规范.md   # 通用化规范模板（{{archive_root}} 占位符）
 ├── archive/*.md             # 六件套模板（{{feature_key}}/{{feature_name}} 占位符）
@@ -249,13 +249,13 @@ tests/                       # vitest：repositories + handoff/穿透 + sync/loc
 - [x] 换机状态重建（`init` 扫描 `features/` 与开发索引回写 db 元数据，「init 即恢复全局队列」，db 为准幂等）
 - [x] 质量命令闭环（`run_quality` / `twig run-quality` / `check --with-quality`：执行 `qualityCommands`，结果入库进自检报告与看板趋势）
 - [x] 验收清单结构化回写（`update_checklist` / `twig update-checklist`：勾选/追加穿透写清单文件，check_handoff 对 M/L 级未勾项给 warn）
+- [x] 看板操作入口（`POST /api/start-feature` / `POST /api/update-status` 复用 service 层 + 开工表单/行内流转下拉，开发者零命令线驱动开工与状态流转）
+- [x] 锁心跳与僵尸锁提示（主处理锁持有超阈值默认 24h 给 warn：check/MCP `check_handoff`、`status`、看板 ⚠ 标注；`.twig.json` 的 `staleLockHours` 可覆盖；纯查询层不改表结构）
 
 功能建议（按价值/成本排序，供逐条取舍）：
 
 1. **CI 合并门禁**：workflow 里跑 `npx twig check --root .`，exit 1 阻断合并。把「Agent 自觉自检」变成「合并前硬约束」，成本仅一个 workflow 文件。
-2. **看板操作入口**：看板目前只读 + 自检/同步两个动作；后端 service 已齐备，补 `start_feature`/`update_status` 两个 HTTP 路由 + 表单，让开发者本人零命令行驱动「开工/流转」。
-3. **锁心跳与僵尸锁提示**：`session_locks` 只有 acquired_at、无超时。`check`/`status` 时对持有超过 N 小时的锁给 warn（持有者失联提示 force_release 并留痕），不改表结构、纯查询层即可。
-4. **git hook 自动反向同步**：post-commit 钩子调 `twig sync`，消除「人工改过档案忘记 sync → 误报漂移」的常见噪声。
+2. **git hook 自动反向同步**：post-commit 钩子调 `twig sync`，消除「人工改过档案忘记 sync → 误报漂移」的常见噪声。
 
 ## 开发
 

@@ -2,6 +2,18 @@
 
 export const STATUS_ORDER = { "阻塞": 0, "排队中": 1, "开发中": 2, "验证中": 3, "待确认": 4, "待澄清": 5, "已完成": 6, "未建档": 7 };
 
+/** 任务类型（与服务端 TASK_TYPES 一致，提交前由服务端枚举校验兜底） */
+export const TASK_TYPES = ["新需求", "延续", "变更", "缺陷", "重构", "验证续作"];
+
+/** 持有时长的人话格式：不足两天用小时，否则用「X 天 Y 小时」（与服务端 formatHeldAge 一致） */
+export function formatAge(ms) {
+  const hours = ms / 3600000;
+  if (hours < 48) return `${hours >= 10 ? Math.round(hours) : Math.round(hours * 10) / 10} 小时`;
+  const days = Math.floor(hours / 24);
+  const rest = Math.round(hours % 24);
+  return rest > 0 ? `${days} 天 ${rest} 小时` : `${days} 天`;
+}
+
 /** HTML 转义（所有用户/仓库数据进 DOM 前必须过此函数） */
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
