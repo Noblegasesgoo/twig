@@ -37,7 +37,7 @@ node ~/projects/twig/dist/cli.js check --root .
 
 ## 界面
 
-**功能看板**（`twig web`，默认 <http://127.0.0.1:8577>）：全部项目一屏总览——功能状态、临时分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检/反向同步/规范升级、按项目过滤、亮/暗双主题切换（localStorage 持久化，`?theme=light|dark` 可深链指定）、30 秒自动刷新。
+**功能看板**（`twig web`，默认 <http://127.0.0.1:8577>）：全部项目一屏总览——功能状态、临时分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检/反向同步/规范升级、按项目过滤、亮/暗双主题切换（localStorage 持久化，`?theme=light|dark` 可深链指定）、30 秒自动刷新。写接口有 CSRF 边界：POST/PUT 统一校验 Origin/Referer 必须指向本服务（缺失视为 curl 放行，恶意来源 403），功能 key 走白名单校验（中英文/数字/连字符/下划线），阻断跨站伪造写与路径穿越写。
 
 ![功能看板（暗色）](docs/images/dashboard-board.png)
 
@@ -209,7 +209,7 @@ src/
 │   ├── syncService.ts       # 反向同步基线（sha1）与漂移检测
 │   └── handoffService.ts    # 交接自检（error 硬检查 / warn 启发式 / drift 漂移）
 ├── mcp/server.ts            # MCP 协议层（低层 Server API，15 个工具注册）
-└── web/server.ts            # 看板 HTTP 协议层（overview/自检/同步/升级规范/开工/流转 API + 档案文件读写，路径穿越防护）
+└── web/server.ts            # 看板 HTTP 协议层（overview/自检/同步/升级规范/开工/流转 API + 档案文件读写，路径穿越防护；写路由 Origin/Referer 同源校验防 CSRF，history limit 夹取 1-200）
 templates/
 ├── spec/通用开发工作流规范.md   # 通用化规范模板（{{archive_root}} 占位符）
 ├── archive/*.md             # 六件套模板（{{feature_key}}/{{feature_name}} 占位符）

@@ -52,6 +52,17 @@ export function assertFeatureStatus(status: string): void {
   }
 }
 
+/**
+ * 校验功能 key（所有以 key 拼 features/<key> 路径的写入入口统一调用）：
+ * 允许各文字体系的字母/数字（含中文官方场景）、连字符与下划线；
+ * 拒绝空值、路径分隔符、点号、空白与控制字符——阻断 ../ 路径穿越写与绝对路径。
+ */
+export function assertFeatureKey(key: string): void {
+  if (!/^[\p{L}\p{N}_-]+$/u.test(key)) {
+    throw new Error(`功能 key 不合法：「${key}」；只允许中英文、数字、连字符与下划线（不允许路径分隔符、点号与空白）`);
+  }
+}
+
 export interface SessionEntry {
   id: number;
   projectId: number;

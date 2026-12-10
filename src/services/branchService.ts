@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Project } from "../domain/types.js";
-import { assertTaskType } from "../domain/types.js";
+import { assertTaskType, assertFeatureKey } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 
 export interface StartFeatureResult {
@@ -70,6 +70,7 @@ export class BranchService {
     // 0. 入口枚举校验：错字/任意类型直接报错（首尾空白宽容剔除），防止静默落入"复用当前分支"
     const type = taskType.trim();
     assertTaskType(type);
+    assertFeatureKey(key); // 防路径穿越：非新需求类型不拼分支名，原有 check-ref-format 覆盖不到
     // 1. 依赖排队检查：任一依赖未「已完成」→ 排队，不拉分支
     const blockers = dependsOn.filter((d) => {
       if (d === key) return false;
