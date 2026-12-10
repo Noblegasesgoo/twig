@@ -82,7 +82,7 @@ args = ["/path/to/twig/dist/index.js"]
 <a name="how-it-works"></a>
 ## 🌳 架构
 
-- **四个入口，同一套服务**：CLI（16 个命令，默认 `serve` 即 stdio MCP Server）、MCP Server（15 个工具，Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
+- **四个入口，同一套服务**：CLI（17 个命令，默认 `serve` 即 stdio MCP Server）、MCP Server（15 个工具，Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
 - **SQLite 单文件存储**：项目登记、功能/会话/决策索引、规范版本、同步基线、锁、自检历史全部在 `~/.twig/twig.db`（WAL）；项目路径映射在各仓库的 `.twig.json`（随 Git 走）。
 - **档案六件套写入穿透**：功能契约、当前进度、需求与方案、决策记录、会话记录、验收清单——任何写操作同时落 SQLite 与 Markdown 文件（追加写，不改历史），文件是权威，库做版本化、索引与校验；文件载体默认在仓库内（随 Git 走），也可选 twig 托管集中存放于 `~/.twig/archives/`（`.twig.json` 的 `archiveLocation` 或 `twig init --archive-location twig`，切换时旧档案自动复制、已有文件不覆盖）。
 - **模板先行**：规范与六件套措辞统一来自 `templates/`，规范升级走 `twig upgrade-spec --all` 批量物化，不手工改生成产物。
@@ -110,6 +110,8 @@ args = ["/path/to/twig/dist/index.js"]
 | 多项目批量升级规范 | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
 | 质量证据（质量命令执行入库，进自检与看板趋势） | `twig run-quality` / MCP `run_quality` |
 | 验收清单（勾选 / 追加穿透写清单文件） | `twig update-checklist` / MCP `update_checklist` |
+| commit 后自动反向同步（post-commit 钩子调 `twig sync`，消除忘同步的漂移误报） | `twig hook install`（卸载 `twig hook uninstall`；接入时 `twig init --hook` 一并装） |
+| CI 合并门禁（PR / main push 跑 `twig check`，exit 非 0 阻断） | 仓库 `.github/workflows/twig-check.yml`（本仓库自带，可复制到任意接入项目） |
 | 档案存储位置（仓库内 ↔ twig 集中托管） | `twig init --archive-location twig`（或 `.twig.json` 加 `"archiveLocation": "twig"`；切换时旧档案自动复制、已有文件不覆盖） |
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
 | 换机迁移 | 备份 = 拷贝 `~/.twig/` 整个目录；新机器克隆各仓库（`.twig.json` 随仓库走）后重跑 `twig init` 即自动重建功能队列（twig 托管的档案在 `~/.twig/archives/` 内，随备份一并迁移） |
@@ -121,7 +123,7 @@ args = ["/path/to/twig/dist/index.js"]
 git clone https://github.com/Noblegasesgoo/twig && cd twig
 npm install
 npm run typecheck    # tsc --noEmit
-npm test             # vitest，154 个测试
+npm test             # vitest，194 个测试
 npm run build        # tsc 产出 dist/
 npm run dev -- status   # tsx 直跑 CLI
 ```
@@ -143,11 +145,8 @@ npm run dev -- status   # tsx 直跑 CLI
 - [x] 验收清单结构化回写（勾选 / 追加穿透写文件）
 - [x] 换机状态重建（`init` 扫描 `features/` 与开发索引回写 db）
 - [x] 品牌更名 devguard → twig（全链路兼容回退）
-
-功能建议（按价值 / 成本排序）：
-
-1. **CI 合并门禁**：workflow 里跑 `npx twig check --root .`，exit 1 阻断合并——把「Agent 自觉自检」变成「合并前硬约束」，成本仅一个 workflow 文件。
-2. **git hook 自动反向同步**：post-commit 钩子调 `twig sync`，消除「人工改过档案忘记 sync → 误报漂移」的常见噪声。
+- [x] CI 合并门禁（`.github/workflows/twig-check.yml`：PR / main push 上 `init` + `twig check`，exit 非 0 阻断）
+- [x] git hook 自动反向同步（`twig hook install`：post-commit 自动 `twig sync`，`init --hook` 接入时可选安装）
 
 ---
 

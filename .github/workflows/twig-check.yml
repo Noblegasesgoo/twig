@@ -1,0 +1,38 @@
+name: twig-check
+
+# 合并门禁：PR 与 main push 上跑 twig 交接自检，exit 非 0 即阻断。
+# 校验对象是随仓库走的档案（规范/开发索引/六件套/暂存状态），不依赖任何机器私有状态。
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    name: twig check 交接自检
+    runs-on: ubuntu-latest
+    env:
+      # check 需要本地 SQLite 库（项目登记记录）。CI 上没有开发者机器的 ~/.twig，
+      # 用工作区内目录做隔离的 TWIG_HOME：先 init（幂等登记）再 check，
+      # 漂移检测在全新库中无基线、天然为空，门禁聚焦于档案结构本身。
+      TWIG_HOME: ${{ github.workspace }}/.twig-home
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # better-sqlite3@13 要求 Node >= 22（engines 字段），Node 20 无对应预编译绑定会段错误
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      # 用刚构建出的本地 dist 而非 npx 拉远端包：门禁必须检查「当前代码」构建出的 twig，
+      # 与本仓库自身演进（check 规则变化）保持同版本自洽，也避免引入网络/发布时序依赖。
+      - name: 登记项目到 CI 临时库（幂等）
+        run: node dist/cli.js init --root . --no-agents-md
+
+      - name: twig check（交接自检，exit 非 0 阻断合并）
+        run: node dist/cli.js check --root .
