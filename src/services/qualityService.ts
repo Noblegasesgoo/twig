@@ -1,4 +1,4 @@
-import { exec } from "node:child_process";
+import { spawn } from "node:child_process";
 import type { Project, ProjectFile, QualityCommandResult, QualityRunReport } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ProjectResolver } from "./projectResolver.js";
@@ -64,22 +64,55 @@ export class QualityService {
   private runOne(name: string, command: string, timeoutMs: number): Promise<QualityCommandResult> {
     const started = Date.now();
     return new Promise((resolve) => {
-      exec(
-        command,
-        { cwd: this.project.rootPath, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, encoding: "utf8" },
-        (error, stdout, stderr) => {
-          const timedOut = error?.killed === true && error?.signal === "SIGTERM";
-          const base = { name, command, timedOut, durationMs: Date.now() - started };
-          if (timedOut) {
-            resolve({ ...base, exitCode: null, outputTail: tail(`${stdout}\n${stderr}`) });
-          } else if (error) {
-            // 非零退出或启动失败：exec 以 error 回调，code 为 null 表示进程未能启动
-            resolve({ ...base, exitCode: typeof error.code === "number" ? error.code : null, outputTail: tail(`${stdout}\n${stderr}`) });
-          } else {
-            resolve({ ...base, exitCode: 0, outputTail: tail(`${stdout}\n${stderr}`) });
-          }
-        },
-      );
+      // detached 让 shell 自成进程组（POSIX）：超时时对整组发信号，孙进程（如 mvn 拉起的 JVM）
+      // 不残留成孤儿。Windows 无进程组语义（等价方案是 taskkill /T），按仓库现状 mac 优先，
+      // Windows 退化为只杀 shell 直接子进程（与原行为一致）。
+      const detached = process.platform !== "win32";
+      let timedOut = false;
+      let killer: ReturnType<typeof setTimeout> | undefined;
+      const out = { text: "" };
+      const err = { text: "" };
+      const child = spawn(command, [], {
+        cwd: this.project.rootPath,
+        shell: true,
+        detached,
+        stdio: "pipe",
+      });
+      const MAX_OUTPUT = 10 * 1024 * 1024; // 与原 exec maxBuffer 同量级，防输出撑爆内存
+      const collect = (buf: { text: string }) => (chunk: unknown) => {
+        const s = String(chunk);
+        if (buf.text.length < MAX_OUTPUT) buf.text += s;
+      };
+      child.stdout.on("data", collect(out));
+      child.stderr.on("data", collect(err));
+      const finish = (wasTimedOut: boolean, exitCode: number | null) => {
+        clearTimeout(timer);
+        if (killer) clearTimeout(killer);
+        resolve({
+          name,
+          command,
+          timedOut: wasTimedOut,
+          durationMs: Date.now() - started,
+          exitCode,
+          outputTail: tail(`${out.text}\n${err.text}`),
+        });
+      };
+      child.on("error", () => finish(false, null)); // 进程未能启动（command 不可执行等）
+      child.on("close", (code) => finish(timedOut, code)); // close 等 stdio 关闭后才回调
+      const killGroup = (signal: NodeJS.Signals) => {
+        try {
+          if (detached && child.pid) process.kill(-child.pid, signal);
+          else child.kill(signal);
+        } catch {
+          // 进程已退出，信号落空即可
+        }
+      };
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killGroup("SIGTERM");
+        // 宽限 5s 后兜底 SIGKILL：防忽略 TERM 的进程（如陷在 native 调用里的 JVM）残留
+        killer = setTimeout(() => killGroup("SIGKILL"), 5000);
+      }, timeoutMs);
     });
   }
 }

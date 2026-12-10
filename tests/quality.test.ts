@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,6 +74,36 @@ describe("QualityService.run", () => {
     expect(r.ok).toBe(false);
     expect(r.results.filter((x) => x.exitCode === 0)).toHaveLength(2);
   });
+
+  it("超时强杀整组：shell 拉起的孙进程不残留成孤儿", async () => {
+    const pidFile = join(root, "grandchild.pid");
+    // 命令本身起一个会存活 30s 的孙进程（node），并把自己的 pid 落盘供断言
+    const script =
+      "const{spawn}=require('node:child_process');const{writeFileSync}=require('node:fs');" +
+      "const c=spawn(process.execPath,['-e','setTimeout(()=>{},30000)'],{stdio:'ignore'});" +
+      "writeFileSync(process.argv[1],String(c.pid));setTimeout(()=>{},30000)";
+    writeConfig({
+      qualityCommands: { slow: `node -e "${script}" "${pidFile}"` },
+      qualityTimeoutSeconds: 1,
+    });
+    const started = Date.now();
+    const r = await new QualityService(repos, project()).run();
+    expect(r.results[0].timedOut).toBe(true);
+    expect(Date.now() - started).toBeLessThan(8000);
+    if (process.platform === "win32") return; // 进程组强杀仅 POSIX；Windows 退化为只杀直接子进程（原行为）
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    // 孙进程与 shell 同进程组，应随组一起收到 SIGTERM；轮询防时序抖动
+    let alive = true;
+    for (let i = 0; i < 50 && alive; i++) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
+      }
+      if (alive) await new Promise((res) => setTimeout(res, 100));
+    }
+    expect(alive).toBe(false); // 仍存活即超时强杀漏掉的孤儿
+  }, 15000);
 
   it("单条超时保护：超时强杀并标记 timedOut", async () => {
     writeConfig({

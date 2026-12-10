@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
 import { SyncService } from "../src/services/syncService.js";
-import { FeatureService } from "../src/services/featureService.js";
+import { FeatureService, lockHeldMs } from "../src/services/featureService.js";
 import { HandoffService } from "../src/services/handoffService.js";
 import { SpecService, diffLines } from "../src/services/specService.js";
 
@@ -85,6 +85,41 @@ describe("Session 并发锁", () => {
     svc.acquireLock("feat-y", "S-9");
     const state = svc.getState("feat-y");
     expect(state.lock?.sessionId).toBe("S-9");
+  });
+
+  it("新锁 acquired_at 存 epoch 毫秒（时区无关），heldMs 以写入时刻起算", () => {
+    const before = Date.now();
+    repos.acquireLock(project().id, "feat-epoch", "S-1");
+    const lock = repos.getLock(project().id, "feat-epoch")!;
+    const epoch = Number(lock.acquiredAt);
+    expect(lock.acquiredAt).toMatch(/^\d{13}$/); // epoch 毫秒字符串
+    expect(epoch).toBeGreaterThanOrEqual(before);
+    expect(epoch).toBeLessThanOrEqual(Date.now());
+    // 换机跨时区场景：epoch 与读取机器时区无关，heldMs 无误差
+    expect(lockHeldMs(lock.acquiredAt, epoch + 3600_000)).toBe(3600_000);
+  });
+});
+
+describe("lockHeldMs 多格式兼容解析", () => {
+  const now = Date.parse("2026-12-10T12:00:00.000Z");
+
+  it("新格式 epoch 毫秒：时区无关", () => {
+    expect(lockHeldMs(String(now - 60_000), now)).toBe(60_000);
+  });
+
+  it("ISO 8601 UTC：时区无关", () => {
+    expect(lockHeldMs("2026-12-10T11:59:00.000Z", now)).toBe(60_000);
+  });
+
+  it("旧格式 localtime 字符串：按读取机器本地时区解释（维持现状行为）", () => {
+    // "2026-12-10 20:00:00" 按本机时区解析； Asia/Shanghai 下 = UTC 12:00
+    const local = new Date("2026-12-10T20:00:00").getTime();
+    expect(lockHeldMs("2026-12-10 20:00:00", now)).toBe(now - local);
+  });
+
+  it("无法解析的字符串按刚获取处理（heldMs 0），未来时间不产生负值", () => {
+    expect(lockHeldMs("not-a-date", now)).toBe(0);
+    expect(lockHeldMs(String(now + 60_000), now)).toBe(0);
   });
 });
 
