@@ -1,14 +1,13 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
 import type { Project, SpecUpgradeProjectResult, SpecUpgradeResult } from "../domain/types.js";
+import { SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
 import { ArchiveService } from "./archiveService.js";
-import { FeatureService } from "./featureService.js";
 import { SyncService } from "./syncService.js";
 
-/** 规范升级决策记录归属的功能标识：项目级决策统一归档在 features/规范升级/ 下。 */
-export const SPEC_UPGRADE_FEATURE_KEY = "规范升级";
+export { SPEC_UPGRADE_FEATURE_KEY };
 
 /** 模板与打包后 dist 的位置解析：开发时取 ../templates，发布后取包根 templates。 */
 export function templatesDir(): string {
@@ -83,11 +82,19 @@ export class SpecService {
 
   /**
    * 规范升级助手：以 templates/spec 当前模板为新版本——版本号递增写入 spec_versions、
-   * 物化覆盖仓库规范文件、自动追加含 diff 摘要的决策记录（写入穿透：库 + 文件双落）。
+   * 物化覆盖仓库规范文件、自动追加含 diff 摘要的决策记录（写入穿透：库 + 文件双落盘，
+   * 决策记录为 features/规范升级/决策记录.md 单文件，不建六件套）。
    * 模板与项目当前版本一致时不产生任何写入（幂等，返回「已是最新」）。
+   * 守卫：项目目录不存在直接报错跳过（不复活目录树）；磁盘规范文件与库内当前版本不一致
+   * （本地有修改）时拒绝升级，需先并回模板或显式 opts.force 覆盖（覆盖会在决策记录正文留痕）；
+   * opts.to 必须大于当前版本（语义化比较），且不得命中已有历史版本。
    * opts.template 仅供测试注入模板；opts.to 显式指定新版本号（默认修订号 +1）。
    */
-  upgrade(project: Project, opts: { to?: string; template?: string } = {}): SpecUpgradeResult {
+  upgrade(project: Project, opts: { to?: string; template?: string; force?: boolean } = {}): SpecUpgradeResult {
+    // M3：项目目录已被删除/移走时绝不重建目录树（upgrade --all 批量场景的红线）
+    if (!existsSync(project.rootPath)) {
+      throw new Error(`目录不存在：${project.rootPath}（项目可能已删除或移走，跳过升级，未做任何写入）`);
+    }
     if (!this.repos.latestSpec(project.id)) this.seedFor(project);
     const current = this.repos.latestSpec(project.id)!;
     const rendered = render(opts.template ?? loadTemplate("spec/通用开发工作流规范.md"), {
@@ -99,21 +106,42 @@ export class SpecService {
     }
     const version = nextSpecVersion(current.version, opts.to);
     const content = stampSpecVersion(rendered, version);
+
+    // M4：物化前比对磁盘文件与库内当前版本——不一致即本地有未并回模板的修改，拒绝静默覆盖
+    const archive = new ArchiveService(project);
+    const specPath = archive.specPath;
+    let localEditsOverridden = false;
+    if (existsSync(specPath)) {
+      const onDisk = readFileSync(specPath, "utf8");
+      if (onDisk !== current.content) {
+        if (!opts.force) {
+          throw new Error(
+            `规范文件存在本地修改（磁盘内容与库内 v${current.version} 不一致），拒绝升级：` +
+              `请先并回 twig 模板，或确认放弃本地修改后显式 --force 覆盖`,
+          );
+        }
+        localEditsOverridden = true;
+      }
+    }
     this.repos.saveSpec(project.id, version, content);
 
     // 物化到仓库文件（与 init 同款路径），并刷新同步基线避免漂移误报
-    const archive = new ArchiveService(project);
-    const specPath = archive.specPath;
     mkdirSync(dirname(specPath), { recursive: true });
     writeFileSync(specPath, content, "utf8");
     archive.gitAdd([specPath]);
     new SyncService(this.repos, project).recordFile(specPath);
 
-    // 段落/条目级 diff 摘要 + 决策记录（复用 record-decision 的写入穿透路径）
+    // 段落/条目级 diff 摘要 + 决策记录（库 + 文件双落；单文件落盘，不建六件套/索引行）
     const summary = summarizeSpecDiff(current.content, content);
-    const body = [
+    const bodyLines = [
       `- 升级路径：v${current.version} → v${version}（内置模板已更新，模板先行）`,
-      `- 规范文件：${project.specFile}（已被模板版本覆盖；对旧版本的本地修改需先并入 twig 模板）`,
+      `- 规范文件：${project.specFile}（已被模板版本覆盖）`,
+    ];
+    if (localEditsOverridden) {
+      bodyLines.push(`- ⚠️ 本次升级使用 --force 覆盖了对规范文件的本地修改（磁盘内容此前与库内 v${current.version} 不一致）`);
+    }
+    const body = [
+      ...bodyLines,
       "",
       "### 变更摘要",
       "",
@@ -121,25 +149,30 @@ export class SpecService {
       "",
       `完整行级 diff：twig diff-spec --from ${current.version} --to ${version}`,
     ].join("\n");
-    const decision = new FeatureService(this.repos, project).appendDecision(
+    const title = `规范升级至 v${version}`;
+    const decisionSeq = this.repos.nextDecisionSeq(project.id, SPEC_UPGRADE_FEATURE_KEY);
+    const decisionPath = archive.appendToFile(
       SPEC_UPGRADE_FEATURE_KEY,
-      `规范升级至 v${version}`,
-      body,
+      "决策记录.md",
+      [`## D-${decisionSeq}：${title}`, ``, body, ``].join("\n"),
     );
+    this.repos.appendDecision(project.id, SPEC_UPGRADE_FEATURE_KEY, decisionSeq, title, body);
+    new SyncService(this.repos, project).recordFile(decisionPath);
     return {
       upgraded: true,
       status: "已升级",
       fromVersion: current.version,
       version,
       specPath,
-      decisionPath: decision.path,
-      decisionSeq: decision.seq,
+      decisionPath,
+      decisionSeq,
       summary,
+      localEditsOverridden,
     };
   }
 
-  /** 批量升级全部已登记项目（upgrade_spec --all）：逐项目独立成败，互不影响。 */
-  upgradeAll(opts: { to?: string; template?: string } = {}): SpecUpgradeProjectResult[] {
+  /** 批量升级全部已登记项目（upgrade_spec --all）：逐项目独立成败，互不影响；目录不存在的项目单独标注跳过。 */
+  upgradeAll(opts: { to?: string; template?: string; force?: boolean } = {}): SpecUpgradeProjectResult[] {
     return this.repos.listProjects().map((p) => {
       try {
         return { name: p.name, rootPath: p.rootPath, ok: true, result: this.upgrade(p, opts) };
@@ -157,12 +190,34 @@ export function stampSpecVersion(content: string, version: string): string {
     : content;
 }
 
-/** 版本号递增：默认修订号 +1（1.0.1-twig → 1.0.2）；当前版本不可解析时必须显式传 to。 */
+/** 版本号递增：默认修订号 +1（1.0.1-twig → 1.0.2）；当前版本不可解析时必须显式传 to。
+ *  L2 守卫：显式 to 必须可解析为 X.Y.Z 语义化版本且大于当前版本（拒绝降级/重复），
+ *  已存在的历史版本由 repositories.saveSpec 在写入时二次拒绝覆盖。 */
 export function nextSpecVersion(current: string, to?: string): string {
-  if (to?.trim()) return to.trim();
+  if (to?.trim()) {
+    const t = to.trim();
+    const target = parseVersionTriple(t);
+    if (!target) throw new Error(`--to 版本号「${t}」无法解析（需为 X.Y.Z 语义化版本，如 1.0.2）`);
+    const cur = parseVersionTriple(current);
+    if (cur && compareVersionTriple(target, cur) <= 0) {
+      throw new Error(`--to ${t} 必须大于当前版本 v${current}（拒绝降级或重复升级）`);
+    }
+    return t;
+  }
   const m = current.match(/^(\d+)\.(\d+)\.(\d+)/);
   if (!m) throw new Error(`无法从当前版本「${current}」推导新版本号，请用 --to 显式指定（如 2.0.0）`);
   return `${m[1]}.${m[2]}.${Number(m[3]) + 1}`;
+}
+
+/** 解析版本号前导 X.Y.Z 数值三元组（容忍 -twig/-generalized 等后缀）；不可解析返回 null。 */
+export function parseVersionTriple(version: string): [number, number, number] | null {
+  const m = version.trim().match(/^(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/** 语义化比较两个版本三元组：大于返回正数、小于负数、相等 0。 */
+export function compareVersionTriple(a: [number, number, number], b: [number, number, number]): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 }
 
 /**

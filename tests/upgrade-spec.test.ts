@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ import {
   stampSpecVersion,
   summarizeSpecDiff,
 } from "../src/services/specService.js";
+import { FeatureService } from "../src/services/featureService.js";
 import { SyncService } from "../src/services/syncService.js";
 
 let root: string;
@@ -24,7 +25,10 @@ beforeEach(() => {
   repos = new Repositories(openMemoryDb());
   repos.upsertProject("demo", root, "doc/development", "doc/development/通用开发工作流规范.md");
   mkdirSync(join(root, "doc/development"), { recursive: true });
-  writeFileSync(specFile(), "# spec\n");
+  // 与 init 落地行为一致：播种库内首版并物化到磁盘（磁盘 == 库内当前版本 = 无本地修改基线）
+  const p = repos.getProjectByRoot(root)!;
+  new SpecService(repos).seedFor(p);
+  writeFileSync(specFile(), repos.latestSpec(p.id)!.content);
   execFileSync("git", ["-C", root, "add", "-f", "--", "doc/development/通用开发工作流规范.md"]);
 });
 
@@ -127,10 +131,116 @@ describe("upgrade_spec 单项目升级", () => {
   });
 });
 
+describe("upgrade_spec 加固（M3 目录不存在 / M4 本地修改守卫 / L2 版本守卫）", () => {
+  it("M3：项目目录已删除时升级报错「目录不存在」且不复活目录树（零写入）", () => {
+    const p = project();
+    rmSync(root, { recursive: true, force: true });
+    expect(() => new SpecService(repos).upgrade(p, { template: updatedTemplate() })).toThrow(/目录不存在/);
+    expect(existsSync(root)).toBe(false); // 不重建目录
+    expect(repos.listSpecVersions(p.id)).toHaveLength(1); // 库无新版本
+    expect(repos.listDecisions(p.id, SPEC_UPGRADE_FEATURE_KEY)).toHaveLength(0);
+  });
+
+  it("M3：--all 批量对目录不存在的项目单独标注「目录不存在」，不影响其他项目", () => {
+    const p = project();
+    rmSync(root, { recursive: true, force: true });
+    const results = new SpecService(repos).upgradeAll({ template: updatedTemplate() });
+    const demo = results.find((r) => r.name === "demo")!;
+    expect(demo.ok).toBe(false);
+    expect(demo.error).toMatch(/目录不存在/);
+    expect(existsSync(root)).toBe(false);
+    expect(repos.listSpecVersions(p.id)).toHaveLength(1);
+  });
+
+  it("M4：磁盘规范文件与库内当前版本不一致（本地有修改）时拒绝升级，零写入", () => {
+    const p = project();
+    writeFileSync(specFile(), `${readFileSync(specFile(), "utf8")}\n本地增补一行（未并回模板）\n`);
+    expect(() => new SpecService(repos).upgrade(p, { template: updatedTemplate() })).toThrow(/本地修改/);
+    // 库与文件双零写入
+    expect(repos.listSpecVersions(p.id)).toHaveLength(1);
+    expect(repos.listDecisions(p.id, SPEC_UPGRADE_FEATURE_KEY)).toHaveLength(0);
+    expect(readFileSync(specFile(), "utf8")).toContain("本地增补一行");
+  });
+
+  it("M4：--force 覆盖本地修改，并在决策记录正文注明覆盖了本地修改", () => {
+    const p = project();
+    writeFileSync(specFile(), `${readFileSync(specFile(), "utf8")}\n本地增补一行（未并回模板）\n`);
+    const r = new SpecService(repos).upgrade(p, { template: updatedTemplate(), force: true });
+    expect(r.upgraded).toBe(true);
+    expect(r.localEditsOverridden).toBe(true);
+    // 文件被模板版本覆盖
+    const onDisk = readFileSync(specFile(), "utf8");
+    expect(onDisk).toContain("模板新增条目");
+    expect(onDisk).not.toContain("本地增补一行");
+    // 决策记录正文留痕（库 + 文件双断言）
+    const decisions = repos.listDecisions(p.id, SPEC_UPGRADE_FEATURE_KEY);
+    expect(decisions[0].body).toContain("--force 覆盖了对规范文件的本地修改");
+    expect(readFileSync(decisionFile(), "utf8")).toContain("--force 覆盖了对规范文件的本地修改");
+  });
+
+  it("M4：磁盘文件缺失（如从未物化）不视为本地修改，正常升级重建", () => {
+    const p = project();
+    rmSync(specFile());
+    const r = new SpecService(repos).upgrade(p, { template: updatedTemplate() });
+    expect(r.upgraded).toBe(true);
+    expect(r.localEditsOverridden).toBe(false);
+    expect(readFileSync(specFile(), "utf8")).toContain("模板新增条目");
+  });
+
+  it("L2：--to 降级/平级/不可解析均报错且零写入；saveSpec 拒绝覆盖历史版本", () => {
+    const p = project();
+    const spec = new SpecService(repos);
+    expect(() => spec.upgrade(p, { template: updatedTemplate(), to: "1.0.0" })).toThrow(/必须大于当前版本/);
+    expect(() => spec.upgrade(p, { template: updatedTemplate(), to: "1.0.1-twig" })).toThrow(/必须大于当前版本/);
+    expect(() => spec.upgrade(p, { template: updatedTemplate(), to: "beta" })).toThrow(/无法解析/);
+    // 全部零写入
+    expect(repos.listSpecVersions(p.id)).toHaveLength(1);
+    expect(readFileSync(specFile(), "utf8")).toBe(repos.latestSpec(p.id)!.content);
+
+    // saveSpec：同版本号内容不同拒绝覆盖、相同幂等跳过
+    repos.saveSpec(p.id, "9.9.9", "A\n");
+    expect(() => repos.saveSpec(p.id, "9.9.9", "B\n")).toThrow(/拒绝覆盖历史版本/);
+    repos.saveSpec(p.id, "9.9.9", "A\n");
+    expect(repos.getSpecVersion(p.id, "9.9.9")!.content).toBe("A\n");
+  });
+});
+
+describe("upgrade_spec 决策记录不建六件套（M5 伪功能治理）", () => {
+  it("M5：升级只落盘 features/规范升级/决策记录.md 单文件，不建六件套/索引行", () => {
+    const p = project();
+    new SpecService(repos).upgrade(p, { template: updatedTemplate() });
+    const dir = join(root, "doc/development/features", SPEC_UPGRADE_FEATURE_KEY);
+    expect(existsSync(decisionFile())).toBe(true);
+    expect(readdirSync(dir).sort()).toEqual(["决策记录.md"]);
+    // 不污染功能队列/看板：listFeatures 与 rebuildFromArchive 均排除保留 key
+    const features = new FeatureService(repos, p);
+    expect(features.listFeatures().map((f) => f.key)).not.toContain(SPEC_UPGRADE_FEATURE_KEY);
+    const rebuild = features.rebuildFromArchive();
+    expect(rebuild.restored.map((f) => f.key)).not.toContain(SPEC_UPGRADE_FEATURE_KEY);
+    expect(rebuild.skipped).toContain(SPEC_UPGRADE_FEATURE_KEY);
+    expect(repos.getFeature(p.id, SPEC_UPGRADE_FEATURE_KEY)).toBeUndefined();
+    // 决策记录仍写入穿透到库
+    expect(repos.listDecisions(p.id, SPEC_UPGRADE_FEATURE_KEY)).toHaveLength(1);
+  });
+
+  it("M5 兜底：存量六件套目录（旧版本产物）也不回写为功能", () => {
+    const p = project();
+    const dir = join(root, "doc/development/features", SPEC_UPGRADE_FEATURE_KEY);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "验收清单.md"), "- [ ] 旧占位\n");
+    const features = new FeatureService(repos, p);
+    const rebuild = features.rebuildFromArchive();
+    expect(rebuild.restored.map((f) => f.key)).not.toContain(SPEC_UPGRADE_FEATURE_KEY);
+    expect(repos.getFeature(p.id, SPEC_UPGRADE_FEATURE_KEY)).toBeUndefined();
+    expect(features.listFeatures().map((f) => f.key)).not.toContain(SPEC_UPGRADE_FEATURE_KEY);
+  });
+});
+
 describe("upgrade_spec 批量（--all）", () => {
   it("逐项目独立成败互不影响，汇总报告每个项目结果", () => {
     const spec = new SpecService(repos);
     repos.saveSpec(project().id, "1.0.0", "# old\n"); // demo：预置与当前模板不同的旧版本 → 升级
+    writeFileSync(specFile(), "# old\n"); // 旧版本已物化在磁盘（磁盘 == 库内当前版本）
     // fresh：无任何规范版本（批量中首次播种 → 与模板一致 → 已是最新）
     const rootFresh = realpathSync(mkdtempSync(join(tmpdir(), "twig-fresh-")));
     repos.upsertProject("fresh", rootFresh, "doc/development", "doc/development/spec.md");
@@ -171,6 +281,11 @@ describe("upgrade_spec 版本号与摘要辅助", () => {
     expect(nextSpecVersion("1.0.1", "2.0.0")).toBe("2.0.0");
     expect(nextSpecVersion("1.0.1", "  ")).toBe("1.0.2");
     expect(() => nextSpecVersion("custom")).toThrow(/无法从当前版本/);
+    // L2 守卫：显式 to 必须可解析且大于当前版本（拒绝降级/平级）
+    expect(nextSpecVersion("1.0.2", "1.1.0")).toBe("1.1.0");
+    expect(() => nextSpecVersion("1.0.2", "1.0.1")).toThrow(/必须大于当前版本/);
+    expect(() => nextSpecVersion("1.0.2", "1.0.2")).toThrow(/必须大于当前版本/);
+    expect(() => nextSpecVersion("1.0.2", "beta")).toThrow(/无法解析/);
   });
 
   it("stampSpecVersion：替换版本行 token，无版本行时原样返回", () => {

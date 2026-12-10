@@ -110,7 +110,7 @@ With a global install (`npm i -g`) the command is `twig`; from source use `node 
 | `lock acquire\|release --key <k> --session <S-xxx>` | Main-session lock; `release --force` when the holder is unreachable (explain in a session record afterwards) |
 | `sync --root <path>` | Reverse sync: rebuild archive hash baselines (basis of drift detection in check) |
 | `diff-spec --root <path> [--from v1] [--to v2]` | Line-level diff of spec versions (earliest vs latest when versions omitted) |
-| `upgrade-spec --root <path> [--all] [--to v]` | Spec upgrade assistant: bump the built-in template into `spec_versions` + materialize over the repo spec file + auto-append a decision record with a diff summary; zero writes ("already up to date") when the template is unchanged; `--all` upgrades every registered project (per-project success/failure with a summary report) |
+| `upgrade-spec --root <path> [--all] [--to v] [--force]` | Spec upgrade assistant: bump the built-in template into `spec_versions` + materialize over the repo spec file + auto-append a decision record with a diff summary (single file `features/规范升级/决策记录.md`, no six-piece suite); zero writes ("already up to date") when the template is unchanged; `--to` must be greater than the current version (downgrade / overwriting a historical version rejected); when the on-disk spec file has local edits the upgrade is refused unless `--force`, which overwrites and notes the override in the decision record; projects whose directory is missing are skipped (never resurrects the directory tree); `--all` upgrades every registered project (per-project success/failure, missing-directory called out separately, summary report) |
 | `web [--port 8577] [--host 127.0.0.1]` | Web dashboard (self-check / sync / spec-upgrade / kickoff / status transitions) |
 | `serve` | stdio MCP server (default command) |
 
@@ -154,7 +154,7 @@ Claude Code: `.mcp.json`
 | `sync_files` | Reverse sync: rebuild hash baselines after manually editing archive files |
 | `acquire_lock` / `release_lock` | Main-session lock: one session per feature at a time; `force` as fallback |
 | `diff_spec` | Line-level diff between any two spec versions |
-| `upgrade_spec` | Spec upgrade assistant (roll out "templates first" in batches): bump the built-in template into `spec_versions` + materialize over the repo spec + auto-append a decision record with a section/item-level diff summary; idempotent "already up to date" when the template is unchanged; `all=true` upgrades every registered project |
+| `upgrade_spec` | Spec upgrade assistant (roll out "templates first" in batches): bump the built-in template into `spec_versions` + materialize over the repo spec + auto-append a decision record with a section/item-level diff summary (single file `features/规范升级/决策记录.md`, no six-piece suite, never appears in the feature queue/board); idempotent "already up to date" when the template is unchanged; `to_version` must be greater than the current version (downgrade / overwriting a historical version rejected); when the on-disk spec has local edits the upgrade is refused unless `force=true`, which overwrites and notes the override in the decision record; projects whose directory is missing are skipped; `all=true` upgrades every registered project (missing-directory called out separately) |
 
 > **The developer owns commits**: twig and agents only ever run `git add` (staging) and **never run `git commit` / `push` / merge** — commit messages are written by the developer. This is a design constraint, not a temporary convention.
 

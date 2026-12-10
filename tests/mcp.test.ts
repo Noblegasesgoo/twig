@@ -20,7 +20,7 @@ beforeEach(async () => {
   repos = new Repositories(openMemoryDb());
   repos.upsertProject("demo", root, "doc/development", "doc/development/spec.md");
   mkdirSync(join(root, "doc/development"), { recursive: true });
-  writeFileSync(join(root, "doc/development/spec.md"), "# spec\n");
+  writeFileSync(join(root, "doc/development/spec.md"), "# old\n"); // 与库内旧版本一致（已物化，无本地修改）
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const server = createMcpServer(repos);
@@ -73,6 +73,28 @@ describe("MCP upgrade_spec（规范升级助手）", () => {
   it("tools 列表包含 upgrade_spec", async () => {
     const tools = await client.listTools();
     expect(tools.tools.some((t) => t.name === "upgrade_spec")).toBe(true);
+  });
+
+  it("M4：本地有修改时拒绝升级，force=true 覆盖并在决策记录留痕", async () => {
+    repos.saveSpec(project().id, "1.0.0", "# old\n");
+    writeFileSync(join(root, "doc/development/spec.md"), "# old\n\n本地增补\n");
+    const rejected = await client.callTool({ name: "upgrade_spec", arguments: { root } });
+    const rejectedText = (rejected.content as { type: string; text: string }[])[0].text;
+    expect(rejected.isError).toBe(true);
+    expect(rejectedText).toContain("本地修改");
+
+    const forced = (await callTool("upgrade_spec", { root, force: true })) as { upgraded: boolean; localEditsOverridden: boolean };
+    expect(forced.upgraded).toBe(true);
+    expect(forced.localEditsOverridden).toBe(true);
+    expect(repos.listDecisions(project().id, "规范升级")[0].body).toContain("--force 覆盖了对规范文件的本地修改");
+  });
+
+  it("L2：to_version 降级被拒（报错信息透传）", async () => {
+    repos.saveSpec(project().id, "1.0.0", "# old\n");
+    const r = await client.callTool({ name: "upgrade_spec", arguments: { root, to_version: "0.0.1" } });
+    const text = (r.content as { type: string; text: string }[])[0].text;
+    expect(r.isError).toBe(true);
+    expect(text).toContain("必须大于当前版本");
   });
 });
 

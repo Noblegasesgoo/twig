@@ -162,12 +162,15 @@ export class Repositories {
 
   // ---- specs ----
 
+  /** 写入规范版本存档：已存在同版本号时内容相同幂等跳过、不同则拒绝覆盖（历史版本不可篡改）。 */
   saveSpec(projectId: number, version: string, content: string): void {
+    const existing = this.getSpecVersion(projectId, version);
+    if (existing) {
+      if (existing.content === content) return;
+      throw new Error(`规范版本 ${version} 已存在且内容不同，拒绝覆盖历史版本存档`);
+    }
     this.db
-      .prepare(
-        `INSERT INTO spec_versions (project_id, version, content) VALUES (?, ?, ?)
-         ON CONFLICT(project_id, version) DO UPDATE SET content = excluded.content`,
-      )
+      .prepare(`INSERT INTO spec_versions (project_id, version, content) VALUES (?, ?, ?)`)
       .run(projectId, version, content);
   }
 
