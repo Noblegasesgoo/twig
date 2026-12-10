@@ -13,7 +13,6 @@ import { ArchiveService } from "./services/archiveService.js";
 import { SyncService } from "./services/syncService.js";
 import { BranchService } from "./services/branchService.js";
 import { QualityService } from "./services/qualityService.js";
-import { HookService } from "./services/hookService.js";
 import { formatHeldAge } from "./services/featureService.js";
 import { startMcpServer } from "./mcp/server.js";
 import { packageVersion } from "./version.js";
@@ -73,7 +72,6 @@ program
   .option("--spec-file <path>", "规范文件（相对仓库根）")
   .option("--archive-location <location>", "档案存储位置：project=随仓库走（默认）/ twig=集中托管在 ~/.twig/archives/")
   .option("--no-agents-md", "不修改 AGENTS.md")
-  .option("--hook", "同时安装 post-commit 自动同步钩子（等价 twig hook install）")
   .action((opts) => {
     const root = resolve(opts.root);
     mkdirSync(root, { recursive: true });
@@ -134,15 +132,6 @@ program
     let agentsMd = "（跳过 --no-agents-md）";
     const dgPath = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
     if (opts.agentsMd) agentsMd = writeAgentsEntry(root, archive.baseDir, dgPath);
-
-    if (opts.hook) {
-      try {
-        const hook = new HookService(root).install();
-        console.log(`✔ post-commit 钩子：已安装（每次 commit 后自动 twig sync）${hook.backupPath ? `；原钩子已备份至 ${hook.backupPath}（如需保留其逻辑请手工合并）` : ""}`);
-      } catch (e) {
-        console.log(`✗ post-commit 钩子：未安装——${e instanceof Error ? e.message : e}（可稍后手动执行 twig hook install）`);
-      }
-    }
 
     console.log(`✔ 项目已登记：${name}（${root}）`);
     console.log(`✔ 规范版本：${version} → ${archive.specPath}`);
@@ -346,35 +335,6 @@ program
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const r = new SyncService(repos, project).scan();
     console.log(`扫描 ${r.scanned} 个档案文件：${r.changed} 个更新基线，${r.unchanged} 个无变化`);
-  });
-
-program
-  .command("hook")
-  .description("git hook 管理：install 安装 post-commit 自动同步钩子（每次 commit 后自动 twig sync，消除忘同步导致的漂移误报）/ uninstall 卸载（恢复原钩子备份）")
-  .argument("<action>", "install 或 uninstall")
-  .option("--root <path>", "仓库根目录", process.cwd())
-  .action((action, opts) => {
-    const svc = new HookService(resolve(opts.root));
-    if (action === "install") {
-      const r = svc.install();
-      console.log(`✔ post-commit 钩子已安装：${r.hookPath}${r.installed ? "" : "（内容未变化，幂等跳过写入）"}`);
-      if (r.backupPath) console.log(`  原 post-commit 已备份至 ${r.backupPath}（如需保留原有逻辑请手工合并）`);
-      return;
-    }
-    if (action === "uninstall") {
-      try {
-        const r = svc.uninstall();
-        if (!r.removed) console.log("未发现 twig 安装的 post-commit 钩子，未做任何改动");
-        else if (r.restoredFrom) console.log(`✔ 已卸载并恢复原钩子：${r.hookPath}（来自备份 ${r.restoredFrom}）`);
-        else console.log(`✔ 已卸载并删除：${r.hookPath}`);
-      } catch (e) {
-        console.error(e instanceof Error ? e.message : e);
-        process.exit(1);
-      }
-      return;
-    }
-    console.error(`错误：未知动作 "${action}"，仅支持 install / uninstall`);
-    process.exit(1);
   });
 
 program
