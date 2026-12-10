@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
+import type { ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
 
 /** 数据访问层：所有 SQL 集中在这里，服务层不直接写 SQL。 */
 export class Repositories {
@@ -7,15 +7,15 @@ export class Repositories {
 
   // ---- projects ----
 
-  upsertProject(name: string, rootPath: string, archiveRoot: string, specFile: string): Project {
+  upsertProject(name: string, rootPath: string, archiveRoot: string, specFile: string, archiveLocation: ArchiveLocation = "project"): Project {
     this.db
       .prepare(
-        `INSERT INTO projects (name, root_path, archive_root, spec_file)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO projects (name, root_path, archive_root, spec_file, archive_location)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(root_path) DO UPDATE SET
-           name = excluded.name, archive_root = excluded.archive_root, spec_file = excluded.spec_file`,
+           name = excluded.name, archive_root = excluded.archive_root, spec_file = excluded.spec_file, archive_location = excluded.archive_location`,
       )
-      .run(name, rootPath, archiveRoot, specFile);
+      .run(name, rootPath, archiveRoot, specFile, archiveLocation);
     return this.getProjectByRoot(rootPath)!;
   }
 
@@ -295,6 +295,7 @@ function mapProject(row: Record<string, unknown>): Project {
     rootPath: row.root_path as string,
     archiveRoot: row.archive_root as string,
     specFile: row.spec_file as string,
+    archiveLocation: ((row.archive_location as ArchiveLocation | undefined) ?? "project"),
     createdAt: row.created_at as string,
   };
 }

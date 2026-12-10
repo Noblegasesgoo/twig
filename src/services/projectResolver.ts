@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { Project, ProjectFile } from "../domain/types.js";
+import { assertArchiveLocation, type Project, type ProjectFile } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 
 /** 项目解析：优先显式 root 参数，否则用 cwd 在已登记项目中做最长前缀匹配。
@@ -16,7 +16,7 @@ export class ProjectResolver {  constructor(private repos: Repositories) {}
         return cwd === rp || cwd.startsWith(rp + "/");
       })
       .sort((a, b) => b.rootPath.length - a.rootPath.length);
-    const project = candidates[0];
+    let project = candidates[0];
     if (!project) {
       throw new Error(
         `当前目录未登记任何 twig 项目（cwd=${cwd}）。请在目标仓库根目录执行：twig init`,
@@ -28,6 +28,7 @@ export class ProjectResolver {  constructor(private repos: Repositories) {}
       name: project.name,
       archiveRoot: project.archiveRoot,
       specFile: project.specFile,
+      archiveLocation: project.archiveLocation,
     };
     const chosen = existsSync(filePath) ? filePath : existsSync(legacyPath) ? legacyPath : null;
     if (chosen) {
@@ -36,12 +37,23 @@ export class ProjectResolver {  constructor(private repos: Repositories) {}
       }
       file = { ...file, ...(JSON.parse(readFileSync(chosen, "utf8")) as Partial<ProjectFile>) };
     }
+    if (file.archiveLocation !== undefined) assertArchiveLocation(file.archiveLocation);
+    // .twig.json 手改存储位置后，懒同步回库（status/--all/看板等直接 listProjects 的入口以库为准）
+    if (file.archiveLocation && file.archiveLocation !== project.archiveLocation) {
+      project = this.repos.upsertProject(file.name, project.rootPath, file.archiveRoot, file.specFile, file.archiveLocation);
+    }
     return { project, file };
   }
 
   /** 登记（或更新）一个项目，返回 project。 */
   register(rootPath: string, file: ProjectFile): Project {
-    return this.repos.upsertProject(file.name, realpathSync(resolve(rootPath)), file.archiveRoot, file.specFile);
+    return this.repos.upsertProject(
+      file.name,
+      realpathSync(resolve(rootPath)),
+      file.archiveRoot,
+      file.specFile,
+      file.archiveLocation ?? "project",
+    );
   }
 }
 

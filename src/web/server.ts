@@ -144,22 +144,27 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
 
       if (route === "GET /api/overview") {
         const resolver = new ProjectResolver(repos);
-        // 僵尸锁阈值来自各项目 .twig.json（staleLockHours）；解析失败（如未 realpath 登记的测试库）按默认 24h
-        const staleHoursOf = (rootPath: string): number | undefined => {
+        const projects = repos.listProjects().map((p) => {
+          // resolve 一次同时拿僵尸锁阈值与懒同步后的项目（含 .twig.json 手改的存储位置）
+          let project = p;
+          let staleLockHours: number | undefined;
           try {
-            return resolver.resolve(rootPath).file.staleLockHours;
+            const resolved = resolver.resolve(p.rootPath);
+            project = resolved.project;
+            staleLockHours = resolved.file.staleLockHours;
           } catch {
-            return undefined;
+            // 目录不可达的按默认阈值，概览整体不因此失败
           }
-        };
-        const projects = repos.listProjects().map((p) => ({
-          name: p.name,
-          rootPath: p.rootPath,
-          archiveRoot: p.archiveRoot,
-          specVersion: new SpecService(repos).getSpec(p).version,
-          specVersionCount: new SpecService(repos).listVersions(p).length,
-          features: new FeatureService(repos, p, staleHoursOf(p.rootPath)).listFeatures(),
-        }));
+          return {
+            name: project.name,
+            rootPath: project.rootPath,
+            archiveRoot: project.archiveRoot,
+            archiveLocation: project.archiveLocation,
+            specVersion: new SpecService(repos).getSpec(project).version,
+            specVersionCount: new SpecService(repos).listVersions(project).length,
+            features: new FeatureService(repos, project, staleLockHours).listFeatures(),
+          };
+        });
         json(res, 200, { generatedAt: new Date().toISOString(), projects });
         return;
       }

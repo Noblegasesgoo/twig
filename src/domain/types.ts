@@ -6,15 +6,34 @@
  */
 export const SPEC_UPGRADE_FEATURE_KEY = "规范升级";
 
+/**
+ * 档案存储位置：project = 档案随仓库走（默认，存 rootPath/archiveRoot）；
+ * twig = 由 twig 集中托管（存 ~/.twig/archives/<id>-<slug>/archiveRoot，不进仓库）。
+ * 两种形态下 archiveRoot/specFile 的相对结构与同步基线键完全一致，仅根目录不同。
+ */
+export type ArchiveLocation = "project" | "twig";
+
+export const ARCHIVE_LOCATIONS = ["project", "twig"] as const;
+
+/** 校验存储位置配置：非法值直接抛错并列出合法值，防笔误静默落回默认 */
+export function assertArchiveLocation(location: string): ArchiveLocation {
+  if (!(ARCHIVE_LOCATIONS as readonly string[]).includes(location)) {
+    throw new Error(`非法档案存储位置：「${location}」；合法值：${ARCHIVE_LOCATIONS.join("/")}`);
+  }
+  return location as ArchiveLocation;
+}
+
 export interface Project {
   id: number;
   name: string;
   /** 仓库根目录绝对路径 */
   rootPath: string;
-  /** 档案根目录（相对 rootPath），如 doc/development */
+  /** 档案根目录（相对档案根），如 doc/development */
   archiveRoot: string;
-  /** 规范文件相对 rootPath 的路径 */
+  /** 规范文件相对档案根的路径 */
   specFile: string;
+  /** 档案存储位置（缺省 project = 随仓库走） */
+  archiveLocation: ArchiveLocation;
   createdAt: string;
 }
 
@@ -157,6 +176,8 @@ export interface ProjectFile {
   name: string;
   archiveRoot: string;
   specFile: string;
+  /** 档案存储位置（可选，默认 project = 随仓库走；twig = 集中托管在 ~/.twig/archives/） */
+  archiveLocation?: ArchiveLocation;
   /** 质量命令（可选），如 { "test": "mvn test", "build": "mvn package" }；值为完整 shell 命令行，在仓库根执行 */
   qualityCommands?: Record<string, string>;
   /** 单条质量命令超时秒数（可选，默认 600 = 10 分钟） */
