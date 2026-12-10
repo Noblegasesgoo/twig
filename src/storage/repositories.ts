@@ -270,6 +270,14 @@ export class Repositories {
       .get(projectId, featureKey) as { session_id: string; acquired_at: string } | undefined;
     return row ? { sessionId: row.session_id, acquiredAt: row.acquired_at } : undefined;
   }
+
+  /** 项目全部主处理锁（僵尸锁检测的纯查询数据源，不改表结构） */
+  listLocks(projectId: number): { featureKey: string; sessionId: string; acquiredAt: string }[] {
+    const rows = this.db
+      .prepare(`SELECT feature_key, session_id, acquired_at FROM session_locks WHERE project_id = ? ORDER BY acquired_at`)
+      .all(projectId) as { feature_key: string; session_id: string; acquired_at: string }[];
+    return rows.map((r) => ({ featureKey: r.feature_key, sessionId: r.session_id, acquiredAt: r.acquired_at }));
+  }
 }
 
 function mapProject(row: Record<string, unknown>): Project {

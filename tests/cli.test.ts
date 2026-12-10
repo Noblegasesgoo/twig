@@ -84,6 +84,48 @@ describe("CLI upgrade-spec（规范升级助手）", () => {
   });
 });
 
+describe("CLI 僵尸锁提示", () => {
+  it("check 对超 24h 的锁仅给 WARN，exit 0；status 输出 ⚠ 标注", () => {
+    const acquire = runCli(["lock", "acquire", "--key", "zombie", "--session", "S-失联-01", "--root", root], home);
+    expect(acquire.status, acquire.stderr).toBe(0);
+    // 回拨 acquired_at 制造 25h 前获取的锁
+    const db = new Database(join(home, "twig.db"));
+    const past = new Date(Date.now() - 25 * 3600 * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${past.getFullYear()}-${pad(past.getMonth() + 1)}-${pad(past.getDate())} ${pad(past.getHours())}:${pad(past.getMinutes())}:${pad(past.getSeconds())}`;
+    db.prepare("UPDATE session_locks SET acquired_at = ? WHERE feature_key = 'zombie'").run(stamp);
+    db.close();
+
+    const check = runCli(["check", "--root", root], home);
+    expect(check.status, check.stdout + check.stderr).toBe(0);
+    expect(check.stdout).toContain("[WARN] [stale-lock]");
+    expect(check.stdout).toContain("S-失联-01");
+    expect(check.stdout).toContain("lock release --force");
+
+    // status 只列已登记功能：先补登记（不影响锁），再验证 ⚠ 标注
+    const reg = runCli(["update-status", "--key", "zombie", "--status", "开发中", "--root", root], home);
+    expect(reg.status, reg.stderr).toBe(0);
+    const status = runCli(["status"], home);
+    expect(status.status, status.stderr).toBe(0);
+    expect(status.stdout).toContain("⚠锁疑似僵尸");
+    expect(status.stdout).toContain("zombie");
+  });
+
+  it(".twig.json staleLockHours 配置覆盖默认阈值", () => {
+    writeFileSync(join(root, ".twig.json"), JSON.stringify({ name: "demo", archiveRoot: "doc/development", specFile: "doc/development/spec.md", staleLockHours: 1 }));
+    runCli(["lock", "acquire", "--key", "z2", "--session", "S-1", "--root", root], home);
+    const db = new Database(join(home, "twig.db"));
+    const past = new Date(Date.now() - 2 * 3600 * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${past.getFullYear()}-${pad(past.getMonth() + 1)}-${pad(past.getDate())} ${pad(past.getHours())}:${pad(past.getMinutes())}:${pad(past.getSeconds())}`;
+    db.prepare("UPDATE session_locks SET acquired_at = ? WHERE feature_key = 'z2'").run(stamp);
+    db.close();
+    const check = runCli(["check", "--root", root], home);
+    expect(check.status, check.stdout + check.stderr).toBe(0);
+    expect(check.stdout).toContain("[WARN] [stale-lock]"); // 2h > 配置 1h；若无覆盖（默认 24h）则不会告警
+  });
+});
+
 describe("devguard → twig 兼容回退", () => {
   it("旧环境变量 DEVGUARD_HOME 仍生效并打弃用提示", () => {
     const legacyHome = mkdtempSync(join(tmpdir(), "twig-legacy-home-"));

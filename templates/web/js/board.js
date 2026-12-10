@@ -1,6 +1,8 @@
-/** 功能看板视图：项目卡片、功能表、交接自检、趋势图。 */
-import { fetchHandoffHistory, fetchQualityHistory, runHandoff, runSync, runUpgradeSpec } from "./api.js";
-import { STATUS_ORDER, cssId, esc, icon, statusCell } from "./ui.js";
+/** 功能看板视图：项目卡片、功能表、交接自检、趋势图、规范升级、开工登记与状态流转。 */
+import { fetchHandoffHistory, fetchQualityHistory, runHandoff, runSync, runUpgradeSpec, startFeature, updateStatus } from "./api.js";
+import { STATUS_ORDER, TASK_TYPES, cssId, esc, formatAge, icon, statusCell } from "./ui.js";
+
+const STATUS_OPTIONS = Object.keys(STATUS_ORDER).sort((a, b) => STATUS_ORDER[a] - STATUS_ORDER[b]);
 
 /** 渲染全部项目卡片，返回已登记的项目名列表。 */
 export function renderBoard(projects) {
@@ -13,22 +15,25 @@ export function renderBoard(projects) {
   return projects.map((p) => p.name);
 }
 
-function featureRow(f) {
+function featureRow(f, projectName) {
   const rowClass = f.status === "排队中" ? "queued" : f.status === "阻塞" ? "blocked" : "";
   const branch = f.branch
     ? `<span class="branch">${icon("branch")}${esc(f.branch)}</span>`
     : '<span class="dash">—</span>';
   const lock = f.lock
-    ? `<span class="lock">${icon("lock")}${esc(f.lock.sessionId)}</span>`
+    ? f.lock.stale
+      ? `<span class="lock stale" title="疑似僵尸锁：持有者可能失联，确认后 twig lock release --force 并按规范留痕">⚠${icon("lock")}${esc(f.lock.sessionId)} ${esc(formatAge(f.lock.heldMs))}</span>`
+      : `<span class="lock">${icon("lock")}${esc(f.lock.sessionId)}</span>`
     : '<span class="dash">—</span>';
   const deps = f.blockedBy && f.blockedBy.length
     ? f.blockedBy.map((d) => `<span class="dep">等 ${esc(d)}</span>`).join("")
     : '<span class="dash">—</span>';
   const open = f.openChecklistItems ? f.openChecklistItems.length : 0;
   const updated = f.updatedAt ? new Date(f.updatedAt.replace(" ", "T")).toLocaleString("zh-CN") : "—";
+  const options = STATUS_OPTIONS.map((s) => `<option value="${esc(s)}"${s === f.status ? " selected" : ""}>${esc(s)}</option>`).join("");
   return `<tr class="${rowClass}">
     <td><span class="fkey">${esc(f.key)}</span>${f.title ? `<br><span class="ftitle">${esc(f.title)}</span>` : ""}</td>
-    <td>${statusCell(f.status)}</td>
+    <td>${statusCell(f.status)}<span class="trans"><select class="status-select" data-current="${esc(f.status)}" aria-label="流转状态">${options}</select><button class="btn mini" data-action="transition" data-project="${esc(projectName)}" data-key="${esc(f.key)}" type="button" disabled>流转</button></span></td>
     <td>${branch}</td>
     <td>${lock}</td>
     <td>${deps}</td>
@@ -38,14 +43,35 @@ function featureRow(f) {
   </tr>`;
 }
 
+function sessionDefault() {
+  const d = new Date();
+  const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return `S-${ds}-01`;
+}
+
+function startFormHtml(p) {
+  const id = "startform-" + cssId(p.name);
+  const typeOptions = TASK_TYPES.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  return `<form class="start-form" data-project="${esc(p.name)}" id="${id}" style="display:none">
+    <label>功能 key<input name="key" required maxlength="100" placeholder="如 user-export"></label>
+    <label>任务类型<select name="taskType">${typeOptions}</select></label>
+    <label>标题<input name="title" maxlength="200" placeholder="可空"></label>
+    <label>源分支<input name="base" maxlength="200" placeholder="新需求默认当前分支"></label>
+    <label>依赖 key<input name="dependsOn" placeholder="逗号分隔，可空"></label>
+    <label>Session<input name="sessionId" required maxlength="100" value="${esc(sessionDefault())}"></label>
+    <button class="btn primary" type="submit">开工</button>
+    <span class="hint">新需求将拉临时分支 &lt;源分支&gt;-&lt;key&gt;；依赖未「已完成」自动排队</span>
+  </form>`;
+}
+
 function projectHtml(p) {
   const feats = [...p.features].sort(
     (a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || a.key.localeCompare(b.key),
   );
   const table = p.features.length
     ? `<div class="table-wrap"><table>
-        <thead><tr><th>功能</th><th>状态</th><th>分支</th><th>主处理锁</th><th>依赖</th><th>未勾验收</th><th>主 Session</th><th>更新时间</th></tr></thead>
-        <tbody>${feats.map(featureRow).join("")}</tbody>
+        <thead><tr><th>功能</th><th>状态 / 流转</th><th>分支</th><th>主处理锁</th><th>依赖</th><th>未勾验收</th><th>主 Session</th><th>更新时间</th></tr></thead>
+        <tbody>${feats.map((f) => featureRow(f, p.name)).join("")}</tbody>
       </table></div>`
     : '<div class="empty">无功能档案</div>';
   return `<section class="project" id="project-${cssId(p.name)}">
@@ -57,9 +83,12 @@ function projectHtml(p) {
       <span class="actions">
         <button class="btn" data-action="check" data-project="${esc(p.name)}">${icon("shield")}运行交接自检</button>
         <button class="btn ghost" data-action="sync" data-project="${esc(p.name)}">${icon("sync")}反向同步基线</button>
+        <button class="btn ghost" data-action="sync" data-project="${esc(p.name)}">${icon("sync")}反向同步基线</button>
         <button class="btn ghost" data-action="upgrade-spec" data-project="${esc(p.name)}">${icon("refresh")}升级规范</button>
+        <button class="btn ghost" data-action="toggle-start" data-project="${esc(p.name)}">${icon("branch")}开工登记</button>
       </span>
     </div>
+    ${startFormHtml(p)}
     <div class="chart" id="chart-${cssId(p.name)}"><div class="title">交接自检趋势<span class="stats">加载中…</span></div></div>
     <div class="chart" id="qchart-${cssId(p.name)}"><div class="title">质量执行趋势<span class="stats">加载中…</span></div></div>
     ${table}
@@ -67,15 +96,44 @@ function projectHtml(p) {
   </section>`;
 }
 
-/** 事件委托：项目卡片上的自检/同步/升级按钮（动态生成内容统一走这里） */
+/** 操作结果展示：与自检/同步共用 issues 区域（成功绿色 / 失败红色）。 */
+function showResult(name, text, ok) {
+  const el = document.getElementById("issues-" + cssId(name));
+  el.style.display = "block";
+  el.innerHTML = `<span class="${ok ? "ok" : "err"}">${esc(text)}</span>`;
+}
+
+/** 事件委托：项目卡片上的自检/同步/升级/开工/流转（动态生成内容统一走这里） */
 export function bindBoardActions() {
-  document.getElementById("main").addEventListener("click", (e) => {
+  const main = document.getElementById("main");
+  main.addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-action]");
     if (!btn) return;
     const { action, project } = btn.dataset;
     if (action === "check") runCheck(project);
     if (action === "sync") runSyncAction(project);
     if (action === "upgrade-spec") runUpgradeSpecAction(project);
+    if (action === "toggle-start") {
+      const form = document.getElementById("startform-" + cssId(project));
+      if (form) form.style.display = form.style.display === "none" ? "" : "none";
+    }
+    if (action === "transition") {
+      const select = btn.parentElement.querySelector("select.status-select");
+      runTransition(project, btn.dataset.key, select.value);
+    }
+  });
+  // 流转下拉值变化后才点亮「流转」按钮，防误触
+  main.addEventListener("change", (e) => {
+    const select = e.target.closest("select.status-select");
+    if (!select) return;
+    const btn = select.parentElement.querySelector('button[data-action="transition"]');
+    if (btn) btn.disabled = select.value === select.dataset.current;
+  });
+  main.addEventListener("submit", (e) => {
+    const form = e.target.closest("form.start-form");
+    if (!form) return;
+    e.preventDefault();
+    runStart(form);
   });
 }
 
@@ -125,6 +183,40 @@ export async function runUpgradeSpecAction(name) {
     el.innerHTML = lines.join("\n");
   } catch (e) {
     el.textContent = "升级失败：" + e.message;
+  }
+}
+
+async function runStart(form) {
+  const project = form.dataset.project;
+  const fd = new FormData(form);
+  const payload = {
+    key: fd.get("key"),
+    taskType: fd.get("taskType"),
+    title: fd.get("title"),
+    base: fd.get("base"),
+    sessionId: fd.get("sessionId"),
+    dependsOn: String(fd.get("dependsOn") || "").split(",").map((s) => s.trim()).filter(Boolean),
+  };
+  showResult(project, "开工登记中…", true);
+  try {
+    const r = await startFeature(project, payload);
+    showResult(project, r.message, true);
+    form.reset();
+    form.querySelector('input[name="sessionId"]').value = sessionDefault();
+    document.dispatchEvent(new CustomEvent("board:reload"));
+  } catch (e) {
+    showResult(project, "开工失败：" + e.message, false);
+  }
+}
+
+async function runTransition(project, key, status) {
+  showResult(project, `流转 ${key} → ${status}…`, true);
+  try {
+    const f = await updateStatus(project, { key, status });
+    showResult(project, `${f.key} → ${f.status}`, true);
+    document.dispatchEvent(new CustomEvent("board:reload"));
+  } catch (e) {
+    showResult(project, "流转失败：" + e.message, false);
   }
 }
 

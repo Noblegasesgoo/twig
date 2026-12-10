@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
-import { FEATURE_STATUSES, TASK_TYPES, type Project } from "../domain/types.js";
+import { FEATURE_STATUSES, TASK_TYPES, type Project, type ProjectFile } from "../domain/types.js";
 import { SpecService } from "../services/specService.js";
 import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
@@ -100,7 +100,7 @@ export function createMcpServer(repos: Repositories): Server {
       },
       {
         name: "check_handoff",
-        description: "交接自检：规范存在、六件套完整、索引与目录一致、档案显式暂存。返回结构化问题列表，error 须处理、warn 须人工确认。",
+        description: "交接自检：规范存在、六件套完整、索引与目录一致、档案显式暂存；并对持有超过 staleLockHours（默认 24）的主处理锁给僵尸锁 warn。返回结构化问题列表，error 须处理、warn 须人工确认。",
         inputSchema: {
           type: "object",
           properties: { root: { type: "string" } },
@@ -227,8 +227,10 @@ export function createMcpServer(repos: Repositories): Server {
     const args = (req.params.arguments ?? {}) as Record<string, any>;
     try {
       // 懒解析：upgrade_spec 的 all=true 是跨项目批量操作，不依赖 root（MCP 进程 cwd 未必已登记）
-      let resolved: Project | null = null;
-      const project = (): Project => (resolved ??= resolver.resolve(args.root).project);
+      let resolved: { project: Project; file: ProjectFile } | null = null;
+      const resolve = () => (resolved ??= resolver.resolve(args.root));
+      const project = (): Project => resolve().project;
+      const file = (): ProjectFile => resolve().file;
       const features = (): FeatureService => new FeatureService(repos, project());
       let result: unknown;
       switch (req.params.name) {
@@ -255,7 +257,7 @@ export function createMcpServer(repos: Repositories): Server {
           result = features().appendDecision(args.feature_key, args.title ?? "", args.body ?? "");
           break;
         case "check_handoff":
-          result = new HandoffService(repos, project()).check();
+          result = new HandoffService(repos, project(), file().staleLockHours).check();
           break;
         case "update_feature_status":
           result = features().updateStatus(args.feature_key, args.status ?? "", args.main_session, args.title);

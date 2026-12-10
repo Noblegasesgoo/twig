@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,14 +12,47 @@ import { HandoffService } from "../src/services/handoffService.js";
 import { startWebServer, type WebServerHandle } from "../src/web/server.js";
 
 let root: string;
+let realRoot: string;
+let db: ReturnType<typeof openMemoryDb>;
 let repos: Repositories;
 let server: WebServerHandle;
 let base: string;
 
+const jsonHeaders = { "content-type": "application/json" };
+
+function post(path: string, body: unknown) {
+  return fetch(`${base}${path}`, {
+    method: "POST",
+    headers: jsonHeaders,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+function sqliteLocal(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/** git init + 空提交：startFeature 要读当前分支（HEAD），空仓库无 HEAD 会直接失败。 */
+function gitInitWithCommit() {
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["-C", root, "-c", "user.email=t@twig", "-c", "user.name=twig", "commit", "-q", "--allow-empty", "-m", "init"]);
+}
+
+function backdateLock(projectId: number, key: string, msAgo: number) {
+  db.prepare("UPDATE session_locks SET acquired_at = ? WHERE project_id = ? AND feature_key = ?").run(
+    sqliteLocal(new Date(Date.now() - msAgo)),
+    projectId,
+    key,
+  );
+}
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "twig-web-"));
-  repos = new Repositories(openMemoryDb());
-  repos.upsertProject("web-demo", root, "doc/development", "doc/development/spec.md");
+  realRoot = realpathSync(root); // 与生产 register 行为一致：库中存 realpath，ProjectResolver 才能按 root 命中
+  db = openMemoryDb();
+  repos = new Repositories(db);
+  repos.upsertProject("web-demo", realRoot, "doc/development", "doc/development/spec.md");
   server = await startWebServer(repos, 0);
   base = `http://${server.host}:${server.port}`;
 });
@@ -54,7 +87,7 @@ describe("Web 看板 API", () => {
   });
 
   it("GET /api/overview 返回项目与功能状态（含队列字段）", async () => {
-    new FeatureService(repos, repos.getProjectByRoot(root)!).appendSession("feat-web", "会话", "内容", "2026-12-08T16:00:00+08:00", null);
+    new FeatureService(repos, repos.getProjectByRoot(realRoot)!).appendSession("feat-web", "会话", "内容", "2026-12-08T16:00:00+08:00", null);
     const data = await (await fetch(`${base}/api/overview`)).json();
     expect(data.projects).toHaveLength(1);
     const p = data.projects[0];
@@ -73,8 +106,8 @@ describe("Web 看板 API", () => {
   });
 
   it("GET /api/handoff-history 返回时间正序的历史记录", async () => {
-    const p = repos.getProjectByRoot(root)!;
-    execFileSync("git", ["init", "-q"], { cwd: root });
+    const p = repos.getProjectByRoot(realRoot)!;
+    gitInitWithCommit();
     new HandoffService(repos, p).check(); // 缺档案 → 失败 1 次
     mkdirSync(join(root, "doc/development"), { recursive: true });
     writeFileSync(join(root, "doc/development/spec.md"), "# spec\n");
@@ -89,7 +122,7 @@ describe("Web 看板 API", () => {
   });
 
   it("GET /api/quality-history 返回时间正序的质量执行记录与失败命令名", async () => {
-    const p = repos.getProjectByRoot(root)!;
+    const p = repos.getProjectByRoot(realRoot)!;
     repos.recordQualityRun(p.id, false, JSON.stringify({
       results: [
         { name: "lint", exitCode: 0, timedOut: false },
@@ -107,7 +140,7 @@ describe("Web 看板 API", () => {
   });
 
   it("档案文件浏览与编辑：列表/读取/保存往返/路径穿越防护/基线刷新", async () => {
-    const p = repos.getProjectByRoot(root)!;
+    const p = repos.getProjectByRoot(realRoot)!;
     const features = new FeatureService(repos, p);
     features.appendSession("feat-files", "会话", "内容", "2026-12-08T16:00:00+08:00", null);
 
@@ -140,7 +173,7 @@ describe("Web 看板 API", () => {
   });
 
   it("POST /api/upgrade-spec/<name> 升级规范；POST /api/upgrade-spec 批量；未知项目 404", async () => {
-    const p = repos.getProjectByRoot(root)!;
+    const p = repos.getProjectByRoot(realRoot)!;
     repos.saveSpec(p.id, "1.0.0", "# old\n"); // 模拟旧版本项目
     const r = await (
       await fetch(`${base}/api/upgrade-spec/${encodeURIComponent("web-demo")}`, { method: "POST" })
@@ -170,5 +203,100 @@ describe("Web 看板 API", () => {
     } finally {
       blocker.close();
     }
+  });
+});
+
+
+describe("Web 看板操作入口（start-feature / update-status）", () => {
+  it("POST start-feature 成功：登记 + 加锁，非新需求复用当前分支", async () => {
+    gitInitWithCommit();
+    const res = await post("/api/start-feature/web-demo", { key: "feat-start", taskType: "缺陷", sessionId: "S-1", title: "修缺陷" });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.queued).toBe(false);
+    const p = repos.getProjectByRoot(realRoot)!;
+    const f = repos.getFeature(p.id, "feat-start")!;
+    expect(f.status).toBe("开发中");
+    expect(repos.getLock(p.id, "feat-start")?.sessionId).toBe("S-1");
+  });
+
+  it("POST start-feature 非法入参 400：任务类型错字 / 缺 key / 缺 session / 非法 JSON / dependsOn 非数组", async () => {
+    gitInitWithCommit();
+    for (const [body, hint] of [
+      [{ key: "k", taskType: "新功", sessionId: "S-1" }, "错字"],
+      [{ taskType: "缺陷", sessionId: "S-1" }, "缺 key"],
+      [{ key: "k", taskType: "缺陷" }, "缺 session"],
+      [{ key: "k", taskType: "缺陷", sessionId: "S-1", dependsOn: "a,b" }, "dependsOn 非数组"],
+    ] as const) {
+      const res = await post("/api/start-feature/web-demo", body);
+      expect(res.status, hint).toBe(400);
+      expect((await res.json()).error).toBeTruthy();
+    }
+    const bad = await fetch(`${base}/api/start-feature/web-demo`, { method: "POST", headers: jsonHeaders, body: "not-json" });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toContain("合法 JSON");
+  });
+
+  it("POST start-feature 锁冲突透传：409 + 持有者信息，且不动既有锁", async () => {
+    gitInitWithCommit();
+    const p = repos.getProjectByRoot(realRoot)!;
+    repos.acquireLock(p.id, "feat-x", "S-other");
+    const res = await post("/api/start-feature/web-demo", { key: "feat-x", taskType: "新需求", sessionId: "S-1" });
+    expect(res.status).toBe(409);
+    const data = await res.json();
+    expect(data.error).toContain("主处理锁被 S-other 持有");
+    expect(repos.getLock(p.id, "feat-x")?.sessionId).toBe("S-other");
+    expect(repos.getFeature(p.id, "feat-x")).toBeUndefined(); // 未登记，无副作用
+  });
+
+  it("POST update-status 成功流转；非法状态 400", async () => {
+    const p = repos.getProjectByRoot(realRoot)!;
+    new FeatureService(repos, p).appendSession("feat-flow", "会话", "内容", "2026-12-08T16:00:00+08:00", null);
+    const ok = await post("/api/update-status/web-demo", { key: "feat-flow", status: "验证中" });
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).status).toBe("验证中");
+    expect(repos.getFeature(p.id, "feat-flow")?.status).toBe("验证中");
+
+    const bad = await post("/api/update-status/web-demo", { key: "feat-flow", status: "做完" });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toContain("非法状态值");
+  });
+
+  it("未知项目 404", async () => {
+    expect((await post("/api/start-feature/nope", { key: "k", taskType: "缺陷", sessionId: "S-1" })).status).toBe(404);
+    expect((await post("/api/update-status/nope", { key: "k", status: "开发中" })).status).toBe(404);
+  });
+});
+
+describe("Web 看板僵尸锁标记", () => {
+  it("overview 对超阈值锁给 stale 标记与持有时长，未超时锁无标记", async () => {
+    const p = repos.getProjectByRoot(realRoot)!;
+    const features = new FeatureService(repos, p);
+    features.appendSession("feat-stale", "会话", "内容", "2026-12-08T16:00:00+08:00", null);
+    features.appendSession("feat-fresh", "会话", "内容", "2026-12-08T16:00:00+08:00", null);
+    repos.acquireLock(p.id, "feat-stale", "S-old");
+    repos.acquireLock(p.id, "feat-fresh", "S-new");
+    backdateLock(p.id, "feat-stale", 25 * 3600 * 1000); // 25 小时 > 默认 24h
+
+    const data = await (await fetch(`${base}/api/overview`)).json();
+    const feats = data.projects[0].features;
+    const stale = feats.find((x: { key: string }) => x.key === "feat-stale");
+    const fresh = feats.find((x: { key: string }) => x.key === "feat-fresh");
+    expect(stale.lock.stale).toBe(true);
+    expect(stale.lock.heldMs).toBeGreaterThan(24 * 3600 * 1000);
+    expect(fresh.lock.stale).toBe(false);
+  });
+
+  it(".twig.json 的 staleLockHours 覆盖默认阈值（项目级配置生效）", async () => {
+    writeFileSync(join(root, ".twig.json"), JSON.stringify({ name: "web-demo", archiveRoot: "doc/development", specFile: "doc/development/spec.md", staleLockHours: 1 }));
+    const p = repos.getProjectByRoot(realRoot)!;
+    const features = new FeatureService(repos, p);
+    features.appendSession("feat-1h", "会话", "内容", "2026-12-08T16:00:00+08:00", null);
+    repos.acquireLock(p.id, "feat-1h", "S-old");
+    backdateLock(p.id, "feat-1h", 2 * 3600 * 1000); // 2 小时 > 配置 1h，但 < 默认 24h
+
+    const data = await (await fetch(`${base}/api/overview`)).json();
+    const f = data.projects[0].features.find((x: { key: string }) => x.key === "feat-1h");
+    expect(f.lock.stale).toBe(true); // 配置覆盖生效；若无覆盖应为 false
   });
 });

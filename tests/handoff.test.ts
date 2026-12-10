@@ -11,13 +11,15 @@ import { FeatureService } from "../src/services/featureService.js";
 import { SIX_FILES } from "../src/domain/types.js";
 
 let root: string;
+let db: ReturnType<typeof openMemoryDb>;
 let repos: Repositories;
 let projectId: number;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "twig-test-"));
   execFileSync("git", ["init", "-q"], { cwd: root });
-  repos = new Repositories(openMemoryDb());
+  db = openMemoryDb();
+  repos = new Repositories(db);
   const p = repos.upsertProject("demo", root, "doc/development", "doc/development/通用开发工作流规范.md");
   projectId = p.id;
   mkdirSync(join(root, "doc/development"), { recursive: true });
@@ -118,5 +120,83 @@ describe("FeatureService 写入穿透", () => {
     const svc = new FeatureService(repos, project());
     svc.appendDecision("feat-y", "选方案A", "背景/选项/理由");
     expect(svc.getState("feat-y").decisionCount).toBe(1);
+  });
+});
+
+
+function sqliteLocal(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function acquireBackdated(key: string, sessionId: string, msAgo: number) {
+  repos.acquireLock(projectId, key, sessionId);
+  db.prepare("UPDATE session_locks SET acquired_at = ? WHERE project_id = ? AND feature_key = ?").run(
+    sqliteLocal(new Date(Date.now() - msAgo)),
+    projectId,
+    key,
+  );
+}
+
+/** 齐套最小档案：规范 + 开发索引，全部暂存，使 check 无 error（隔离僵尸锁变量）。 */
+function makeCheckClean() {
+  writeFileSync(join(root, "doc/development/开发索引.md"), "# 开发索引\n");
+  execFileSync("git", ["-C", root, "add", "-f", "--", "doc/development"]);
+}
+
+describe("僵尸锁提示（stale-lock warn）", () => {
+  it("持有超过 24h 给 warn（含持有者/时长/force_release 指引），未超时无 warn", () => {
+    acquireBackdated("feat-old", "S-2026-12-08-01", 25 * 3600 * 1000);
+    repos.acquireLock(projectId, "feat-new", "S-2026-12-09-01"); // 刚获取，未超时
+    const report = new HandoffService(repos, project()).check();
+    const staleWarns = report.issues.filter((i) => i.check === "stale-lock");
+    expect(staleWarns).toHaveLength(1);
+    expect(staleWarns[0].level).toBe("warn");
+    expect(staleWarns[0].message).toContain("S-2026-12-08-01");
+    expect(staleWarns[0].message).toContain("lock release --force");
+    expect(staleWarns[0].message).toContain("决策记录");
+    expect(staleWarns[0].message).toContain("feat-old");
+  });
+
+  it("边界：不足 24h 不算超时，24h 过 1 分钟算超时", () => {
+    acquireBackdated("feat-edge-ok", "S-1", 24 * 3600 * 1000 - 10 * 1000); // 差 10 秒满 24h
+    acquireBackdated("feat-edge-stale", "S-2", 24 * 3600 * 1000 + 60 * 1000);
+    const report = new HandoffService(repos, project()).check();
+    expect(report.issues.filter((i) => i.check === "stale-lock" && i.message.includes("feat-edge-ok"))).toHaveLength(0);
+    expect(report.issues.filter((i) => i.check === "stale-lock" && i.message.includes("feat-edge-stale"))).toHaveLength(1);
+  });
+
+  it("阈值可被构造参数覆盖：1h 阈值对 2h 锁告警，48h 阈值对 25h 锁不告警", () => {
+    acquireBackdated("feat-2h", "S-1", 2 * 3600 * 1000);
+    const strict = new HandoffService(repos, project(), 1).check();
+    expect(strict.issues.filter((i) => i.check === "stale-lock")).toHaveLength(1);
+    const loose = new HandoffService(repos, project(), 48).check();
+    expect(loose.issues.filter((i) => i.check === "stale-lock")).toHaveLength(0);
+  });
+
+  it("非法阈值（0/负数/非数）回退默认 24h", () => {
+    acquireBackdated("feat-25h", "S-1", 25 * 3600 * 1000);
+    for (const bad of [0, -1, Number.NaN, "abc" as unknown as number]) {
+      const report = new HandoffService(repos, project(), bad).check();
+      expect(report.issues.filter((i) => i.check === "stale-lock")).toHaveLength(1);
+    }
+  });
+
+  it("僵尸锁 warn 不阻断自检（ok=true、无 error）", () => {
+    makeCheckClean();
+    acquireBackdated("feat-zombie", "S-失联-01", 30 * 3600 * 1000);
+    const report = new HandoffService(repos, project()).check();
+    expect(report.ok).toBe(true);
+    expect(report.errors).toBe(0);
+    expect(report.issues.filter((i) => i.check === "stale-lock" && i.level === "warn")).toHaveLength(1);
+  });
+
+  it("FeatureService.getState 对超时锁给 stale 标记与持有时长", () => {
+    acquireBackdated("feat-state", "S-1", 26 * 3600 * 1000);
+    const state = new FeatureService(repos, project()).getState("feat-state");
+    expect(state.lock?.stale).toBe(true);
+    expect(state.lock?.heldMs).toBeGreaterThan(24 * 3600 * 1000);
+    const fresh = new FeatureService(repos, project()).getState("feat-state");
+    expect(fresh.lock?.sessionId).toBe("S-1");
   });
 });
