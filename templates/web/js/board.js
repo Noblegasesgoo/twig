@@ -83,7 +83,6 @@ function projectHtml(p) {
       <span class="actions">
         <button class="btn" data-action="check" data-project="${esc(p.name)}">${icon("shield")}运行交接自检</button>
         <button class="btn ghost" data-action="sync" data-project="${esc(p.name)}">${icon("sync")}反向同步基线</button>
-        <button class="btn ghost" data-action="sync" data-project="${esc(p.name)}">${icon("sync")}反向同步基线</button>
         <button class="btn ghost" data-action="upgrade-spec" data-project="${esc(p.name)}">${icon("refresh")}升级规范</button>
         <button class="btn ghost" data-action="toggle-start" data-project="${esc(p.name)}">${icon("branch")}开工登记</button>
       </span>

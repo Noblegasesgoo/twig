@@ -242,9 +242,10 @@ export class Repositories {
   // ---- session locks（同一功能同一时刻只允许一个主处理 Session） ----
 
   acquireLock(projectId: number, featureKey: string, sessionId: string): { acquired: boolean; holder: string | null } {
+    // acquired_at 显式存 epoch 毫秒字符串（不依赖列默认的 localtime），跨机跨时区拷贝 db 后 heldMs 仍准确
     const info = this.db
-      .prepare(`INSERT OR IGNORE INTO session_locks (project_id, feature_key, session_id) VALUES (?, ?, ?)`)
-      .run(projectId, featureKey, sessionId);
+      .prepare(`INSERT OR IGNORE INTO session_locks (project_id, feature_key, session_id, acquired_at) VALUES (?, ?, ?, ?)`)
+      .run(projectId, featureKey, sessionId, String(Date.now()));
     if (info.changes > 0) return { acquired: true, holder: sessionId };
     // INSERT 被忽略说明锁已存在（他进程在本进程判定与插入之间抢先落库）；回读持有者，绝不抛 SqliteError
     const existing = this.getLock(projectId, featureKey);

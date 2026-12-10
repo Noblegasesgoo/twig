@@ -198,7 +198,7 @@ src/
 ├── index.ts / cli.ts        # MCP stdio entry / CLI (commander, 14 subcommands, defaults to serve)
 ├── domain/types.ts          # pure types + task type / six-part archive constants
 ├── storage/
-│   ├── db.ts                # better-sqlite3 open + migrations (user_version bumps, v1→v3; twigHome/legacy DB migration)
+│   ├── db.ts                # better-sqlite3 open + migrations (user_version bumps, v1→v4; twigHome/legacy DB migration)
 │   └── repositories.ts      # all SQL (projects/features/sessions/decisions/spec_versions/handoff_runs/file_sync/session_locks)
 ├── services/
 │   ├── projectResolver.ts   # cwd/arg → project (longest root-path prefix match; .twig.json parsing with legacy-name compat)

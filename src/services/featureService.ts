@@ -7,9 +7,23 @@ import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
 import { BranchService } from "./branchService.js";
 
-/** 锁已持有时长（毫秒）：acquired_at 为 SQLite datetime('now','localtime') 的 "YYYY-MM-DD HH:MM:SS" */
+/**
+ * 锁已持有时长（毫秒）。acquired_at 兼容三种格式：
+ * 1. 新格式：epoch 毫秒字符串（acquireLock 显式写入），时区无关；
+ * 2. ISO 8601 UTC（如 "2026-12-10T08:00:00.000Z"），时区无关；
+ * 3. 旧格式：SQLite datetime('now','localtime') 的 "YYYY-MM-DD HH:MM:SS"——写入机器本地时区信息已丢失，
+ *    无法区分时按读取机器本地时区解释（维持换机前行为）。
+ * 无法解析返回 0（视为刚获取）。
+ */
 export function lockHeldMs(acquiredAt: string, now: number = Date.now()): number {
-  const parsed = new Date(acquiredAt.replace(" ", "T")).getTime();
+  let parsed: number;
+  if (/^\d{10,16}$/.test(acquiredAt)) {
+    parsed = Number(acquiredAt);
+  } else if (/^\d{4}-\d{2}-\d{2}T/.test(acquiredAt)) {
+    parsed = Date.parse(acquiredAt);
+  } else {
+    parsed = new Date(acquiredAt.replace(" ", "T")).getTime();
+  }
   return Number.isNaN(parsed) ? 0 : Math.max(0, now - parsed);
 }
 

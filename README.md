@@ -198,7 +198,7 @@ src/
 ├── index.ts / cli.ts        # MCP stdio 入口 / CLI（commander，14 个子命令，默认 serve）
 ├── domain/types.ts          # 纯类型 + 任务类型/六件套清单常量
 ├── storage/
-│   ├── db.ts                # better-sqlite3 打开 + 迁移（user_version 递增，v1→v3；twigHome/旧库迁移）
+│   ├── db.ts                # better-sqlite3 打开 + 迁移（user_version 递增，v1→v4；twigHome/旧库迁移）
 │   └── repositories.ts      # 全部 SQL（projects/features/sessions/decisions/spec_versions/handoff_runs/file_sync/session_locks）
 ├── services/
 │   ├── projectResolver.ts   # cwd/参数 → 项目（最长根路径前缀匹配；.twig.json 解析与旧名兼容）
