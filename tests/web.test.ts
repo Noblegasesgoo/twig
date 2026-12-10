@@ -121,6 +121,23 @@ describe("Web 看板 API", () => {
     }
   });
 
+  it("POST /api/upgrade-spec/<name> 升级规范；POST /api/upgrade-spec 批量；未知项目 404", async () => {
+    const p = repos.getProjectByRoot(root)!;
+    repos.saveSpec(p.id, "1.0.0", "# old\n"); // 模拟旧版本项目
+    const r = await (
+      await fetch(`${base}/api/upgrade-spec/${encodeURIComponent("web-demo")}`, { method: "POST" })
+    ).json();
+    expect(r.upgraded).toBe(true);
+    expect(r.version).toBe("1.0.1");
+    expect(r.summary).toContain("章节变更");
+
+    const all = await (await fetch(`${base}/api/upgrade-spec`, { method: "POST" })).json();
+    expect(all.results).toHaveLength(1);
+    expect(all.results[0].ok).toBe(true);
+
+    expect((await fetch(`${base}/api/upgrade-spec/nope`, { method: "POST" })).status).toBe(404);
+  });
+
   it("未知路由 404、未知项目 404", async () => {
     expect((await fetch(`${base}/api/nope`)).status).toBe(404);
     expect((await fetch(`${base}/api/handoff/nope`, { method: "POST" })).status).toBe(404);

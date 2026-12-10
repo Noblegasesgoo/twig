@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
-import { FEATURE_STATUSES, TASK_TYPES } from "../domain/types.js";
+import { FEATURE_STATUSES, TASK_TYPES, type Project } from "../domain/types.js";
 import { SpecService } from "../services/specService.js";
 import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
@@ -184,40 +184,61 @@ export function createMcpServer(repos: Repositories): Server {
           },
         },
       },
+      {
+        name: "upgrade_spec",
+        description: "规范升级助手（模板先行批量落地）：以 templates/spec 当前内置模板为新版本——版本号递增写入 spec_versions、物化覆盖仓库规范文件、自动追加含段落/条目级 diff 摘要的决策记录（features/规范升级/决策记录.md）。模板与项目当前版本一致时不产生任何写入并返回「已是最新」（幂等）。all=true 时对所有已登记项目批量执行，逐项目独立成败、汇总报告。",
+        inputSchema: {
+          type: "object",
+          properties: {
+            root: { type: "string" },
+            all: { type: "boolean", description: "对所有已登记项目执行批量升级（与 root 互斥，优先 all）" },
+            to_version: { type: "string", description: "显式指定新版本号（默认按当前版本递增修订号，如 1.0.1-twig → 1.0.2）" },
+          },
+        },
+      },
     ],
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const args = (req.params.arguments ?? {}) as Record<string, any>;
     try {
-      const { project } = resolver.resolve(args.root);
-      const features = new FeatureService(repos, project);
+      // 懒解析：upgrade_spec 的 all=true 是跨项目批量操作，不依赖 root（MCP 进程 cwd 未必已登记）
+      let resolved: Project | null = null;
+      const project = (): Project => (resolved ??= resolver.resolve(args.root).project);
+      const features = (): FeatureService => new FeatureService(repos, project());
       let result: unknown;
       switch (req.params.name) {
+        case "upgrade_spec": {
+          const spec = new SpecService(repos);
+          result = args.all
+            ? { results: spec.upgradeAll({ to: args.to_version }) }
+            : spec.upgrade(project(), { to: args.to_version });
+          break;
+        }
         case "get_spec":
-          result = new SpecService(repos).getSpec(project);
+          result = new SpecService(repos).getSpec(project());
           break;
         case "list_features":
-          result = features.listFeatures();
+          result = features().listFeatures();
           break;
         case "get_feature_state":
-          result = features.getState(args.feature_key);
+          result = features().getState(args.feature_key);
           break;
         case "append_session":
-          result = features.appendSession(args.feature_key, args.title ?? "", args.content ?? "", args.started_at ?? "", args.ended_at ?? null);
+          result = features().appendSession(args.feature_key, args.title ?? "", args.content ?? "", args.started_at ?? "", args.ended_at ?? null);
           break;
         case "record_decision":
-          result = features.appendDecision(args.feature_key, args.title ?? "", args.body ?? "");
+          result = features().appendDecision(args.feature_key, args.title ?? "", args.body ?? "");
           break;
         case "check_handoff":
-          result = new HandoffService(repos, project).check();
+          result = new HandoffService(repos, project()).check();
           break;
         case "update_feature_status":
-          result = features.updateStatus(args.feature_key, args.status ?? "", args.main_session, args.title);
+          result = features().updateStatus(args.feature_key, args.status ?? "", args.main_session, args.title);
           break;
         case "start_feature": {
           const dependsOn = Array.isArray(args.depends_on) ? (args.depends_on as string[]) : [];
-          result = new BranchService(repos, project).startFeature(
+          result = new BranchService(repos, project()).startFeature(
             args.feature_key,
             args.task_type ?? "",
             args.session_id ?? "",
@@ -228,23 +249,23 @@ export function createMcpServer(repos: Repositories): Server {
           break;
         }
         case "sync_files":
-          result = new SyncService(repos, project).scan();
+          result = new SyncService(repos, project()).scan();
           break;
         case "acquire_lock":
-          result = features.acquireLock(args.feature_key, args.session_id ?? "");
+          result = features().acquireLock(args.feature_key, args.session_id ?? "");
           break;
         case "release_lock": {
           // inputSchema 声明 boolean，但宽容接受字符串 "true"（部分客户端序列化为字符串）
           const force = args.force === true || args.force === "true";
           result = force
-            ? (features.forceReleaseLock(args.feature_key), { released: true, forced: true })
-            : { released: features.releaseLock(args.feature_key, args.session_id ?? ""), forced: false };
+            ? (features().forceReleaseLock(args.feature_key), { released: true, forced: true })
+            : { released: features().releaseLock(args.feature_key, args.session_id ?? ""), forced: false };
           break;
         }
         case "diff_spec": {
           const spec = new SpecService(repos);
-          const diff = spec.diffVersions(project, args.from_version, args.to_version);
-          result = { versions: spec.listVersions(project).map((v) => v.version), diff };
+          const diff = spec.diffVersions(project(), args.from_version, args.to_version);
+          result = { versions: spec.listVersions(project()).map((v) => v.version), diff };
           break;
         }
         default:

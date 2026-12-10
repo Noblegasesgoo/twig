@@ -10,7 +10,7 @@ import { SyncService } from "../services/syncService.js";
 import { ArchiveService } from "../services/archiveService.js";
 
 /**
- * Web 可视化层：只读看板 + 两个动作接口（自检/同步）。
+ * Web 可视化层：只读看板 + 三个动作接口（自检/同步/规范升级）。
  * 与 mcp 层平级的协议层，业务全部复用 service 层；只绑 127.0.0.1，零外部前端依赖。
  */
 
@@ -116,6 +116,19 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
         const p = repos.getProjectByName(decodeURIComponent(syncMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         json(res, 200, new SyncService(repos, p).scan());
+        return;
+      }
+
+      const upgradeMatch = url.pathname.match(/^\/api\/upgrade-spec\/(.+)$/);
+      if (route.startsWith("POST ") && upgradeMatch) {
+        const p = repos.getProjectByName(decodeURIComponent(upgradeMatch[1]));
+        if (!p) return json(res, 404, { error: "项目未找到" });
+        json(res, 200, new SpecService(repos).upgrade(p));
+        return;
+      }
+
+      if (route === "POST /api/upgrade-spec") {
+        json(res, 200, { results: new SpecService(repos).upgradeAll() });
         return;
       }
 

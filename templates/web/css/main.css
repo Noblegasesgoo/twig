@@ -180,6 +180,7 @@ tr.blocked td { background: rgba(248, 81, 73, 0.06); }
 .issues .err { color: var(--red); }
 .issues .wrn { color: var(--orange); }
 .issues .ok { color: var(--green); }
+.issues .dim { color: var(--faint); }
 .empty { padding: 40px 20px; text-align: center; color: var(--faint); }
 
 /* ---- 档案文件视图 ---- */

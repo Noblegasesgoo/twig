@@ -242,6 +242,40 @@ program
   });
 
 program
+  .command("upgrade-spec")
+  .description("规范升级助手：以当前内置模板为新版本——递增写入 spec_versions + 物化覆盖仓库规范文件 + 自动追加含 diff 摘要的决策记录；--all 批量升级全部已登记项目（等价 MCP upgrade_spec）")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .option("--all", "对所有已登记项目执行（逐项目独立成败，汇总报告）")
+  .option("--to <version>", "显式指定新版本号（默认按当前版本递增修订号，如 1.0.1-twig → 1.0.2）")
+  .action((opts) => {
+    const spec = new SpecService(repos);
+    if (opts.all) {
+      const results = spec.upgradeAll({ to: opts.to });
+      for (const r of results) {
+        if (!r.ok) console.log(`✗ ${r.name}：失败——${r.error}`);
+        else if (r.result!.upgraded) console.log(`✔ ${r.name}：v${r.result!.fromVersion} → v${r.result!.version}`);
+        else console.log(`✔ ${r.name}：已是最新（v${r.result!.version}）`);
+      }
+      const upgraded = results.filter((r) => r.ok && r.result!.upgraded).length;
+      const latest = results.filter((r) => r.ok && !r.result!.upgraded).length;
+      const failed = results.filter((r) => !r.ok).length;
+      console.log(`---- 汇总：${upgraded} 升级 / ${latest} 已最新 / ${failed} 失败`);
+      process.exit(failed > 0 ? 1 : 0);
+    }
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const r = spec.upgrade(project, { to: opts.to });
+    if (!r.upgraded) {
+      console.log(`✔ ${project.name}：已是最新（v${r.version}），未产生任何写入`);
+      return;
+    }
+    console.log(`✔ 规范已升级：${project.name} v${r.fromVersion} → v${r.version}`);
+    console.log(`  物化：${r.specPath}`);
+    console.log(`  决策记录：${r.decisionPath}（D-${r.decisionSeq}）`);
+    console.log("  变更摘要：");
+    console.log(r.summary);
+  });
+
+program
   .command("web")
   .description("启动 Web 可视化看板（默认 127.0.0.1:8577，只读 + 自检/同步两个动作）")
   .option("--port <port>", "端口号", "8577")

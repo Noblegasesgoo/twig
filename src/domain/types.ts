@@ -81,6 +81,33 @@ export interface SpecVersion {
   createdAt: string;
 }
 
+/** upgrade_spec 单项目升级结果 */
+export interface SpecUpgradeResult {
+  /** false = 模板与现行版本一致（已是最新），未产生任何写入 */
+  upgraded: boolean;
+  /** 人类可读状态：已升级 / 已是最新 */
+  status: string;
+  fromVersion: string;
+  /** 升级后的新版本号（upgraded=false 时为当前版本） */
+  version: string;
+  /** 物化的规范文件绝对路径（仅升级时） */
+  specPath?: string;
+  /** 自动追加的决策记录载体（仅升级时） */
+  decisionPath?: string;
+  decisionSeq?: number;
+  /** 段落/条目级变更摘要（仅升级时） */
+  summary?: string;
+}
+
+/** upgrade_spec 批量（--all）结果：逐项目独立成败，互不影响 */
+export interface SpecUpgradeProjectResult {
+  name: string;
+  rootPath: string;
+  ok: boolean;
+  error?: string;
+  result?: SpecUpgradeResult;
+}
+
 export type IssueLevel = "error" | "warn";
 
 export interface HandoffIssue {

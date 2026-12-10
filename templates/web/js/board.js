@@ -1,5 +1,5 @@
 /** 功能看板视图：项目卡片、功能表、交接自检、趋势图。 */
-import { fetchHandoffHistory, runHandoff, runSync } from "./api.js";
+import { fetchHandoffHistory, runHandoff, runSync, runUpgradeSpec } from "./api.js";
 import { STATUS_ORDER, cssId, esc, icon, statusCell } from "./ui.js";
 
 /** 渲染全部项目卡片，返回已登记的项目名列表。 */
@@ -57,6 +57,7 @@ function projectHtml(p) {
       <span class="actions">
         <button class="btn" data-action="check" data-project="${esc(p.name)}">${icon("shield")}运行交接自检</button>
         <button class="btn ghost" data-action="sync" data-project="${esc(p.name)}">${icon("sync")}反向同步基线</button>
+        <button class="btn ghost" data-action="upgrade-spec" data-project="${esc(p.name)}">${icon("refresh")}升级规范</button>
       </span>
     </div>
     <div class="chart" id="chart-${cssId(p.name)}"><div class="title">交接自检趋势<span class="stats">加载中…</span></div></div>
@@ -65,7 +66,7 @@ function projectHtml(p) {
   </section>`;
 }
 
-/** 事件委托：项目卡片上的自检/同步按钮（动态生成内容统一走这里） */
+/** 事件委托：项目卡片上的自检/同步/升级按钮（动态生成内容统一走这里） */
 export function bindBoardActions() {
   document.getElementById("main").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-action]");
@@ -73,6 +74,7 @@ export function bindBoardActions() {
     const { action, project } = btn.dataset;
     if (action === "check") runCheck(project);
     if (action === "sync") runSyncAction(project);
+    if (action === "upgrade-spec") runUpgradeSpecAction(project);
   });
 }
 
@@ -100,6 +102,28 @@ export async function runSyncAction(name) {
     el.innerHTML = `<span class="ok">已同步 ${r.scanned} 个档案文件（${r.changed} 更新基线 / ${r.unchanged} 无变化）</span>`;
   } catch (e) {
     el.textContent = "同步失败：" + e.message;
+  }
+}
+
+/** 规范升级：结果（版本跃迁 + 段落级变更摘要）展示在卡片问题区，已是最新时不产生写入 */
+export async function runUpgradeSpecAction(name) {
+  const el = document.getElementById("issues-" + cssId(name));
+  el.style.display = "block";
+  el.textContent = "升级中…";
+  try {
+    const r = await runUpgradeSpec(name);
+    if (!r.upgraded) {
+      el.innerHTML = `<span class="ok">已是最新（v${esc(r.version)}），未产生任何写入</span>`;
+      return;
+    }
+    const lines = [
+      `<span class="ok">规范已升级：v${esc(r.fromVersion)} → v${esc(r.version)}</span>`,
+      `<span class="dim">决策记录：${esc(r.decisionPath)}（D-${r.decisionSeq}）</span>`,
+    ];
+    for (const l of (r.summary ?? "").split("\n")) lines.push(`<span class="dim">${esc(l)}</span>`);
+    el.innerHTML = lines.join("\n");
+  } catch (e) {
+    el.textContent = "升级失败：" + e.message;
   }
 }
 

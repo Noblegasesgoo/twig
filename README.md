@@ -37,7 +37,7 @@ node ~/projects/twig/dist/cli.js check --root .
 
 ## 界面
 
-**功能看板**（`twig web`，默认 <http://127.0.0.1:8577>）：全部项目一屏总览——功能状态、临时分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检与反向同步、按项目过滤、亮/暗双主题切换（localStorage 持久化，`?theme=light|dark` 可深链指定）、30 秒自动刷新。
+**功能看板**（`twig web`，默认 <http://127.0.0.1:8577>）：全部项目一屏总览——功能状态、临时分支与主处理锁、依赖阻塞、未勾验收项、交接自检趋势图（绿=通过/红=失败）、一键运行自检/反向同步/规范升级、按项目过滤、亮/暗双主题切换（localStorage 持久化，`?theme=light|dark` 可深链指定）、30 秒自动刷新。
 
 ![功能看板（暗色）](docs/images/dashboard-board.png)
 
@@ -108,7 +108,8 @@ npm run dist:mac       # 打包出未签名的 twig.app（release/）
 | `lock acquire\|release --key <k> --session <S-xxx>` | 主处理锁；持有者失联时 `release --force`（须事后在会话记录说明理由） |
 | `sync --root <path>` | 反向同步：重建档案哈希基线（check 的漂移检测以此为依据） |
 | `diff-spec --root <path> [--from v1] [--to v2]` | 规范版本行级 diff（不传版本则最早 vs 最新） |
-| `web [--port 8577] [--host 127.0.0.1]` | Web 看板（只读 + 自检/同步两个动作） |
+| `upgrade-spec --root <path> [--all] [--to v]` | 规范升级助手：内置模板新版本递增写入 spec_versions + 物化覆盖仓库规范文件 + 自动追加含 diff 摘要的决策记录；模板未变时零写入返回「已是最新」；`--all` 批量升级全部已登记项目（逐项目独立成败，汇总报告） |
+| `web [--port 8577] [--host 127.0.0.1]` | Web 看板（只读 + 自检/同步/升级规范三个动作） |
 | `serve` | stdio MCP Server（默认命令） |
 
 ## MCP 客户端注册
@@ -135,7 +136,7 @@ Claude Code：`.mcp.json`
 }
 ```
 
-## Agent 可用工具（12 个）
+## Agent 可用工具（13 个）
 
 | 工具 | 说明 | 规范对应 |
 | --- | --- | --- |
@@ -149,6 +150,7 @@ Claude Code：`.mcp.json`
 | `sync_files` | 反向同步：人工直接改过档案文件后重建哈希基线 | 防双事实源漂移 |
 | `acquire_lock` / `release_lock` | 功能主处理锁：同一功能同一时刻仅一个 Session，`force` 兜底 | 多 Session 并发 |
 | `diff_spec` | 规范任意两版本的行级 diff | 规范升级评估 |
+| `upgrade_spec` | 规范升级助手（模板先行批量落地）：内置模板新版本递增入库 + 物化覆盖仓库规范 + 自动追加含段落/条目级 diff 摘要的决策记录；模板未变时幂等返回「已是最新」；`all=true` 批量升级全部已登记项目 | 规范升级 |
 
 > **提交权归开发者**：twig 与 Agent 全程只执行 `git add`（暂存），**绝不执行 `git commit` / `push` / 合并**——提交描述由开发者本人编写，这是设计约束而非临时约定。
 
@@ -189,21 +191,21 @@ Claude Code：`.mcp.json`
 assets/
 └── logo.svg                 # twig 品牌图标（树枝 + 新芽；build/icon.icns 由它生成）
 src/
-├── index.ts / cli.ts        # MCP stdio 入口 / CLI（commander，13 个子命令，默认 serve）
+├── index.ts / cli.ts        # MCP stdio 入口 / CLI（commander，14 个子命令，默认 serve）
 ├── domain/types.ts          # 纯类型 + 任务类型/六件套清单常量
 ├── storage/
 │   ├── db.ts                # better-sqlite3 打开 + 迁移（user_version 递增，v1→v3；twigHome/旧库迁移）
 │   └── repositories.ts      # 全部 SQL（projects/features/sessions/decisions/spec_versions/handoff_runs/file_sync/session_locks）
 ├── services/
 │   ├── projectResolver.ts   # cwd/参数 → 项目（最长根路径前缀匹配；.twig.json 解析与旧名兼容）
-│   ├── specService.ts       # 规范模板播种/版本化/占位符渲染/LCS 行级 diff
+│   ├── specService.ts       # 规范模板播种/版本化/占位符渲染/LCS 行级 diff/upgrade_spec 升级助手
 │   ├── archiveService.ts    # 六件套初始化、追加写穿透、开发索引维护、git add 尽力而为
 │   ├── branchService.ts     # 新需求临时分支 <源分支>-<key>、源分支/ref 校验、依赖排队
 │   ├── featureService.ts    # 功能状态聚合 + 写入穿透编排 + Session 锁
 │   ├── syncService.ts       # 反向同步基线（sha1）与漂移检测
 │   └── handoffService.ts    # 交接自检（error 硬检查 / warn 启发式 / drift 漂移）
-├── mcp/server.ts            # MCP 协议层（低层 Server API，12 个工具注册）
-└── web/server.ts            # 看板 HTTP 层（只读 API + 自检/同步 + 档案文件读写，路径穿越防护）
+├── mcp/server.ts            # MCP 协议层（低层 Server API，13 个工具注册）
+└── web/server.ts            # 看板 HTTP 层（只读 API + 自检/同步/升级规范 + 档案文件读写，路径穿越防护）
 templates/
 ├── spec/通用开发工作流规范.md   # 通用化规范模板（{{archive_root}} 占位符）
 ├── archive/*.md             # 六件套模板（{{feature_key}}/{{feature_name}} 占位符）
@@ -219,14 +221,14 @@ templates/
         └── theme.js         # 亮/暗主题切换与持久化
 desktop/main.cjs             # Electron 壳（生命周期管理，ELECTRON_RUN_AS_NODE 跑 CLI）
 scripts/twig-cli             # 桌面端内置 CLI 包装脚本（无需系统 Node）
-tests/                       # vitest：repositories + handoff/穿透 + sync/lock/diff + branch + web API + CLI 兼容回退
+tests/                       # vitest：repositories + handoff/穿透 + sync/lock/diff + branch + web API + CLI 兼容回退 + upgrade-spec 升级助手
 ```
 
 ## 迭代指南
 
 - **加一个检查项**：改 `handoffService.ts`（error 还是 warn 先想清楚），`tests/handoff.test.ts` 补一个场景。
 - **加一个 MCP 工具**：service 加方法 → `mcp/server.ts` 的 tools 列表和 switch 各加一处；CLI 等价命令在 `cli.ts` 加一个 command；看板需要的话 `web/server.ts` 加一个路由、`templates/web/js/api.js` 加封装。
-- **改规范内容**：只改 `templates/spec/通用开发工作流规范.md`；存量项目的规范版本在库中保留历史，可用 `diff_spec` / `diff-spec` 做版本对比。
+- **改规范内容**：只改 `templates/spec/通用开发工作流规范.md`；存量项目用 `upgrade-spec --all` / `upgrade_spec(all=true)` 批量升级（自动版本递增 + 物化 + diff 摘要决策记录）；版本对比用 `diff_spec` / `diff-spec`。
 - **模板占位符**：`{{archive_root}}`、`{{feature_key}}`、`{{feature_name}}`，在 `specService.render` 统一渲染。
 
 ## 路线图与功能建议
@@ -239,6 +241,7 @@ tests/                       # vitest：repositories + handoff/穿透 + sync/loc
 - [x] Web 看板与桌面应用（状态总览/自检趋势图/档案文件编辑；Electron 壳 + Release 分发）
 - [x] 新需求分支规则（`start_feature --base`：源分支确认 + `<源分支>-<key>` 临时分支 + 依赖排队）
 - [x] 品牌更名 devguard → twig（命令/环境变量/配置文件/桌面端全链路更名 + 旧名兼容回退）
+- [x] 规范升级助手（`upgrade_spec` / `twig upgrade-spec`：模板新版本递增入库 + 物化仓库 + 自动附 diff 摘要的决策记录，支持 `--all` 多项目批量、幂等「已是最新」）
 
 功能建议（按价值/成本排序，供逐条取舍）：
 
@@ -249,7 +252,6 @@ tests/                       # vitest：repositories + handoff/穿透 + sync/loc
 5. **锁心跳与僵尸锁提示**：`session_locks` 只有 acquired_at、无超时。`check`/`status` 时对持有超过 N 小时的锁给 warn（持有者失联提示 force_release 并留痕），不改表结构、纯查询层即可。
 6. **换机状态重建**：换机后 `status` 看不到功能状态（故障速查已列）。`init` 时扫描 `features/` 目录与开发索引（`listFeatureKeysOnDisk`/`indexStatus` 解析逻辑现成）回写 db 元数据，实现「init 即恢复全局队列」。
 7. **git hook 自动反向同步**：post-commit 钩子调 `twig sync`，消除「人工改过档案忘记 sync → 误报漂移」的常见噪声。
-8. **规范升级助手**：`upgrade_spec` 工具：新模板版本写入 `spec_versions` + 物化到仓库 + 自动附 `diff_spec` 摘要进决策记录。让「模板先行」原则在多项目间批量落地。
 
 ## 开发
 
