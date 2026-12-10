@@ -85,7 +85,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 <a name="how-it-works"></a>
 ## 🌳 How it works
 
-- **Four entries, one service**: CLI (16 commands; the default `serve` is the stdio MCP server), MCP Server (15 tools — register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
+- **Four entries, one service**: CLI (17 commands; the default `serve` is the stdio MCP server), MCP Server (15 tools — register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
 - **Single-file SQLite storage**: project registry, feature/session/decision index, spec versions, sync baselines, locks, and self-check history all live in `~/.twig/twig.db` (WAL); per-project path mapping lives in each repo's `.twig.json` (travels with Git).
 - **Write-through to the six-piece archive**: feature contract, current progress, requirements & design, decision log, session log, acceptance checklist — every write lands in both SQLite and repo Markdown files (append-only, history is never rewritten). Repo files are authoritative; the database provides versioning, indexing, and validation.
 - **Templates first**: spec and archive wording comes from `templates/`; spec upgrades are materialized in batch via `twig upgrade-spec --all` — never hand-edit generated artifacts.
@@ -113,6 +113,8 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Batch-upgrade the spec across projects | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
 | Quality evidence (quality commands recorded and shown in self-checks and trends) | `twig run-quality` / MCP `run_quality` |
 | Acceptance checklist (check/append writes through to the file) | `twig update-checklist` / MCP `update_checklist` |
+| Auto reverse-sync after commit (post-commit hook runs `twig sync`, eliminating false drift alarms from forgotten syncs) | `twig hook install` (remove with `twig hook uninstall`; `twig init --hook` installs during onboarding) |
+| CI merge gate (`twig check` on PR / main push, blocks on non-zero exit) | `.github/workflows/twig-check.yml` (ships with this repo; copy it into any onboarded project) |
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Back up = copy the whole `~/.twig/` directory; on the new machine, clone your repos (`.twig.json` travels with them) and re-run `twig init` to rebuild the feature queue automatically |
 
@@ -123,7 +125,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 git clone https://github.com/Noblegasesgoo/twig && cd twig
 npm install
 npm run typecheck    # tsc --noEmit
-npm test             # vitest, 154 tests
+npm test             # vitest, 194 tests
 npm run build        # tsc -> dist/
 npm run dev -- status   # run the CLI via tsx
 ```
@@ -145,11 +147,8 @@ Done:
 - [x] Structured acceptance checklist write-back (check/append writes through to the file)
 - [x] Machine migration rebuild (`init` rescans `features/` and the dev index into the db)
 - [x] Rebrand devguard → twig (full-chain backward compatibility)
-
-Feature ideas (ranked by value/cost):
-
-1. **CI merge gate**: run `npx twig check --root .` in a workflow and block merges on exit 1 — turning "agents self-check voluntarily" into a hard pre-merge constraint, at the cost of one workflow file.
-2. **git hook auto reverse-sync**: call `twig sync` from a post-commit hook to eliminate the common "edited the archive, forgot to sync → false drift alarm" noise.
+- [x] CI merge gate (`.github/workflows/twig-check.yml`: `init` + `twig check` on PR / main push, blocks on non-zero exit)
+- [x] git hook auto reverse-sync (`twig hook install`: post-commit runs `twig sync`; `init --hook` optionally installs during onboarding)
 
 ---
 
