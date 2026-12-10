@@ -2,10 +2,11 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { execFileSync } from "node:child_process";
 import { join, relative, resolve } from "node:path";
 import { SIX_FILES, type Project, type SixFile, assertFeatureKey } from "../domain/types.js";
+import { archiveBase, archiveDir, specFilePath } from "./archivePaths.js";
 import { loadTemplate, render } from "./specService.js";
 
 /**
- * 档案服务：仓库内的六件套文件是交接权威载体；
+ * 档案服务：档案 .md 文件是交接权威载体（默认随仓库走，也可由 twig 集中托管，见 archivePaths）；
  * 本服务负责"从模板初始化"和"写入穿透"（写文件 + 留 db 记录由调用方完成）。
  */
 export class ArchiveService {
@@ -15,8 +16,13 @@ export class ArchiveService {
     return this.project.rootPath;
   }
 
+  /** 档案根（绝对路径）：project 模式 = 仓库根；twig 模式 = ~/.twig/archives/<id>-<slug>。 */
+  get baseDir(): string {
+    return archiveBase(this.project);
+  }
+
   get archiveDir(): string {
-    return join(this.root, this.project.archiveRoot);
+    return archiveDir(this.project);
   }
 
   get featuresDir(): string {
@@ -28,7 +34,7 @@ export class ArchiveService {
   }
 
   get specPath(): string {
-    return join(this.root, this.project.specFile);
+    return specFilePath(this.project);
   }
 
   featureDir(key: string): string {
@@ -73,7 +79,7 @@ export class ArchiveService {
     );
   }
 
-  /** 列出 archiveRoot 下全部 .md（相对仓库根路径，排序）。供看板文件浏览器与同步共用。 */
+  /** 列出 archiveRoot 下全部 .md（相对档案根路径，排序）。供看板文件浏览器与同步共用。 */
   listArchiveFiles(): string[] {
     const out: string[] = [];
     const walk = (d: string) => {
@@ -81,7 +87,7 @@ export class ArchiveService {
       for (const name of readdirSync(d)) {
         const p = join(d, name);
         if (statSync(p).isDirectory()) walk(p);
-        else if (name.endsWith(".md")) out.push(relative(this.root, p));
+        else if (name.endsWith(".md")) out.push(relative(this.baseDir, p));
       }
     };
     walk(this.archiveDir);
@@ -98,8 +104,7 @@ export class ArchiveService {
   /** 原子写入档案文件（tmp + rename），返回绝对路径；非法路径抛错。 */
   writeArchiveFile(rel: string, content: string): string {
     const abs = this.resolveSafe(rel);
-    if (!abs) throw new Error(`非法路径（只允许 ${this.project.archiveRoot} 内的 .md 文件）：${rel}`);
-    if (Buffer.byteLength(content, "utf8") > 1024 * 1024) throw new Error("文件超过 1MB，拒绝写入");
+    if (!abs) throw new Error(`非法路径（只允许 ${this.project.archiveRoot} 内的 .md 文件）：${rel}`);    if (Buffer.byteLength(content, "utf8") > 1024 * 1024) throw new Error("文件超过 1MB，拒绝写入");
     const tmp = `${abs}.twig-tmp`;
     writeFileSync(tmp, content, "utf8");
     renameSync(tmp, abs);
@@ -109,7 +114,7 @@ export class ArchiveService {
 
   /** 路径安全解析：必须位于 archiveDir 内且为 .md。 */
   private resolveSafe(rel: string): string | null {
-    const abs = resolve(this.root, rel);
+    const abs = resolve(this.baseDir, rel);
     const rootWithSep = this.archiveDir.endsWith("/") ? this.archiveDir : this.archiveDir + "/";
     if (!abs.startsWith(rootWithSep)) return null;
     if (!abs.endsWith(".md")) return null;
@@ -232,8 +237,10 @@ export class ArchiveService {
     return m ? (m[1] as "S" | "M" | "L") : null;
   }
 
-  /** 尽力把文件加入 Git 暂存区；非 Git 仓库或失败时静默跳过（由 handoff 检查报告）。 */
+  /** 尽力把文件加入 Git 暂存区；非 Git 仓库或失败时静默跳过（由 handoff 检查报告）。
+   *  twig 托管模式下档案在仓库之外，无暂存语义，直接跳过。 */
   gitAdd(paths: string[]): void {
+    if (this.project.archiveLocation === "twig") return;
     try {
       const rels = paths.map((p) => relative(this.root, p)).filter((r) => !r.startsWith(".."));
       if (rels.length === 0) return;
@@ -243,8 +250,10 @@ export class ArchiveService {
     }
   }
 
-  /** 返回档案目录内 .md 未暂存改动的列表（git status --porcelain 简析）。 */
+  /** 返回档案目录内 .md 未暂存改动的列表（git status --porcelain 简析）。
+   *  twig 托管模式下档案不进仓库，无暂存状态可言，恒为空。 */
   unstagedMarkdown(): string[] {
+    if (this.project.archiveLocation === "twig") return [];
     try {
       const out = execFileSync(
         "git",

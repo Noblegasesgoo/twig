@@ -14,7 +14,7 @@ twig（树枝）是一个**本地开发约束框架**：项目是一根树枝，
 
 **数据全在本地。** 所有状态只存开发者本机的 SQLite 单文件（`~/.twig/twig.db`），不依赖任何外部服务；服务挂了 Agent 直接读仓库档案，恢复后补登记——twig 是增强，不是硬依赖。
 
-**档案留在仓库。** 每个功能的过程档案（六件套 Markdown）随 Git 走，仓库文件是唯一共享记忆；新 Agent、新机器、新 Session 接力时不再依赖聊天上下文。
+**档案留在仓库（默认）。** 每个功能的过程档案（六件套 Markdown）随 Git 走，仓库文件是唯一共享记忆；新 Agent、新机器、新 Session 接力时不再依赖聊天上下文。项目也可以选择把档案交给 twig 集中托管（`twig init --archive-location twig`，存 `~/.twig/archives/`、不进仓库），两种形态同一套目录结构与命令。
 
 **提交权归开发者。** twig 与 Agent 全程只执行 `git add`，绝不 commit / push / 合并——提交描述由开发者本人编写，这是设计约束而非临时约定。
 
@@ -84,7 +84,7 @@ args = ["/path/to/twig/dist/index.js"]
 
 - **四个入口，同一套服务**：CLI（16 个命令，默认 `serve` 即 stdio MCP Server）、MCP Server（15 个工具，Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
 - **SQLite 单文件存储**：项目登记、功能/会话/决策索引、规范版本、同步基线、锁、自检历史全部在 `~/.twig/twig.db`（WAL）；项目路径映射在各仓库的 `.twig.json`（随 Git 走）。
-- **档案六件套写入穿透**：功能契约、当前进度、需求与方案、决策记录、会话记录、验收清单——任何写操作同时落 SQLite 与仓库 Markdown 文件（追加写，不改历史），仓库文件是权威，库做版本化、索引与校验。
+- **档案六件套写入穿透**：功能契约、当前进度、需求与方案、决策记录、会话记录、验收清单——任何写操作同时落 SQLite 与 Markdown 文件（追加写，不改历史），文件是权威，库做版本化、索引与校验；文件载体默认在仓库内（随 Git 走），也可选 twig 托管集中存放于 `~/.twig/archives/`（`.twig.json` 的 `archiveLocation` 或 `twig init --archive-location twig`，切换时旧档案自动复制、已有文件不覆盖）。
 - **模板先行**：规范与六件套措辞统一来自 `templates/`，规范升级走 `twig upgrade-spec --all` 批量物化，不手工改生成产物。
 
 ![功能看板（暗色）](docs/images/dashboard-board.png)
@@ -110,8 +110,9 @@ args = ["/path/to/twig/dist/index.js"]
 | 多项目批量升级规范 | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
 | 质量证据（质量命令执行入库，进自检与看板趋势） | `twig run-quality` / MCP `run_quality` |
 | 验收清单（勾选 / 追加穿透写清单文件） | `twig update-checklist` / MCP `update_checklist` |
+| 档案存储位置（仓库内 ↔ twig 集中托管） | `twig init --archive-location twig`（或 `.twig.json` 加 `"archiveLocation": "twig"`；切换时旧档案自动复制、已有文件不覆盖） |
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
-| 换机迁移 | 备份 = 拷贝 `~/.twig/` 整个目录；新机器克隆各仓库（`.twig.json` 随仓库走）后重跑 `twig init` 即自动重建功能队列 |
+| 换机迁移 | 备份 = 拷贝 `~/.twig/` 整个目录；新机器克隆各仓库（`.twig.json` 随仓库走）后重跑 `twig init` 即自动重建功能队列（twig 托管的档案在 `~/.twig/archives/` 内，随备份一并迁移） |
 
 <a name="development"></a>
 ## 🛠️ 开发

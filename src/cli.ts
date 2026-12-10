@@ -17,6 +17,8 @@ import { formatHeldAge } from "./services/featureService.js";
 import { startMcpServer } from "./mcp/server.js";
 import { packageVersion } from "./version.js";
 import type { ProjectFile, QualityRunReport } from "./domain/types.js";
+import { assertArchiveLocation } from "./domain/types.js";
+import { archiveBaseFor, archiveDirFor, copyMissingArchiveFiles } from "./services/archivePaths.js";
 
 const db = openDb();
 const repos = new Repositories(db);
@@ -38,7 +40,7 @@ function formatQualityReport(report: QualityRunReport): string {
   return ["质量命令执行：", ...lines].join("\n");
 }
 
-function writeAgentsEntry(root: string, archiveRoot: string, dgPath: string): string {
+function writeAgentsEntry(root: string, archiveDir: string, dgPath: string): string {
   const target = join(root, "AGENTS.md");
   const entry = [
     "",
@@ -49,7 +51,7 @@ function writeAgentsEntry(root: string, archiveRoot: string, dgPath: string): st
     `开始任何修改前：执行 twig 的 get-spec 与 status 读取规范和全局开发队列；新需求先与开发者确认源分支，再跑 start-feature --base <源分支> 拉临时分支（<源分支>-<key>）并获得主处理锁再写代码；有依赖的任务传 depends-on，依赖未「已完成」自动排队，等开发者合并后再拉新分支开工。`,
     `交接前：append-session 记录会话、check 自检、显式 git add。规范全文与接入规程见 twig 仓库 docs/AGENT-ONBOARDING.md。`,
     `**git commit / push / 合并永远由开发者本人执行**——Agent 与 twig 只维护暂存区，不提交。`,
-    `服务不可用时降级：直接阅读 ${archiveRoot}/ 下文件并按规范执行，恢复后补登记。`,
+    `服务不可用时降级：直接阅读 ${archiveDir}/ 下文件并按规范执行，恢复后补登记。`,
     "",
   ].join("\n");
   const existing = existsSync(target) ? readFileSync(target, "utf8") : "# AGENTS.md\n";
@@ -68,6 +70,7 @@ program
   .option("--name <name>", "项目名（默认取目录名）")
   .option("--archive-root <path>", "档案根目录（相对仓库根）", "doc/development")
   .option("--spec-file <path>", "规范文件（相对仓库根）")
+  .option("--archive-location <location>", "档案存储位置：project=随仓库走（默认）/ twig=集中托管在 ~/.twig/archives/")
   .option("--no-agents-md", "不修改 AGENTS.md")
   .action((opts) => {
     const root = resolve(opts.root);
@@ -75,8 +78,6 @@ program
     const archiveRoot = opts.archiveRoot;
     const specFile = opts.specFile ?? `${archiveRoot}/通用开发工作流规范.md`;
     const name = opts.name ?? basename(root);
-    const file: ProjectFile = { name, archiveRoot, specFile };
-    const project = new ProjectResolver(repos).register(root, file);
 
     // 旧配置文件迁移：.devguard.json → .twig.json（存在 .twig.json 时不动作）
     const configPath = join(root, ".twig.json");
@@ -86,19 +87,35 @@ program
       renameSync(legacyConfig, configPath);
       migrated = true;
     }
+    // 既有配置整体保留（质量命令等自定义字段不丢）；存储位置未显式指定时沿用既有值
+    const existing: Partial<ProjectFile> = existsSync(configPath)
+      ? (JSON.parse(readFileSync(configPath, "utf8")) as Partial<ProjectFile>)
+      : {};
+    const archiveLocation = assertArchiveLocation(opts.archiveLocation ?? existing.archiveLocation ?? "project");
+    const file: ProjectFile = { ...existing, name, archiveRoot, specFile, archiveLocation };
+    const project = new ProjectResolver(repos).register(root, file);
     writeFileSync(configPath, JSON.stringify(file, null, 2) + "\n");
 
-    // 播种规范并物化到仓库
+    // 存储位置切换迁移：旧位置的档案 .md 复制到新位置（目标已有文件一律保留，旧位置文件不动）
+    const archive = new ArchiveService(project);
+    const prevLocation = archiveLocation === "twig" ? "project" : "twig";
+    let copied = copyMissingArchiveFiles(archiveDirFor(project, prevLocation), archiveDirFor(project, archiveLocation));
+    const legacySpec = join(archiveBaseFor(project, prevLocation), specFile);
+    if (!existsSync(archive.specPath) && existsSync(legacySpec)) {
+      mkdirSync(dirname(archive.specPath), { recursive: true });
+      writeFileSync(archive.specPath, readFileSync(legacySpec));
+      copied++;
+    }
+
+    // 播种规范并物化到档案载体（project 模式 = 仓库文件；twig 模式 = ~/.twig/archives/ 下文件）
     const spec = new SpecService(repos);
     const version = spec.seedFor(project);
-    const specPath = join(root, specFile);
-    if (!existsSync(specPath)) {
-      mkdirSync(dirname(specPath), { recursive: true });
-      writeFileSync(specPath, spec.getSpec(project).content);
+    if (!existsSync(archive.specPath)) {
+      mkdirSync(dirname(archive.specPath), { recursive: true });
+      writeFileSync(archive.specPath, spec.getSpec(project).content);
     }
-    const archive = new ArchiveService(project);
     archive.ensureIndex();
-    archive.gitAdd([join(root, specFile), archive.indexFile]);
+    archive.gitAdd([archive.specPath, archive.indexFile]);
 
     // 换机状态重建：db 无记录的功能 key 从 features/ 目录与开发索引回写（db 为准，幂等）
     const rebuild = new FeatureService(repos, project).rebuildFromArchive();
@@ -114,10 +131,14 @@ program
 
     let agentsMd = "（跳过 --no-agents-md）";
     const dgPath = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
-    if (opts.agentsMd) agentsMd = writeAgentsEntry(root, archiveRoot, dgPath);
+    if (opts.agentsMd) agentsMd = writeAgentsEntry(root, archive.baseDir, dgPath);
 
     console.log(`✔ 项目已登记：${name}（${root}）`);
-    console.log(`✔ 规范版本：${version} → ${specFile}`);
+    console.log(`✔ 规范版本：${version} → ${archive.specPath}`);
+    console.log(`✔ 档案位置：${archiveLocation === "twig" ? `twig 托管（${archiveDirFor(project, "twig")}）` : `随仓库（${archiveRoot}/）`}`);
+    if (copied > 0) {
+      console.log(`✔ 档案迁移：已从旧位置复制 ${copied} 个 .md（目标已有文件保留，旧位置文件未动，确认后可自行清理）`);
+    }
     console.log(`✔ 配置文件：.twig.json${migrated ? "（已从 .devguard.json 自动迁移）" : ""}`);
     console.log(`✔ Agent 入口：${agentsMd}`);
     console.log(`  提示：export TWIG_BIN=${dgPath} 可让任意项目的 Agent 按环境变量直接定位 twig`);
@@ -188,14 +209,18 @@ program
   .action(() => {
     const resolver = new ProjectResolver(repos);
     for (const p of repos.listProjects()) {
-      console.log(`\n■ ${p.name}（${p.rootPath}）档案：${p.archiveRoot}`);
+      let project = p;
       let staleLockHours: number | undefined;
       try {
-        staleLockHours = resolver.resolve(p.rootPath).file.staleLockHours;
+        const resolved = resolver.resolve(p.rootPath); // resolve 会把 .twig.json 手改的存储位置懒同步回库
+        project = resolved.project;
+        staleLockHours = resolved.file.staleLockHours;
       } catch {
         // 目录已删除/不可达的项目按默认阈值，status 整体不因此失败
       }
-      const features = new FeatureService(repos, p, staleLockHours).listFeatures();
+      const loc = project.archiveLocation === "twig" ? "（twig 托管）" : "";
+      console.log(`\n■ ${project.name}（${project.rootPath}）档案：${project.archiveRoot}${loc}`);
+      const features = new FeatureService(repos, project, staleLockHours).listFeatures();
       if (features.length === 0) console.log("  （无功能档案）");
       for (const f of features) {
         const stale = f.lock?.stale ? ` ⚠锁疑似僵尸（${f.lock.sessionId} 已持有 ${formatHeldAge(f.lock.heldMs)}，确认失联后 lock release --force）` : "";

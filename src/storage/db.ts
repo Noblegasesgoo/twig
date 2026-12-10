@@ -110,6 +110,10 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
   `,
+  // v5：档案存储位置（project=随仓库走（存量默认）；twig=集中托管在 ~/.twig/archives/）
+  `
+  ALTER TABLE projects ADD COLUMN archive_location TEXT NOT NULL DEFAULT 'project';
+  `,
 ];
 
 /** 首次启动时把旧版 ~/.devguard/devguard.db 整体拷贝到默认数据目录 ~/.twig/twig.db（旧文件保留不动）。
