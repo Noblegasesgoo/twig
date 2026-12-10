@@ -1,6 +1,6 @@
 {
   "name": "twig",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "树枝状的本地开发工作流框架：让项目里的 Agent 在框架上发芽生长；以 MCP 无缝接入任意开发 Agent，档案留在仓库，数据全部存在开发者本地",
   "type": "module",
   "license": "MIT",
@@ -28,16 +28,29 @@
       "!**/*.map",
       "!**/{test,tests,coverage,docs}/**"
     ],
-    "directories": { "output": "release" },
+    "directories": {
+      "output": "release"
+    },
     "extraResources": [
-      { "from": "scripts/twig-cli", "to": "twig-cli" }
+      {
+        "from": "scripts/twig-cli",
+        "to": "twig-cli"
+      }
     ],
     "asar": false,
     "npmRebuild": false,
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
-      "target": [{ "target": "zip", "arch": ["x64", "arm64"] }],
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
       "artifactName": "twig-${version}-${arch}-mac.zip"
     }
   },
