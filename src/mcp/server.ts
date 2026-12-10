@@ -174,14 +174,14 @@ export function createMcpServer(repos: Repositories): Server {
       },
       {
         name: "upgrade_spec",
-        description: "规范升级助手（模板先行批量落地）：以 templates/spec 当前内置模板为新版本——版本号递增写入 spec_versions、物化覆盖仓库规范文件、自动追加含段落/条目级 diff 摘要的决策记录（features/规范升级/决策记录.md 单文件，不建六件套、不进功能队列）。模板与项目当前版本一致时不产生任何写入并返回「已是最新」（幂等）。守卫：项目目录不存在则跳过不复活目录树；磁盘规范文件与库内当前版本不一致（本地有修改）时拒绝升级，需 force=true 显式覆盖（决策记录正文留痕）；to_version 必须大于当前版本。all=true 时对所有已登记项目批量执行，逐项目独立成败、汇总报告。",
+        description: "规范升级助手（模板先行批量落地）：以 templates/spec 当前内置模板为新版本——版本号递增写入 spec_versions、三方合并物化仓库规范文件（基线 v当前 × 本地文件 × 新模板：本地增量尽量保留、模板修正尽量落入，无法自动裁决的冲突在文件中用 <<<<<<< / >>>>>>> 标记显式标出并写入决策记录，绝不静默取舍）、自动追加含段落/条目级 diff 摘要的决策记录（features/规范升级/决策记录.md 单文件，不建六件套、不进功能队列）。模板与项目当前版本一致时不产生任何写入并返回「已是最新」（幂等）。守卫：项目目录不存在则跳过不复活目录树；force=true 放弃合并直接采用模板内容（覆盖本地修改/重建已删除文件，决策记录正文留痕）；to_version 必须大于当前版本；死文件不复活——规范文件曾被物化后删除时仅库内版本递增，不重建文件。all=true 时对所有已登记项目批量执行，逐项目独立成败、汇总报告。",
         inputSchema: {
           type: "object",
           properties: {
             root: { type: "string" },
             all: { type: "boolean", description: "对所有已登记项目执行批量升级（与 root 互斥，优先 all）" },
             to_version: { type: "string", description: "显式指定新版本号（必须大于当前版本；默认按当前版本递增修订号，如 1.0.1-twig → 1.0.2）" },
-            force: { type: "boolean", description: "规范文件存在本地修改时仍强制覆盖（决策记录正文会注明覆盖了本地修改）" },
+            force: { type: "boolean", description: "放弃三方合并，直接采用模板内容覆盖（本地修改被覆盖/已删除文件被重建，决策记录正文留痕）" },
           },
         },
       },

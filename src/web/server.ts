@@ -242,7 +242,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
         return;
       }
 
-      // 规范升级可选请求体：{ "force": true } 表示本地有修改仍强制覆盖（决策记录正文留痕）
+      // 规范升级可选请求体：{ "force": true } 表示放弃三方合并、直接采用模板内容覆盖（决策记录正文留痕）
       const upgradeForce = async (): Promise<boolean> => {
         const raw = await readBody(req);
         if (!raw.trim()) return false;

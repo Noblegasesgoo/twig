@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -75,18 +75,25 @@ describe("MCP upgrade_spec（规范升级助手）", () => {
     expect(tools.tools.some((t) => t.name === "upgrade_spec")).toBe(true);
   });
 
-  it("M4：本地有修改时拒绝升级，force=true 覆盖并在决策记录留痕", async () => {
+  it("M4 演进：本地有修改时三方合并保留增量，force=true 覆盖并在决策记录留痕", async () => {
     repos.saveSpec(project().id, "1.0.0", "# old\n");
-    writeFileSync(join(root, "doc/development/spec.md"), "# old\n\n本地增补\n");
-    const rejected = await client.callTool({ name: "upgrade_spec", arguments: { root } });
-    const rejectedText = (rejected.content as { type: string; text: string }[])[0].text;
-    expect(rejected.isError).toBe(true);
-    expect(rejectedText).toContain("本地修改");
+    const specPath = join(root, "doc/development/spec.md");
+    writeFileSync(specPath, "# old\n\n本地增补\n");
 
+    // 无 force：三方合并——本地增补保留、模板内容落入
+    const merged = (await callTool("upgrade_spec", { root })) as { upgraded: boolean; conflictCount: number };
+    expect(merged.upgraded).toBe(true);
+    expect(merged.conflictCount).toBe(0);
+    expect(readFileSync(specPath, "utf8")).toContain("本地增补");
+    expect(readFileSync(specPath, "utf8")).toContain("通用开发工作流规范");
+
+    // 本地再修改后 force=true：放弃合并覆盖，并在决策记录正文留痕
+    writeFileSync(specPath, `${readFileSync(specPath, "utf8")}\n本地二次增补\n`);
     const forced = (await callTool("upgrade_spec", { root, force: true })) as { upgraded: boolean; localEditsOverridden: boolean };
     expect(forced.upgraded).toBe(true);
     expect(forced.localEditsOverridden).toBe(true);
-    expect(repos.listDecisions(project().id, "规范升级")[0].body).toContain("--force 覆盖了对规范文件的本地修改");
+    expect(readFileSync(specPath, "utf8")).not.toContain("本地二次增补");
+    expect(repos.listDecisions(project().id, "规范升级").at(-1)!.body).toContain("--force 覆盖了对规范文件的本地修改");
   });
 
   it("L2：to_version 降级被拒（报错信息透传）", async () => {
