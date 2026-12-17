@@ -90,6 +90,7 @@ describe("HandoffService", () => {
     archive.initFeature("f3", "功能三");
     const checklist = join(archive.featureDir("f3"), "验收清单.md");
     writeFileSync(checklist, "- [x] 测试已执行（对数未完成）\n");
+    archive.gitAdd([checklist]); // 仅测试否定措辞，不引入未暂存修改
     const report = new HandoffService(repos, project()).check();
     expect(report.issues.filter((i) => i.check === "checklist-heuristic" && i.level === "warn").length).toBe(1);
     expect(report.ok).toBe(true); // warn 不阻断
@@ -207,6 +208,7 @@ describe("只读 CI 自检", () => {
     const status = () => execFileSync("git", ["-C", root, "status", "--porcelain"], { encoding: "utf8" });
     writeFileSync(spec, "changed");
     const before = status();
+    expect(before).toMatch(/^AM /m);
     const report = HandoffService.checkCheckout(root);
     expect(report.issues.map(i => i.check)).toEqual(expect.arrayContaining(["index-exists", "git-staged"]));
     expect(status()).toBe(before);

@@ -122,7 +122,8 @@ describe("CLI 僵尸锁提示", () => {
   });
 
   it(".twig.json staleLockHours 配置覆盖默认阈值", () => {
-    writeFileSync(join(root, ".twig.json"), JSON.stringify({ name: "demo", archiveRoot: "doc/development", specFile: "doc/development/spec.md", staleLockHours: 1 }));
+    const config = join(root, ".twig.json");
+    writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), staleLockHours: 1 }));
     runCli(["lock", "acquire", "--key", "z2", "--session", "S-1", "--root", root], home);
     const db = new Database(join(home, "twig.db"));
     const past = new Date(Date.now() - 2 * 3600 * 1000);
