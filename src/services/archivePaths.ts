@@ -1,5 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+import { createHash } from "node:crypto";
+import type { Repositories } from "../storage/repositories.js";
 import type { ArchiveLocation, Project } from "../domain/types.js";
 import { twigHome } from "../storage/db.js";
 
@@ -70,6 +72,65 @@ export function copyMissingArchiveFiles(fromDir: string, toDir: string): number 
   return copied;
 }
 
+/** 切换位置前先比较所有成对文件。只覆盖上次复制后未动的目标，冲突时整批停止。
+ * file_sync 会随日常编辑刷新，不能充当两份档案上次一致时的基线。 */
+export function migrateArchive(repos: Repositories, from: Project, to: Project): number {
+  const baseline = repos.archiveCopies(from.id);
+  const copies = new Map<string, string>();
+  const writes = new Map<string, string>();
+  const hash = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+  function checkPath(base: string, path: string) {
+    const parts = relative(base, path).split(sep);
+    if (lstatSync(base, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`拒绝迁移链接目录：${base}`);
+    let current = base;
+    for (const part of parts) {
+      current = join(current, part);
+      if (part === ".." || lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        throw new Error(`拒绝迁移越界或链接档案：${path}`);
+      }
+    }
+  }
+  function plan(src: string, dst: string) {
+    checkPath(archiveBase(from), src);
+    checkPath(archiveBase(to), dst);
+    if (!existsSync(src)) return;
+    const key = archiveRel(to, dst);
+    const source = hash(src);
+    if (existsSync(dst)) {
+      const target = hash(dst);
+      if (source === target) {
+        copies.set(key, source);
+        return;
+      }
+      if (source === baseline.get(key)) return; // 仅目标有新编辑，保留原共同基线
+      if (target !== baseline.get(key)) {
+        throw new Error(`档案迁移冲突：两侧均有修改或缺少共同基线，已保留两份，请人工合并后重试：${src} 与 ${dst}`);
+      }
+    }
+    writes.set(dst, src);
+    copies.set(key, source);
+  }
+  function visit(dir: string) {
+    checkPath(archiveBase(from), dir);
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) visit(path);
+      else if (entry.name.endsWith(".md") && path !== specFilePath(from)) {
+        plan(path, join(archiveDir(to), relative(archiveDir(from), path)));
+      }
+    }
+  }
+  visit(archiveDir(from));
+  plan(specFilePath(from), specFilePath(to));
+  for (const [dst, src] of writes) {
+    mkdirSync(dirname(dst), { recursive: true });
+    writeFileSync(dst, readFileSync(src));
+  }
+  repos.recordArchiveCopies(from.id, copies);
+  return writes.size;
+}
+
 /** 托管档案对齐结果：项目改名遗留的旧 slug 目录并入当前 slug 目录。 */
 export interface ArchiveReconcile {
   /** 被并入的遗留 slug 目录（绝对路径）。 */
@@ -101,6 +162,20 @@ export function reconcileManagedArchives(project: Project): ArchiveReconcile | n
   if (stale.length === 0) return null;
   const currentDir = join(archivesRoot, current);
   const result: ArchiveReconcile = { mergedFrom: [], moved: 0, leftBehind: 0 };
+  // 不区分大小写的卷中两个拼写可能指向同一目录，禁止递归并入自身。
+  if (existsSync(currentDir)) {
+    const target = statSync(currentDir);
+    const alias = stale.findIndex(name => {
+      const old = statSync(join(archivesRoot, name));
+      return old.dev === target.dev && old.ino === target.ino;
+    });
+    if (alias >= 0) {
+      const from = join(archivesRoot, stale.splice(alias, 1)[0]);
+      renameSync(from, currentDir);
+      result.mergedFrom.push(from);
+      if (!stale.length) return result;
+    }
+  }
   if (!existsSync(currentDir) && stale.length === 1) {
     const from = join(archivesRoot, stale[0]);
     renameSync(from, currentDir);

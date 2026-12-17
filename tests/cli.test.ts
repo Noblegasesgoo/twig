@@ -171,3 +171,14 @@ describe("devguard → twig 兼容回退", () => {
     expect(r.stderr).toContain(".devguard.json");
   });
 });
+
+it("--all 汇总未决冲突，不误报已最新", () => {
+  const file = join(root, "doc/development/通用开发工作流规范.md");
+  const marked = "<<<<<<< 本地\nx\n=======\ny\n>>>>>>> 模板\n";
+  writeFileSync(file, marked);
+  const r = runCli(["upgrade-spec", "--all"], home);
+  expect(r.stdout).toContain("待人工裁决");
+  expect(r.stdout).toContain("0 已最新");
+  expect(r.stdout).toContain("1 处冲突");
+  expect(readFileSync(file, "utf8")).toBe(marked);
+});

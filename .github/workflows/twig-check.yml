@@ -12,11 +12,6 @@ jobs:
   check:
     name: twig check 交接自检
     runs-on: ubuntu-latest
-    env:
-      # check 需要本地 SQLite 库（项目登记记录）。CI 上没有开发者机器的 ~/.twig，
-      # 用工作区内目录做隔离的 TWIG_HOME：先 init（幂等登记）再 check，
-      # 漂移检测在全新库中无基线、天然为空，门禁聚焦于档案结构本身。
-      TWIG_HOME: ${{ github.workspace }}/.twig-home
     steps:
       - uses: actions/checkout@v4
 
@@ -26,13 +21,10 @@ jobs:
           node-version: 22
           cache: npm
 
+      - run: echo "TWIG_HOME=$(mktemp -d "$RUNNER_TEMP/twig.XXXXXXXX")" >> "$GITHUB_ENV"
       - run: npm ci
+      - run: npm run typecheck
       - run: npm run build
-
-      # 用刚构建出的本地 dist 而非 npx 拉远端包：门禁必须检查「当前代码」构建出的 twig，
-      # 与本仓库自身演进（check 规则变化）保持同版本自洽，也避免引入网络/发布时序依赖。
-      - name: 登记项目到 CI 临时库（幂等）
-        run: node dist/cli.js init --root . --no-agents-md
-
-      - name: twig check（交接自检，exit 非 0 阻断合并）
-        run: node dist/cli.js check --root .
+      - name: twig check（只读检出档案，独立内存库）
+        run: node dist/ci.js
+      - run: npm test

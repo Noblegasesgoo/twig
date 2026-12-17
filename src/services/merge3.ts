@@ -86,6 +86,12 @@ export function merge3(
   incoming: string[],
   labels: { local: string; incoming: string },
 ): Merge3Result {
+  // split("\n") 后 CRLF 的回车仍在行尾，比较时剥离，输出沿用本地格式。
+  const crlf = local.some(line => line.endsWith("\r"));
+  const normalize = (line: string) => line.replace(/\r$/, "");
+  base = base.map(normalize);
+  local = local.map(normalize);
+  incoming = incoming.map(normalize);
   const lh = diffHunks(base, local);
   const rh = diffHunks(base, incoming);
   const out: string[] = [];
@@ -133,6 +139,8 @@ export function merge3(
       if (L && L.baseStart === i && R && R.baseStart === i) {
         if (L.baseEnd === i) {
           out.push(...L.lines);
+          if (R.baseEnd === i && L.lines.length === R.lines.length &&
+              L.lines.every((line, k) => line === R.lines[k])) ri++;
           li++;
         } else {
           out.push(...R.lines);
@@ -182,5 +190,6 @@ export function merge3(
     }
     i = e;
   }
-  return { lines: out, conflicts };
+  const lines = crlf ? out.map((line, k) => k + 1 < out.length ? line + "\r" : line) : out;
+  return { lines, conflicts };
 }

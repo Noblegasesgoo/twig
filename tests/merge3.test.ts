@@ -88,3 +88,14 @@ describe("merge3（三方行级合并）", () => {
     expect(r.lines.join("\n")).toBe("H\n模板首行\na\n本地尾行\n");
   });
 });
+
+it("CRLF 只影响输出格式；同点相同插入去重，不同插入并存", () => {
+  const base = ["A", "B", ""];
+  const local = ["A\r", "X\r", "B\r", "\r", ""];
+  const merged = merge3(base, local, ["A", "X", "B2", ""], LABELS);
+  expect(merged.conflicts).toHaveLength(0);
+  expect(merge3(base, ["A\r", "X\r", "B\r", ""], ["A", "X", "B", ""], LABELS).lines.join("\n"))
+    .toBe("A\r\nX\r\nB\r\n");
+  expect(merge3(base, ["A", "X", "B", ""], ["A", "Y", "B", ""], LABELS).lines)
+    .toEqual(["A", "X", "Y", "B", ""]);
+});

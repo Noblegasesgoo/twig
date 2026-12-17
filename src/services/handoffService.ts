@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { HandoffIssue, HandoffReport, Project } from "../domain/types.js";
-import { SIX_FILES, resolveStaleLockHours } from "../domain/types.js";
-import type { Repositories } from "../storage/repositories.js";
+import { assertArchiveLocation, SIX_FILES, resolveStaleLockHours } from "../domain/types.js";
+import { Repositories } from "../storage/repositories.js";
+import { openMemoryDb } from "../storage/db.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
 import { QualityService } from "./qualityService.js";
@@ -11,6 +12,25 @@ import { FeatureService, formatHeldAge } from "./featureService.js";
 /** 交接自检：对应通用规范 §11/§14.2。结构客观项为 error，启发式为 warn。 */
 export class HandoffService {
   private staleLockHours: number;
+
+  /** CI 只读检出内容。独立内存库只用于登记与交接报告，不执行 init、迁移或暂存。 */
+  static checkCheckout(root: string): HandoffReport {
+    const config = [".twig.json", ".devguard.json"].map(name => join(root, name)).find(path => existsSync(path));
+    const file = config ? JSON.parse(readFileSync(config, "utf8")) : {};
+    if (assertArchiveLocation(file.archiveLocation ?? "project") === "twig") {
+      throw new Error("CI 无法验证本机 twig 托管档案，请在持有档案的机器执行 twig check");
+    }
+    const db = openMemoryDb();
+    try {
+      const repos = new Repositories(db);
+      const archiveRoot = file.archiveRoot ?? "doc/development";
+      const project = repos.upsertProject(file.name ?? basename(root), root, archiveRoot,
+        file.specFile ?? join(archiveRoot, "通用开发工作流规范.md"));
+      return new HandoffService(repos, project, file.staleLockHours).check();
+    } finally {
+      db.close();
+    }
+  }
 
   constructor(
     private repos: Repositories,

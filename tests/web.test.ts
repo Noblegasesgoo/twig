@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
 import { FeatureService } from "../src/services/featureService.js";
@@ -415,4 +415,43 @@ describe("Web 看板僵尸锁标记", () => {
     const f = data.projects[0].features.find((x: { key: string }) => x.key === "feat-1h");
     expect(f.lock.stale).toBe(true); // 配置覆盖生效；若无覆盖应为 false
   });
+});
+
+it("手改存储位置后直接调用 Web 升级，不依赖概览预热", async () => {
+  const home = mkdtempSync(join(tmpdir(), "twig-web-home-"));
+  vi.stubEnv("TWIG_HOME", home);
+  try {
+    const p = repos.getProjectByRoot(realRoot)!;
+    repos.saveSpec(p.id, "1.0.0", "old\n");
+    mkdirSync(join(root, p.archiveRoot), { recursive: true });
+    writeFileSync(join(root, p.specFile), "old\n");
+    writeFileSync(join(root, ".twig.json"), JSON.stringify({ archiveLocation: "twig" }));
+    const result = await post("/api/upgrade-spec/web-demo", {});
+    expect(result.status).toBe(200);
+    expect(repos.getProjectByRoot(realRoot)?.archiveLocation).toBe("twig");
+    expect(readFileSync(join(root, p.specFile), "utf8")).toBe("old\n");
+    expect(readFileSync(join(home, "archives", "1-web-demo", p.specFile), "utf8")).toBe(repos.latestSpec(p.id)?.content);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it("Web 升级动作显示冲突与跳过物化", async () => {
+  const { runUpgradeSpecAction } = await import("../templates/web/js/board.js");
+  const element = { style: {}, textContent: "", innerHTML: "" };
+  vi.stubGlobal("document", { getElementById: () => element });
+  try {
+    for (const [fields, message] of [
+      [{ upgraded: true, conflictCount: 2 }, "2 处冲突"],
+      [{ upgraded: false, conflictCount: 1 }, "需人工裁决"],
+      [{ upgraded: true, deadFileSkipped: true }, "跳过物化"],
+    ] as const) {
+      vi.stubGlobal("fetch", async () => Response.json({ version: "1.0.2", decisionPath: "decision.md", ...fields }));
+      await runUpgradeSpecAction("web-demo");
+      expect(element.textContent).toContain(message);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -394,3 +394,57 @@ describe("upgrade_spec 版本号与摘要辅助", () => {
     expect(s).toContain("其余 4 行执行 twig diff-spec 查看");
   });
 });
+
+describe("干净模板基线", () => {
+  it("未决零写入，人工裁决后单项和批量重复执行不涨版，下次升级保留 CRLF 与裁决", () => {
+    const p = project();
+    const spec = new SpecService(repos);
+    repos.saveSpec(p.id, "2.0.0", "old\nanchor\nend\n");
+    writeFileSync(specFile(), "local\r\nanchor\r\nend\r\n");
+    const template = "new\nanchor\nend\n";
+    expect(spec.upgrade(p, { template }).conflictCount).toBe(1);
+    const snapshot = readFileSync(specFile(), "utf8");
+    expect(snapshot).toContain("<<<<<<<");
+    expect(repos.latestSpec(p.id)?.template).toBe(template);
+    const decision = readFileSync(decisionFile(), "utf8");
+    expect(spec.upgradeAll({ template })[0].result).toMatchObject({ upgraded: false, conflictCount: 1 });
+    expect(spec.upgrade(p, { template: template + "more\n" }).upgraded).toBe(false);
+    expect(readFileSync(specFile(), "utf8")).toBe(snapshot);
+    const resolved = "chosen\r\nanchor\r\nend\r\n";
+    writeFileSync(specFile(), resolved);
+    expect(spec.upgrade(p, { template }).upgraded).toBe(false);
+    expect(spec.upgradeAll({ template })[0].result?.upgraded).toBe(false);
+    expect(spec.getSpec(p).content).toBe(resolved);
+    expect(repos.latestSpec(p.id)?.version).toBe("2.0.1");
+    expect(repos.listDecisions(p.id, SPEC_UPGRADE_FEATURE_KEY)).toHaveLength(1);
+    expect(readFileSync(decisionFile(), "utf8")).toBe(decision);
+    expect(spec.upgrade(p, { template: template.replace("end", "later") }).conflictCount).toBe(0);
+    expect(readFileSync(specFile(), "utf8")).toBe("chosen\r\nanchor\r\nlater\r\n");
+    expect(repos.latestSpec(p.id)?.content).toBe(readFileSync(specFile(), "utf8"));
+  });
+
+  it("旧库冲突快照恢复模板侧，历史保持不变", () => {
+    const p = project();
+    const spec = new SpecService(repos);
+    const polluted = "<<<<<<< 本地修改（基于 v1.0.1）\nold\n=======\nnew\n>>>>>>> twig 模板 v1.0.2\nanchor\nmanual\n";
+    repos.saveSpec(p.id, "1.0.2", polluted);
+    writeFileSync(specFile(), "choice\nanchor\nmanual\n");
+    expect(spec.upgrade(p, { template: "new\nanchor\n" }).upgraded).toBe(false);
+    spec.upgrade(p, { template: "extra\nnew\nanchor\n" });
+    expect(readFileSync(specFile(), "utf8")).toBe("extra\nchoice\nanchor\nmanual\n");
+    expect(spec.getVersion(p, "1.0.2")).toBe(polluted);
+  });
+
+  it("不变模板仅 --force 恢复曾物化后删除的文件", () => {
+    const p = project();
+    const spec = new SpecService(repos);
+    const template = updatedTemplate();
+    spec.upgrade(p, { template });
+    rmSync(specFile());
+    expect(spec.upgrade(p, { template })).toMatchObject({ upgraded: false, deadFileSkipped: true });
+    expect(existsSync(specFile())).toBe(false);
+    expect(spec.upgrade(p, { template, force: true }).upgraded).toBe(true);
+    expect(readFileSync(specFile(), "utf8")).toBe(repos.latestSpec(p.id)?.content);
+    expect(readFileSync(decisionFile(), "utf8")).toContain("--force 重建");
+  });
+});

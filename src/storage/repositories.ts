@@ -1,6 +1,17 @@
 import type Database from "better-sqlite3";
 import type { ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
 
+// v6：历史物化快照保持不变，升级基线与位置切换时的共同副本独立保存。
+export const BASELINE_MIGRATION = `
+  ALTER TABLE spec_versions ADD COLUMN template_content TEXT;
+  CREATE TABLE archive_copies (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    PRIMARY KEY (project_id, path)
+  );
+`;
+
 /** 数据访问层：所有 SQL 集中在这里，服务层不直接写 SQL。 */
 export class Repositories {
   constructor(private db: Database.Database) {}
@@ -164,29 +175,43 @@ export class Repositories {
       .all(projectId, featureKey) as unknown as DecisionEntry[];
   }
 
+  archiveCopies(projectId: number): Map<string, string> {
+    const rows = this.db.prepare("SELECT path, hash FROM archive_copies WHERE project_id = ?")
+      .all(projectId) as { path: string; hash: string }[];
+    return new Map(rows.map(({ path, hash }) => [path, hash]));
+  }
+
+  recordArchiveCopies(projectId: number, copies: Map<string, string>): void {
+    const save = this.db.prepare(`INSERT INTO archive_copies (project_id, path, hash) VALUES (?, ?, ?)
+      ON CONFLICT(project_id, path) DO UPDATE SET hash = excluded.hash`);
+    this.db.transaction(() => {
+      for (const [path, hash] of copies) save.run(projectId, path, hash);
+    })();
+  }
+
   // ---- specs ----
 
   /** 写入规范版本存档：已存在同版本号时内容相同幂等跳过、不同则拒绝覆盖（历史版本不可篡改）。 */
-  saveSpec(projectId: number, version: string, content: string): void {
+  saveSpec(projectId: number, version: string, content: string, template: string | null = null): void {
     const existing = this.getSpecVersion(projectId, version);
     if (existing) {
       if (existing.content === content) return;
       throw new Error(`规范版本 ${version} 已存在且内容不同，拒绝覆盖历史版本存档`);
     }
     this.db
-      .prepare(`INSERT INTO spec_versions (project_id, version, content) VALUES (?, ?, ?)`)
-      .run(projectId, version, content);
+      .prepare(`INSERT INTO spec_versions (project_id, version, content, template_content) VALUES (?, ?, ?, ?)`)
+      .run(projectId, version, content, template);
   }
 
   latestSpec(projectId: number): SpecVersion | undefined {
     return this.db
-      .prepare(`SELECT * FROM spec_versions WHERE project_id = ? ORDER BY id DESC LIMIT 1`)
+      .prepare(`SELECT *, template_content AS template FROM spec_versions WHERE project_id = ? ORDER BY id DESC LIMIT 1`)
       .get(projectId) as unknown as SpecVersion | undefined;
   }
 
   getSpecVersion(projectId: number, version: string): SpecVersion | undefined {
     return this.db
-      .prepare(`SELECT * FROM spec_versions WHERE project_id = ? AND version = ?`)
+      .prepare(`SELECT *, template_content AS template FROM spec_versions WHERE project_id = ? AND version = ?`)
       .get(projectId, version) as unknown as SpecVersion | undefined;
   }
 

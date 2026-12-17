@@ -114,7 +114,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Quality evidence (quality commands recorded and shown in self-checks and trends) | `twig run-quality` / MCP `run_quality` |
 | Acceptance checklist (check/append writes through to the file) | `twig update-checklist` / MCP `update_checklist` |
 | Auto reverse-sync after commit (post-commit hook runs `twig sync`, eliminating false drift alarms from forgotten syncs) | `twig hook install` (remove with `twig hook uninstall`; `twig init --hook` installs during onboarding) |
-| CI merge gate (`twig check` on PR / main push, blocks on non-zero exit) | `.github/workflows/twig-check.yml` (ships with this repo; copy it into any onboarded project) |
+| CI merge gate for pull requests and pushes to main | `.github/workflows/twig-check.yml` runs `dist/ci.js` against the checkout with an in-memory database. Machine-local archives fail this check. Run `twig check` on their host. |
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Back up = copy the whole `~/.twig/` directory; on the new machine, clone your repos (`.twig.json` travels with them) and re-run `twig init` to rebuild the feature queue automatically |
 
@@ -147,7 +147,7 @@ Done:
 - [x] Structured acceptance checklist write-back (check/append writes through to the file)
 - [x] Machine migration rebuild (`init` rescans `features/` and the dev index into the db)
 - [x] Rebrand devguard → twig (full-chain backward compatibility)
-- [x] CI merge gate (`.github/workflows/twig-check.yml`: `init` + `twig check` on PR / main push, blocks on non-zero exit)
+- [x] CI merge gate (`.github/workflows/twig-check.yml`: read-only archive checks, type checking, build and tests on PR / main push, blocks on non-zero exit)
 - [x] git hook auto reverse-sync (`twig hook install`: post-commit runs `twig sync`; `init --hook` optionally installs during onboarding)
 
 ---

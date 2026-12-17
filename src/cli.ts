@@ -19,7 +19,7 @@ import { startMcpServer } from "./mcp/server.js";
 import { packageVersion } from "./version.js";
 import type { ProjectFile, QualityRunReport } from "./domain/types.js";
 import { assertArchiveLocation } from "./domain/types.js";
-import { archiveBaseFor, archiveDirFor, copyMissingArchiveFiles } from "./services/archivePaths.js";
+import { archiveDirFor, archiveRel } from "./services/archivePaths.js";
 
 const db = openDb();
 const repos = new Repositories(db);
@@ -69,7 +69,7 @@ program
   .description("在当前仓库初始化：写 .twig.json、登记项目、播种规范、补 AGENTS.md 入口（幂等，可重复执行）")
   .option("--root <path>", "仓库根目录", process.cwd())
   .option("--name <name>", "项目名（默认取目录名）")
-  .option("--archive-root <path>", "档案根目录（相对仓库根）", "doc/development")
+  .option("--archive-root <path>", "档案根目录（相对仓库根，默认 doc/development）")
   .option("--spec-file <path>", "规范文件（相对仓库根）")
   .option("--archive-location <location>", "档案存储位置：project=随仓库走（默认）/ twig=集中托管在 ~/.twig/archives/")
   .option("--no-agents-md", "不修改 AGENTS.md")
@@ -77,10 +77,6 @@ program
   .action((opts) => {
     const root = resolve(opts.root);
     mkdirSync(root, { recursive: true });
-    const archiveRoot = opts.archiveRoot;
-    const specFile = opts.specFile ?? `${archiveRoot}/通用开发工作流规范.md`;
-    const name = opts.name ?? basename(root);
-
     // 旧配置文件迁移：.devguard.json → .twig.json（存在 .twig.json 时不动作）
     const configPath = join(root, ".twig.json");
     const legacyConfig = join(root, ".devguard.json");
@@ -93,28 +89,26 @@ program
     const existing: Partial<ProjectFile> = existsSync(configPath)
       ? (JSON.parse(readFileSync(configPath, "utf8")) as Partial<ProjectFile>)
       : {};
+    const archiveRoot = opts.archiveRoot ?? existing.archiveRoot ?? "doc/development";
+    const specFile = opts.specFile ?? existing.specFile ?? `${archiveRoot}/通用开发工作流规范.md`;
+    const name = opts.name ?? existing.name ?? basename(root);
     const archiveLocation = assertArchiveLocation(opts.archiveLocation ?? existing.archiveLocation ?? "project");
     const file: ProjectFile = { ...existing, name, archiveRoot, specFile, archiveLocation };
-    const project = new ProjectResolver(repos).register(root, file);
+    const resolver = new ProjectResolver(repos);
+    const project = resolver.register(root, file, existing);
+    const copied = resolver.copied;
     writeFileSync(configPath, JSON.stringify(file, null, 2) + "\n");
 
-    // 存储位置切换迁移：旧位置的档案 .md 复制到新位置（目标已有文件一律保留，旧位置文件不动）
     const archive = new ArchiveService(project);
-    const prevLocation = archiveLocation === "twig" ? "project" : "twig";
-    let copied = copyMissingArchiveFiles(archiveDirFor(project, prevLocation), archiveDirFor(project, archiveLocation));
-    const legacySpec = join(archiveBaseFor(project, prevLocation), specFile);
-    if (!existsSync(archive.specPath) && existsSync(legacySpec)) {
-      mkdirSync(dirname(archive.specPath), { recursive: true });
-      writeFileSync(archive.specPath, readFileSync(legacySpec));
-      copied++;
-    }
-
     // 播种规范并物化到档案载体（project 模式 = 仓库文件；twig 模式 = ~/.twig/archives/ 下文件）
     const spec = new SpecService(repos);
     const version = spec.seedFor(project);
     if (!existsSync(archive.specPath)) {
       mkdirSync(dirname(archive.specPath), { recursive: true });
       writeFileSync(archive.specPath, spec.getSpec(project).content);
+    }
+    if (!repos.getFileHash(project.id, archiveRel(project, archive.specPath))) {
+      new SyncService(repos, project).recordFile(archive.specPath);
     }
     archive.ensureIndex();
     archive.gitAdd([archive.specPath, archive.indexFile]);
@@ -138,7 +132,7 @@ program
     if (opts.hook) {
       try {
         const hook = new HookService(root).install();
-        console.log(`✔ post-commit 钩子：已安装（每次 commit 后自动 twig sync）${hook.backupPath ? `；原钩子已备份至 ${hook.backupPath}（如需保留其逻辑请手工合并）` : ""}`);
+        console.log(`✔ post-commit 钩子：已安装（每次 commit 后自动 twig sync）${hook.backupPath ? `；原钩子已备份至 ${hook.backupPath}（可执行的原钩子会继续调用）` : ""}`);
       } catch (e) {
         console.log(`✗ post-commit 钩子：未安装——${e instanceof Error ? e.message : e}（可稍后手动执行 twig hook install）`);
       }
@@ -148,7 +142,7 @@ program
     console.log(`✔ 规范版本：${version} → ${archive.specPath}`);
     console.log(`✔ 档案位置：${archiveLocation === "twig" ? `twig 托管（${archiveDirFor(project, "twig")}）` : `随仓库（${archiveRoot}/）`}`);
     if (copied > 0) {
-      console.log(`✔ 档案迁移：已从旧位置复制 ${copied} 个 .md（目标已有文件保留，旧位置文件未动，确认后可自行清理）`);
+      console.log(`✔ 档案迁移：已从旧位置复制 ${copied} 个文件（仅更新未改副本，旧位置文件未动）`);
     }
     console.log(`✔ 配置文件：.twig.json${migrated ? "（已从 .devguard.json 自动迁移）" : ""}`);
     console.log(`✔ Agent 入口：${agentsMd}`);
@@ -358,7 +352,7 @@ program
     if (action === "install") {
       const r = svc.install();
       console.log(`✔ post-commit 钩子已安装：${r.hookPath}${r.installed ? "" : "（内容未变化，幂等跳过写入）"}`);
-      if (r.backupPath) console.log(`  原 post-commit 已备份至 ${r.backupPath}（如需保留原有逻辑请手工合并）`);
+      if (r.backupPath) console.log(`  原 post-commit 已备份至 ${r.backupPath}（可执行的原钩子会继续调用）`);
       return;
     }
     if (action === "uninstall") {
@@ -404,24 +398,30 @@ program
         if (!r.ok && r.error?.startsWith("目录不存在")) {
           console.log(`⊘ ${r.name}：目录不存在，跳过（未做任何写入）`);
         } else if (!r.ok) console.log(`✗ ${r.name}：失败——${r.error}`);
+        else if (r.result!.conflictCount) console.log(`⚠ ${r.name}：${r.result!.conflictCount} 处冲突，待人工裁决（v${r.result!.version}）`);
+        else if (r.result!.deadFileSkipped) console.log(`⊘ ${r.name}：已删除，跳过物化（v${r.result!.version}）`);
         else if (r.result!.upgraded) console.log(`✔ ${r.name}：v${r.result!.fromVersion} → v${r.result!.version}`);
         else console.log(`✔ ${r.name}：已是最新（v${r.result!.version}）`);
       }
       const upgraded = results.filter((r) => r.ok && r.result!.upgraded).length;
-      const latest = results.filter((r) => r.ok && !r.result!.upgraded).length;
+      const latest = results.filter((r) => r.result?.status === "已是最新").length;
+      const conflicts = results.reduce((count, r) => count + (r.result?.conflictCount ?? 0), 0);
+      const deleted = results.filter((r) => r.result?.deadFileSkipped).length;
       const missing = results.filter((r) => !r.ok && r.error?.startsWith("目录不存在")).length;
       const failed = results.filter((r) => !r.ok && !r.error?.startsWith("目录不存在")).length;
-      console.log(`---- 汇总：${upgraded} 升级 / ${latest} 已最新 / ${missing} 跳过（目录不存在） / ${failed} 失败`);
+      console.log(`---- 汇总：${upgraded} 升级 / ${latest} 已最新 / ${missing} 跳过（目录不存在） / ${failed} 失败 / ${conflicts} 处冲突 / ${deleted} 跳过物化`);
       process.exit(failed > 0 ? 1 : 0);
     }
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const r = spec.upgrade(project, { to: opts.to, force: opts.force });
     if (!r.upgraded) {
-      console.log(`✔ ${project.name}：已是最新（v${r.version}），未产生任何写入`);
+      if (r.conflictCount) console.log(`⚠ ${project.name}：${r.conflictCount} 处冲突，待人工裁决，未重复写入`);
+      else if (r.deadFileSkipped) console.log(`⊘ ${project.name}：已删除，跳过物化，可用 --force 恢复`);
+      else console.log(`✔ ${project.name}：已是最新（v${r.version}），未产生任何写入`);
       return;
     }
     console.log(`✔ 规范已升级：${project.name} v${r.fromVersion} → v${r.version}`);
-    console.log(`  物化：${r.specPath}`);
+    if (!r.deadFileSkipped) console.log(`  物化：${r.specPath}`);
     console.log(`  决策记录：${r.decisionPath}（D-${r.decisionSeq}）`);
     if (r.localEditsOverridden) console.log("  ⚠️ 本次 --force 覆盖了对规范文件的本地修改（已在决策记录正文留痕）");
     if (r.conflictCount) console.log(`  ⚠️ 合并存在 ${r.conflictCount} 处冲突，已写入 <<<<<<< / >>>>>>> 标记（见决策记录），需人工裁决`);
