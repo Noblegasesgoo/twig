@@ -34,10 +34,10 @@ npm install && npm run build
 
 | 架构 | 下载 |
 | --- | --- |
-| Apple Silicon（M 系列） | [twig-0.9.5-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.5/twig-0.9.5-arm64-mac.zip) |
-| Intel | [twig-0.9.5-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.5/twig-0.9.5-x64-mac.zip) |
+| Apple Silicon（M 系列） | [twig-0.9.6-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.6/twig-0.9.6-arm64-mac.zip) |
+| Intel | [twig-0.9.6-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.6/twig-0.9.6-x64-mac.zip) |
 
-下载解压后把 `twig.app` 拖进「应用程序」。首次打开如被 Gatekeeper 拦截（未签名应用）：右键 app → 打开 → 打开，或执行 `xattr -dr com.apple.quarantine /Applications/twig.app`。
+核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v0.9.6)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
 
 > 📣 本框架原名 **devguard**，旧命令 / 环境变量 / 配置文件在过渡期内全部兼容（打弃用提示），`twig init` 会自动迁移 `.devguard.json` → `.twig.json`。
 
@@ -116,7 +116,7 @@ args = ["/path/to/twig/dist/index.js"]
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
 | 换机迁移 | 备份 = 拷贝 `~/.twig/` 整个目录；新机器克隆各仓库（`.twig.json` 随仓库走）后重跑 `twig init` 即自动重建功能队列（twig 托管的档案在 `~/.twig/archives/` 内，随备份一并迁移） |
 
-### v0.9.6 跨 Agent 交接（源码版）
+### v0.9.6 跨 Agent 交接
 
 使用同一台机器、同一 `TWIG_HOME` 和已建档功能（上例的 `append-session` 可建立六件套）。先检查并暂存已有档案改动，再执行以下命令。
 
