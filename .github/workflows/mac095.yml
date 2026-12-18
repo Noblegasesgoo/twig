@@ -155,16 +155,7 @@ jobs:
           "$cli" upgrade-spec --all --dry-run | tee "$root/plan"
           grep -Fq '只读预演（未写入）' "$root/plan"
           grep -Fq 'smoke095' "$root/plan"
-          grep -Eq -- '--plan [0-9a-f]{64}
-          shasum -a 256 -c "$ZIP.sha256"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: verified-${{ matrix.arch }}
-          path: release/${{ env.ZIP }}
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
- "$root/plan"
+          grep -Eq -- '--plan [0-9a-f]{64}$' "$root/plan"
           snapshot > "$root/after"
           diff -u "$root/before" "$root/after"
           test "$(sqlite3 -readonly "$TWIG_HOME/twig.db" 'pragma integrity_check')" = ok
