@@ -34,10 +34,10 @@ Desktop app (non-developers / no Node needed — the CLI is built into the `.app
 
 | Architecture | Download |
 | --- | --- |
-| Apple Silicon (M-series) | [twig-0.9.5-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.5/twig-0.9.5-arm64-mac.zip) |
-| Intel | [twig-0.9.5-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.5/twig-0.9.5-x64-mac.zip) |
+| Apple Silicon (M-series) | [twig-0.9.6-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.6/twig-0.9.6-arm64-mac.zip) |
+| Intel | [twig-0.9.6-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.6/twig-0.9.6-x64-mac.zip) |
 
-Unzip and drag `twig.app` into Applications. If Gatekeeper blocks the first launch (unsigned app): right-click the app → Open → Open, or run `xattr -dr com.apple.quarantine /Applications/twig.app`.
+Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v0.9.6), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
 
 > 📣 twig was formerly named **devguard**. Old commands / env vars / config files remain compatible during the transition (with deprecation notices); `twig init` migrates `.devguard.json` → `.twig.json` automatically.
 
@@ -118,7 +118,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Back up = copy the whole `~/.twig/` directory; on the new machine, clone your repos (`.twig.json` travels with them) and re-run `twig init` to rebuild the feature queue automatically |
 
-### Cross-agent handoff in v0.9.6 (source build)
+### Cross-agent handoff in v0.9.6
 
 Use the same local `TWIG_HOME` and an existing feature archive. The quick-start `append-session` step creates the six files. Review and stage outstanding archive edits first.
 
