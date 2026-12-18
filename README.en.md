@@ -34,8 +34,8 @@ Desktop app (non-developers / no Node needed — the CLI is built into the `.app
 
 | Architecture | Download |
 | --- | --- |
-| Apple Silicon (M-series) | [twig-0.9.3-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/latest/download/twig-0.9.3-arm64-mac.zip) |
-| Intel | [twig-0.9.3-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/latest/download/twig-0.9.3-x64-mac.zip) |
+| Apple Silicon (M-series) | [twig-0.9.4-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.4/twig-0.9.4-arm64-mac.zip) |
+| Intel | [twig-0.9.4-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.4/twig-0.9.4-x64-mac.zip) |
 
 Unzip and drag `twig.app` into Applications. If Gatekeeper blocks the first launch (unsigned app): right-click the app → Open → Open, or run `xattr -dr com.apple.quarantine /Applications/twig.app`.
 
