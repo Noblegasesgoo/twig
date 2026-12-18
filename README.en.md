@@ -34,10 +34,10 @@ Desktop app (non-developers / no Node needed — the CLI is built into the `.app
 
 | Architecture | Download |
 | --- | --- |
-| Apple Silicon (M-series) | [twig-0.9.6-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.6/twig-0.9.6-arm64-mac.zip) |
-| Intel | [twig-0.9.6-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.6/twig-0.9.6-x64-mac.zip) |
+| Apple Silicon (M-series) | [twig-0.9.7-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.7/twig-0.9.7-arm64-mac.zip) |
+| Intel | [twig-0.9.7-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.7/twig-0.9.7-x64-mac.zip) |
 
-Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v0.9.6), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
+Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v0.9.7), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
 
 > 📣 twig was formerly named **devguard**. Old commands / env vars / config files remain compatible during the transition (with deprecation notices); `twig init` migrates `.devguard.json` → `.twig.json` automatically.
 
@@ -118,7 +118,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Use `twig backup` and `twig restore --dry-run` with the same version for one project |
 
-### Project migration and decision history in the v0.9.7 source build
+### Project migration and decision history in v0.9.7
 
 Move source code separately with Git or another backup. Pause edits and sync. Use the same twig version on both machines. This example uses a new project directory and a separate database. You can also restore alongside unrelated projects.
 
