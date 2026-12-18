@@ -12,6 +12,15 @@ export const BASELINE_MIGRATION = `
   );
 `;
 
+// 普通会话与自检报告都不能成为交接基线。隔离键及时间来自会话行。
+export const HANDOFF_MIGRATION = `
+  CREATE TABLE feature_handoffs (
+    session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    note TEXT NOT NULL,
+    facts TEXT NOT NULL
+  );
+`;
+
 /** 数据访问层：所有 SQL 集中在这里，服务层不直接写 SQL。 */
 export class Repositories {
   constructor(private db: Database.Database) {}
@@ -228,6 +237,22 @@ export class Repositories {
   }
 
   // ---- handoff runs ----
+
+  transaction<T>(write: () => T): T {
+    return this.db.transaction(write).immediate();
+  }
+
+  saveHandoff(sessionId: number, note: string, facts: string): void {
+    this.db.prepare("INSERT INTO feature_handoffs (session_id, note, facts) VALUES (?, ?, ?)")
+      .run(sessionId, note, facts);
+  }
+
+  latestHandoff(projectId: number, key: string) {
+    return this.db.prepare(`SELECT s.seq, s.started_at AS at, h.note, h.facts
+      FROM sessions s JOIN feature_handoffs h ON h.session_id = s.id
+      WHERE s.project_id = ? AND s.feature_key = ? ORDER BY s.seq DESC LIMIT 1`)
+      .get(projectId, key) as { seq: number; at: string; note: string; facts: string } | undefined;
+  }
 
   recordHandoff(projectId: number, ok: boolean, report: string): void {
     this.db.prepare(`INSERT INTO handoff_runs (project_id, ok, report) VALUES (?, ?, ?)`).run(projectId, ok ? 1 : 0, report);

@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { BASELINE_MIGRATION } from "./repositories.js";
+import { BASELINE_MIGRATION, HANDOFF_MIGRATION } from "./repositories.js";
 import { snapshotBytes } from "./snapshot.js";
 import Database from "better-sqlite3";
 
@@ -122,6 +122,7 @@ const MIGRATIONS: string[] = [
   ALTER TABLE projects ADD COLUMN archive_location TEXT NOT NULL DEFAULT 'project';
   `,
   BASELINE_MIGRATION,
+  HANDOFF_MIGRATION,
 ];
 
 /** 首次启动时把旧版 ~/.devguard/devguard.db 整体拷贝到默认数据目录 ~/.twig/twig.db（旧文件保留不动）。

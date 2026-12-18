@@ -172,6 +172,47 @@ export interface HandoffIssue {
   message: string;
 }
 
+export interface HandoffNote {
+  progress: string;
+  blockers: string;
+  next: string;
+  session?: string;
+}
+
+export interface DirtyFile {
+  path: string;
+  staged: string | null;
+  unstaged: string | null;
+  untracked: boolean;
+  deleted: boolean;
+  fingerprint: string;
+}
+
+export interface GitSnapshot {
+  branch: string | null;
+  head: string | null;
+  dirty: DirtyFile[];
+  problem?: string;
+}
+
+export interface HandoffFacts {
+  spec: { version: string | null; path: string; digest: string | null };
+  feature: {
+    key: string; status: string; branch: string; mainSession: string;
+    lock: { sessionId: string; acquiredAt: string; stale: boolean } | null;
+    dependsOn: string[]; blockedBy: string[]; onDisk: boolean;
+  };
+  git: GitSnapshot;
+  checklist: { text: string; checked: boolean; line: number }[] | null;
+  decisions: { seq: number; title: string; line: number }[] | null;
+  quality: {
+    configured: boolean | null;
+    ok: boolean | null;
+    createdAt: string | null;
+    evidence: QualityEvidence | null;
+  };
+}
+
 export interface HandoffReport {
   evidence?: QualityEvidence;
   project: string;

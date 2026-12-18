@@ -4,6 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { doctor } from "./services/doctorService.js";
+import { handoff, resume } from "./services/transferService.js";
+import { formatHandoff, formatResume } from "./transferFormat.js";
 import { plannedUpgrade } from "./services/upgradeService.js";
 import { openDb } from "./storage/db.js";
 import { Repositories } from "./storage/repositories.js";
@@ -164,6 +166,33 @@ program
     console.log(`  提示：export TWIG_BIN=${dgPath} 可让任意项目的 Agent 按环境变量直接定位 twig`);
     console.log("下一步：在任意项目的 Agent 会话中说「接入 twig」（规程见 docs/AGENT-ONBOARDING.md），");
     console.log("或在 MCP 客户端注册 twig（见 README）以获得工具级集成。");
+  });
+
+program
+  .command("handoff")
+  .description("自检通过后追加功能交接并记录比较基线，不暂存")
+  .requiredOption("--key <key>")
+  .requiredOption("--progress <text>", "本次进展")
+  .option("--blockers <text>", "仍需复核的阻塞")
+  .requiredOption("--next <text>", "建议下一步")
+  .option("--session <id>", "交接 Session")
+  .option("--root <path>")
+  .option("--json")
+  .action(opts => {
+    const result = handoff(writable(), opts.root, opts.key, opts);
+    console.log(opts.json ? JSON.stringify(result) : formatHandoff(result));
+    if (!result.ok) process.exitCode = 1;
+  });
+
+program
+  .command("resume")
+  .description("只读查看上次交接、期间变化与当前待办")
+  .requiredOption("--key <key>")
+  .option("--root <path>")
+  .option("--json")
+  .action(opts => {
+    const result = resume(opts.root, opts.key);
+    console.log(opts.json ? JSON.stringify(result) : formatResume(result));
   });
 
 program
