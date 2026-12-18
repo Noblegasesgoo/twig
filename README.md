@@ -116,6 +116,21 @@ args = ["/path/to/twig/dist/index.js"]
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
 | 换机迁移 | 备份 = 拷贝 `~/.twig/` 整个目录；新机器克隆各仓库（`.twig.json` 随仓库走）后重跑 `twig init` 即自动重建功能队列（twig 托管的档案在 `~/.twig/archives/` 内，随备份一并迁移） |
 
+### v0.9.6 跨 Agent 交接（源码版）
+
+使用同一台机器、同一 `TWIG_HOME` 和已建档功能（上例的 `append-session` 可建立六件套）。先检查并暂存已有档案改动，再执行以下命令。
+
+```bash
+twig handoff --key my-feature --session A --progress "已写接口草案" --blockers "等字段确认" --next "补回归"
+# project 模式下检查并显式暂存新追加的会话记录，再运行 twig check
+twig resume --key my-feature          # 新进程 B
+twig resume --key my-feature --json
+```
+
+两个命令都支持 `--root` 和 `--json`。MCP 对应 `handoff`（`feature_key, session_id, progress, blockers, next`）及 `resume`（`feature_key`），均可传 `root`。交接先执行与 `check_handoff` 相同的门禁，失败退出 1，保留上次成功基线。成功后在会话记录中追加说明，将比较基线留在本机 SQLite。普通会话和自检不会替换基线。命令不会执行质量命令、修改锁或状态、暂存或提交。说明可能随仓库共享，请勿填写密钥和日志。
+
+`resume` 只读展示原说明、变化和当前待办，阻塞需重新确认。Git 展示项目范围内的提交、文件净变化及工作区变化，排除会话记录，列表超限标明省略数。仅保存脏文件路径、状态与摘要，不保存补丁。清单按文本匹配，改名视为移除并新增。无基线、非 Git、切换分支或历史不可验证时，未知部分会注明原因。验证过期请先核对配置，再按需运行 `twig run-quality`。详见[接入说明](docs/AGENT-ONBOARDING.md)。
+
 ### v0.9.5 交接前验证
 
 先在目标项目运行 `twig doctor`（也可指定 `--root <目录>`）。它只读检查项目登记、配置、数据库版本和完整性、档案位置与冲突、Git 实际生效的 post-commit、异常锁和质量命令。输出会建议如何处理，不执行质量命令，也不创建数据库、迁移档案或修改暂存区。数据库日志不稳定时请正常关闭其它 twig 进程再试，保留日志文件。

@@ -118,6 +118,21 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Back up = copy the whole `~/.twig/` directory; on the new machine, clone your repos (`.twig.json` travels with them) and re-run `twig init` to rebuild the feature queue automatically |
 
+### Cross-agent handoff in v0.9.6 (source build)
+
+Use the same local `TWIG_HOME` and an existing feature archive. The quick-start `append-session` step creates the six files. Review and stage outstanding archive edits first.
+
+```bash
+twig handoff --key my-feature --session A --progress "Drafted API" --blockers "Field pending" --next "Add regression test"
+# In project mode, review and stage the appended session file, then run twig check
+twig resume --key my-feature          # New process B
+twig resume --key my-feature --json
+```
+
+Both commands accept `--root` and `--json`. MCP exposes `handoff` (`feature_key, session_id, progress, blockers, next`) and `resume` (`feature_key`), both with optional `root`. Handoff runs the existing `check_handoff` gate first. Failure exits 1 and preserves the last successful baseline. Success appends notes to the session archive and saves the comparison baseline in local SQLite. Regular sessions and checks leave it intact. Neither command runs quality commands, changes locks or feature status, stages files or commits. Keep secrets and logs out of notes that may enter Git.
+
+Read-only `resume` separates earlier notes, changes and current work. Reconfirm blockers. Git reports project-wide commits, net file changes and working tree changes, excluding session logs. Long lists show omitted counts. Dirty file snapshots store names, status and fingerprints only. Renamed checklist items count as a removal and an addition. Missing baselines, non-Git folders, branch switches and unverifiable history carry explicit limitations. For stale evidence, inspect the configuration before rerunning `twig run-quality`.
+
 ### Verification before handoff in v0.9.5
 
 Run `twig doctor` in the project or pass `--root <path>`. It checks registration, configuration, database version and integrity, archive locations and conflicts, the effective Git post-commit hook, abnormal locks and quality commands. It suggests repairs without running commands, creating a database, migrating archives or changing the index. If database logs are unstable, close other twig processes normally and retry. Keep the log files.

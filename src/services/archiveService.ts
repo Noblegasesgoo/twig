@@ -258,11 +258,11 @@ export class ArchiveService {
       const out = execFileSync(
         "git",
         [
-          "-c", "core.quotePath=false",
+          "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false",
           "-C", this.root,
           "status", "--porcelain", "--untracked-files=all", "--no-renames", "-z", "--", this.project.archiveRoot, this.project.specFile,
         ],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 },
       );
       return out
         .split("\0")
