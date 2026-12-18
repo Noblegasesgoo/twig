@@ -82,7 +82,7 @@ args = ["/path/to/twig/dist/index.js"]
 <a name="how-it-works"></a>
 ## 🌳 架构
 
-- **四个入口，同一套服务**：CLI（17 个命令，默认 `serve` 即 stdio MCP Server）、MCP Server（15 个工具，Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
+- **四个入口，同一套服务**：CLI（默认 `serve` 即 stdio MCP Server）、MCP Server（Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
 - **SQLite 单文件存储**：项目登记、功能/会话/决策索引、规范版本、同步基线、锁、自检历史全部在 `~/.twig/twig.db`（WAL）；项目路径映射在各仓库的 `.twig.json`（随 Git 走）。
 - **档案六件套写入穿透**：功能契约、当前进度、需求与方案、决策记录、会话记录、验收清单——任何写操作同时落 SQLite 与 Markdown 文件（追加写，不改历史），文件是权威，库做版本化、索引与校验；文件载体默认在仓库内（随 Git 走），也可选 twig 托管集中存放于 `~/.twig/archives/`（`.twig.json` 的 `archiveLocation` 或 `twig init --archive-location twig`，切换时自动复制档案，只更新未修改的旧副本，双方改动冲突时保留两份并提示人工合并）。
 - **模板先行**：规范与六件套措辞统一来自 `templates/`，规范升级走 `twig upgrade-spec --all` 批量物化，不手工改生成产物。
@@ -114,7 +114,28 @@ args = ["/path/to/twig/dist/index.js"]
 | CI 合并门禁（PR / main push 只读检查仓库档案） | `.github/workflows/twig-check.yml` 调用本仓库构建的 `dist/ci.js`，使用内存库。托管档案无法在新检出中验证，门禁报错，请在持有档案的机器运行 `twig check` |
 | 档案存储位置（仓库内 ↔ twig 集中托管） | `twig init --archive-location twig`（或 `.twig.json` 加 `"archiveLocation": "twig"`；切换时自动复制档案，只更新未修改的旧副本，双方改动冲突时保留两份并提示人工合并） |
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
-| 换机迁移 | 备份 = 拷贝 `~/.twig/` 整个目录；新机器克隆各仓库（`.twig.json` 随仓库走）后重跑 `twig init` 即自动重建功能队列（twig 托管的档案在 `~/.twig/archives/` 内，随备份一并迁移） |
+| 换机迁移 | 同版本使用 `twig backup` 和 `twig restore --dry-run` 核对单项目备份 |
+
+### v0.9.7 源码版 · 单项目迁移与决策追溯
+
+先用 Git 或其他方式单独迁移源码。暂停编辑和同步，用相同版本的 twig 执行以下操作。示例将档案恢复到新目录和独立数据目录。也可在已有其他项目的目标库中恢复。
+
+```bash
+twig backup --root /work/app --output /private-backups/app.json
+export TWIG_HOME=/data/new-twig
+twig restore --input /private-backups/app.json --root /work/new-app --dry-run
+twig restore --input /private-backups/app.json --root /work/new-app
+cd /work/new-app
+twig status
+twig resume --key api
+twig upgrade-spec --dry-run
+twig decisions --search 游标
+twig decisions --key api --id D-1 --json
+```
+
+- 包含当前存放位置的档案 Markdown、独立规范、功能与会话、决策、验收、交接、自检与质量历史，保留规范版本、三方合并及同步基线。支持 `project`、`twig` 和相对自定义路径。手改文件以磁盘为准，漂移仍保留。仅将名称和路径映射写入新配置。
+- **包可能含私有项目记录**。请在仓库和数据目录外保存并妥善保护。单包上限 64 MiB、2 万文件，JSON 清单含版本并用 SHA-256 校验，不能验证来源。只恢复可信备份。无 Git、未提交源码内容、活动锁、环境文件、质量命令和输出。请勿把秘密写入档案。另行核实 Git，检查本地配置后重跑质量验证并重新交接。
+- 预检不写盘。冲突、链接、版本不符或检测到并发变化时停止，请核对提示路径后重试。恢复不覆盖已有文件，不暂存。按功能和 D 编号查询可查看完整原文及相对档案根的文件与行号，缺原文时标注数据库来源。MCP 仅提供只读的 `trace_decisions`、`preview_backup`、`preview_restore`。详细限制见[接入指南](docs/AGENT-ONBOARDING.md)。
 
 ### v0.9.6 跨 Agent 交接
 

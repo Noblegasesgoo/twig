@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
+import type { ProjectRecords, ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
 
 // v6：历史物化快照保持不变，升级基线与位置切换时的共同副本独立保存。
 export const BASELINE_MIGRATION = `
@@ -21,9 +21,64 @@ export const HANDOFF_MIGRATION = `
   );
 `;
 
+// SQL 标识符均为代码常量，数据包仅提供绑定值。保留按 id 追加的先后顺序。
+const portableColumns = {
+  features: "key,title,status,main_session,updated_at,task_type,branch,depends_on",
+  sessions: "feature_key,seq,title,content,started_at,ended_at",
+  decisions: "feature_key,seq,title,body,created_at",
+  spec_versions: "version,content,created_at,template_content",
+  file_sync: "path,hash,updated_at",
+  archive_copies: "path,hash",
+  handoff_runs: "ok,report,created_at",
+  quality_runs: "ok,summary,created_at",
+} satisfies Record<Exclude<keyof ProjectRecords, "handoffs">, string>;
+
 /** 数据访问层：所有 SQL 集中在这里，服务层不直接写 SQL。 */
 export class Repositories {
   constructor(private db: Database.Database) {}
+
+  projectRecords(id: number): ProjectRecords {
+    const records = {} as ProjectRecords;
+    for (const [table, fields] of Object.entries(portableColumns)) {
+      const order = table === "file_sync" || table === "archive_copies" ? "path" : "id";
+      Object.assign(records, {
+        [table]: this.db.prepare(`SELECT ${fields} FROM ${table} WHERE project_id = ? ORDER BY ${order}`).all(id),
+      });
+    }
+    records.handoffs = this.db.prepare(`SELECT s.feature_key, s.seq, h.note, h.facts FROM sessions s
+      JOIN feature_handoffs h ON s.id = h.session_id WHERE s.project_id = ? ORDER BY s.id`)
+      .all(id) as ProjectRecords["handoffs"];
+    return records;
+  }
+
+  nextProjectId(): number {
+    return Number(this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name='projects'").pluck().get() ?? 0) + 1;
+  }
+
+  insertProject(project: Project, records: ProjectRecords): void {
+    const { name, rootPath, archiveRoot, specFile, archiveLocation, createdAt } = project;
+    const { lastInsertRowid } = this.db.prepare(`INSERT INTO projects
+      (name,root_path,archive_root,spec_file,archive_location,created_at) VALUES (?,?,?,?,?,?)`)
+      .run(name, rootPath, archiveRoot, specFile, archiveLocation, createdAt);
+    if (lastInsertRowid !== project.id) throw new Error("项目编号变化，请重新预检");
+    for (const table of Object.keys(portableColumns) as (keyof typeof portableColumns)[]) {
+      const fields = portableColumns[table];
+      const values = fields.split(",").map(field => "@" + field);
+      const insert = this.db.prepare(`INSERT INTO ${table} (project_id,${fields}) VALUES (@project_id,${values})`);
+      for (const row of records[table]) insert.run({ ...row, project_id: project.id });
+    }
+    const session = this.db.prepare("SELECT id FROM sessions WHERE project_id=? AND feature_key=? AND seq=?").pluck();
+    for (const row of records.handoffs) {
+      const id = session.get(project.id, row.feature_key, row.seq);
+      if (typeof id !== "number") throw new Error("交接缺少关联会话");
+      this.saveHandoff(id, row.note, row.facts);
+    }
+  }
+
+  projectDecisions(id: number) {
+    return this.db.prepare("SELECT feature_key,seq,title,body,created_at FROM decisions WHERE project_id=? ORDER BY feature_key,seq")
+      .all(id) as ProjectRecords["decisions"];
+  }
 
   checkIntegrity(): void {
     const result = this.db.pragma("quick_check", { simple: true });
@@ -164,7 +219,7 @@ export class Repositories {
   // ---- decisions ----
 
   /** 原子追加决策记录：seq 自分配（MAX+1），撞 UNIQUE 时换号重试，跨进程并发不再抛 SqliteError。 */
-  appendDecision(projectId: number, featureKey: string, title: string, body: string): DecisionEntry {
+  appendDecision(projectId: number, featureKey: string, title: string, body: string, diskMax = 0): DecisionEntry {
     const insert = this.db.prepare(
       `INSERT INTO decisions (project_id, feature_key, seq, title, body)
        VALUES (?, ?, ?, ?, ?)
@@ -174,10 +229,12 @@ export class Repositories {
       const { seq } = this.db
         .prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM decisions WHERE project_id = ? AND feature_key = ?`)
         .get(projectId, featureKey) as { seq: number };
-      if (insert.run(projectId, featureKey, seq, title, body).changes > 0) {
+      const next = Math.max(seq, diskMax + 1);
+      if (!Number.isSafeInteger(next)) throw new Error("决策序号超出范围");
+      if (insert.run(projectId, featureKey, next, title, body).changes > 0) {
         return this.db
           .prepare(`SELECT * FROM decisions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
-          .get(projectId, featureKey, seq) as unknown as DecisionEntry;
+          .get(projectId, featureKey, next) as unknown as DecisionEntry;
       }
     }
     throw new Error(`分配决策序号失败（${featureKey} 并发冲突过多）`);

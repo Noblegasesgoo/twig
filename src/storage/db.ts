@@ -158,11 +158,25 @@ export function openDb(file?: string): Database.Database {
   return db;
 }
 
-/** 测试用：内存数据库 */
+/** 恢复已有项目库时绝不创建或迁移目标库。 */
+export function openExistingDb(file: string): Database.Database {
+  const db = new Database(file, { fileMustExist: true });
+  try {
+    db.pragma("foreign_keys = ON");
+    if (db.pragma("user_version", { simple: true }) !== schemaVersion) throw new Error("目标数据库版本变化");
+    return db;
+  } catch (e) {
+    db.close();
+    throw e;
+  }
+}
+
+/** 独立内存库，用于验证与构造新库。 */
 export function openMemoryDb(): Database.Database {
   const db = new Database(":memory:");
   db.pragma("foreign_keys = ON");
   for (const m of MIGRATIONS) db.exec(m);
+  db.pragma(`user_version = ${MIGRATIONS.length}`);
   return db;
 }
 

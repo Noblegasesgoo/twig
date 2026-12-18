@@ -94,6 +94,23 @@ node $DG record-decision --key <key> --title "标题" --body "背景/选项/决�
 node $DG update-status --key <key> --status 验证中 --session <S-xxx>
 ```
 
+**单项目备份与恢复（v0.9.7 源码版）**
+
+1. 暂停写入，检查项目登记与磁盘路径一致。运行 `node "$DG" backup --root /work/app --output /private-backups/app.json`。只导出指定项目，输出须为新文件。JSON 使用固定编码，勿编辑或重新格式化。备份含私有历史，SHA-256 仅防损坏，不加密、不认证来源。勿提交到仓库。
+2. 单独迁移 Git、源码和未提交工作。将备份放到目标机，使用相同版本，在空目录或无冲突的克隆中恢复。先设置目标 `TWIG_HOME`，执行 `node "$DG" restore --input /private-backups/app.json --root /work/new-app --dry-run --json` 查看项目映射和将创建的文件。不要预先运行 init。确认后去掉 `--dry-run`。同名、已登记或嵌套项目、已有不同档案和链接都会阻断，先人工核对。支持空库及含其他项目的库。目标目录与数据目录保持分离。
+3. 仅备份当前 `archiveRoot` 的 Markdown 和 `specFile` 指向的 Markdown，保留磁盘版本和库中原有基线。备份限 64 MiB、2 万文件。旧位置副本、Git、一般源码、活动锁、环境文件、质量命令与日志不迁移。配置只生成项目名和档案位置字段，已有一致配置保留。需支持硬链接的本地文件系统。正常写入错误会撤销新增文件和事务，断电或强杀后须检查残留文件。备份不能替代源码备份。
+4. 切至目标目录，执行 `status`、`resume --key api`、`upgrade-spec --dry-run`。恢复不改 Git index，历史 Git 不可直接比较。先核实当前工作区与质量配置，按需重新验证、暂存和交接。不要盲目同步覆盖漂移依据。
+
+**查询完整决策记录**
+
+`node "$DG" decisions --search 游标` 跨功能搜索，`--key api` 限定功能，`--key api --id D-1 --json` 定位原文。按 Markdown 的 D 标题识别编号，保留背景、选项、理由、影响和确认依据等正文。行号从 1 起算，路径相对档案根。无原文时仅展示库记录，行号与路径为空。不同功能的 D-1 独立，不推断关联、替代或确认状态。MCP 只提供查询及预检，实际导出与恢复需在 CLI 明确指定文件。
+
+```json
+{"name":"trace_decisions","arguments":{"root":"/work/app","feature_key":"api","id":"D-1"}}
+{"name":"preview_backup","arguments":{"root":"/work/app"}}
+{"name":"preview_restore","arguments":{"input":"/private-backups/app.json","root":"/work/new-app"}}
+```
+
 **跨 Agent 交接（v0.9.6 源码版）**
 
 沿用同一本地库、项目登记和功能 key。先用下方普通会话命令或 `record-decision` 建立六件套，核对已有档案并显式暂存。无论档案放在项目还是 twig 托管目录，都可用 `--root` 指定项目。
@@ -124,7 +141,7 @@ node $DG check --root .        # 自检通过才可交接
 git add -- <本任务相关路径>     # 显式暂存；commit 留给开发者
 ```
 
-**可选**：`node $DG web` 起看板（127.0.0.1:8577，亮暗双主题、趋势图、文件树编辑）；若 Agent 客户端已注册 twig MCP 服务，全部命令有对应 MCP 工具（get_spec / start_feature / append_session / …），优先用 MCP 更省 token。
+**可选**：`node $DG web` 起看板（127.0.0.1:8577，亮暗双主题、趋势图、文件树编辑）；若 Agent 客户端已注册 twig MCP 服务，常用开发操作有对应 MCP 工具（get_spec / start_feature / append_session / …），优先用 MCP 更省 token。
 
 ## 故障速查
 

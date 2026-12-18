@@ -2,6 +2,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { backup } from "./services/backupService.js";
+import { restore } from "./services/restoreService.js";
+import { traceDecisions } from "./services/decisionService.js";
 import { Command } from "commander";
 import { doctor } from "./services/doctorService.js";
 import { handoff, resume } from "./services/transferService.js";
@@ -69,6 +72,49 @@ function writeAgentsEntry(root: string, archiveDir: string, dgPath: string): str
 
 const program = new Command();
 program.name("twig").description("树枝状本地开发工作流框架：接入任意开发 Agent，让项目在其上发芽生长，数据全部本地").version(packageVersion());
+
+program.command("backup")
+  .description("导出单项目私有记录与 Markdown，不含源码或 Git")
+  .option("--root <path>", "已登记项目目录", process.cwd())
+  .requiredOption("--output <file>", "新建备份文件，不覆盖")
+  .option("--json", "输出 JSON")
+  .action(opts => {
+    const result = backup(opts.root, opts.output);
+    console.log(opts.json ? JSON.stringify(result) :
+      `${result.project} · ${result.files} 份档案 → ${result.output}\nSHA-256（清单） ${result.sha256}\n${result.warning}`);
+  });
+
+program.command("restore")
+  .description("将同版本项目备份恢复到指定目录，冲突时停止")
+  .requiredOption("--input <file>", "备份文件")
+  .requiredOption("--root <path>", "目标项目根目录")
+  .option("--dry-run", "仅校验并列出将创建的文件")
+  .option("--json", "输出 JSON")
+  .action(opts => {
+    const result = restore(opts.input, opts.root, !!opts.dryRun);
+    console.log(opts.json ? JSON.stringify(result) :
+      [`${result.dryRun ? "预检通过" : "已恢复"} · ${result.project.name} → ${result.project.rootPath}`,
+        ...result.create, result.warning].join("\n"));
+  });
+
+program.command("decisions")
+  .description("只读检索项目决策历史，按功能与 D-编号定位原文")
+  .option("--root <path>", "项目目录", process.cwd())
+  .option("--key <key>", "功能标识")
+  .option("--id <D-n>", "决策编号，与 --key 一起使用")
+  .option("--search <text>", "搜索标题、正文、功能或编号")
+  .option("--json", "输出 JSON")
+  .action(opts => {
+    const result = traceDecisions(opts.root, opts);
+    if (opts.json) console.log(JSON.stringify(result));
+    else {
+      console.log(`${result.project} · ${result.items.length} 条决策`);
+      for (const warning of result.warnings) console.log(warning);
+      for (const item of result.items) {
+        console.log(`\n${item.feature} / ${item.id}  ${item.title}\n${item.path ? item.path + ":" + item.line : "仅数据库"}\n${item.body}`);
+      }
+    }
+  });
 
 program
   .command("doctor")

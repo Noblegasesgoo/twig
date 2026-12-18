@@ -291,3 +291,19 @@ export const SIX_FILES = [
 ] as const;
 
 export type SixFile = (typeof SIX_FILES)[number];
+
+/** 单项目可移植记录。项目 id 由目标库分配，交接按功能与会话序号关联。 */
+export type ProjectRecords = {
+  features: { key: string; title: string; status: string; main_session: string; updated_at: string;
+    task_type: string; branch: string; depends_on: string }[];
+  sessions: { feature_key: string; seq: number; title: string; content: string; started_at: string; ended_at: string | null }[];
+  decisions: { feature_key: string; seq: number; title: string; body: string; created_at: string }[];
+  spec_versions: { version: string; content: string; created_at: string; template_content: string | null }[];
+  file_sync: { path: string; hash: string; updated_at: string }[];
+  archive_copies: { path: string; hash: string }[];
+  handoff_runs: { ok: number; report: string; created_at: string }[];
+  quality_runs: { ok: number; summary: string; created_at: string }[];
+  handoffs: { feature_key: string; seq: number; note: string; facts: string }[];
+};
+
+export type DecisionQuery = { key?: string; id?: string; search?: string };
