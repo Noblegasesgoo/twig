@@ -159,7 +159,7 @@ export function openDb(file?: string): Database.Database {
 }
 
 /** 恢复已有项目库时绝不创建或迁移目标库。 */
-export function openExistingDb(file: string) {
+export function openExistingDb(file: string): Database.Database {
   const db = new Database(file, { fileMustExist: true });
   try {
     db.pragma("foreign_keys = ON");
