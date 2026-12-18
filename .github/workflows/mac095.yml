@@ -1,0 +1,179 @@
+name: Verify twig 0.9.5 macOS archives
+on:
+  push:
+    branches: [ci/twig-095-5a0bec6]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            machine: arm64
+          - os: macos-15-intel
+            arch: x64
+            machine: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      SRC: 5a0bec6643e3b9d69a7f876f757dca9d9b053110
+      ARCH: ${{ matrix.arch }}
+      MACHINE: ${{ matrix.machine }}
+      ZIP: twig-0.9.5-${{ matrix.arch }}-mac.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5a0bec6643e3b9d69a7f876f757dca9d9b053110
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Confirm source and native hardware
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$SRC"
+          sw_vers
+          sysctl -n machdep.cpu.brand_string
+          test "$(uname -m)" = "$MACHINE"
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          test "$(node -p process.arch)" = "$ARCH"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Compile and package Electron with native SQLite
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euxo pipefail
+          npm ci --replace-registry-host=always
+          npm run build
+          npm run dist:mac -- "--$ARCH" --publish never
+          app=$(find release -mindepth 2 -maxdepth 2 -name twig.app -type d)
+          test -d "$app"
+          codesign --force --deep --sign - --timestamp=none "$app"
+          ditto -c -k --keepParent "$app" "release/$ZIP"
+          cd release
+          shasum -a 256 "$ZIP" > "$ZIP.sha256"
+          cat "$ZIP.sha256"
+          stat -f '%N %z' "$ZIP"
+      - name: Exercise extracted desktop, renderer, database and bundled CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/twig.XXXXXXXX")
+          export HOME="$root/home" TWIG_HOME="$root/data" TMPDIR="$root/tmp"
+          mkdir -p "$HOME" "$TMPDIR" "$root/project"
+          ditto -x -k "release/$ZIP" "$root/unpacked"
+          app="$root/unpacked/twig.app"
+          bin="$app/Contents/MacOS/twig"
+          cli="$app/Contents/Resources/twig-cli"
+          pkg="$app/Contents/Resources/app"
+          cd "$root/project"
+          git init -q
+          set -x
+          test "$(/usr/libexec/PlistBuddy -c Print:CFBundleShortVersionString "$app/Contents/Info.plist")" = 0.9.5
+          test "$(node -p "require('$pkg/package.json').version")" = 0.9.5
+          test -x "$cli"
+          test -x "$bin"
+          test "$(lipo -archs "$bin")" = "$MACHINE"
+          test "$(lipo -archs "$app/Contents/Frameworks/Electron Framework.framework/Electron Framework")" = "$MACHINE"
+          find "$pkg" -name '*.node' -type f -exec file {} \;
+          codesign -dvv "$app" 2>&1 | tee "$root/signature"
+          grep -q 'Signature=adhoc' "$root/signature"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          native=$(cd "$pkg" && ELECTRON_RUN_AS_NODE=1 "$bin" -e '
+            const db = new (require("better-sqlite3"))(":memory:");
+            db.close();
+            console.log(Object.keys(require.cache).filter(p=>p.endsWith(".node")).join("\n"));')
+          test "$native" = "$pkg/node_modules/better-sqlite3/prebuilds/darwin-$ARCH.node"
+          test "$(lipo -archs "$native")" = "$MACHINE"
+          test ! -e "$TWIG_HOME/twig.db"
+          if curl -s --max-time 2 http://127.0.0.1:8577/; then exit 1; fi
+          "$bin" --user-data-dir="$root/profile" --remote-debugging-port=9333 >"$root/app.log" 2>&1 &
+          pid=$!
+          trap 'cat "$root/app.log"; kill "$pid" 2>/dev/null || true' EXIT
+          base=http://127.0.0.1:8577
+          curl -fsS --retry 8 --retry-connrefused --retry-delay 2 "$base/api/overview" >initial.json
+          kill -0 "$pid"
+          test -s "$TWIG_HOME/twig.db"
+          test "$(sqlite3 -readonly "$TWIG_HOME/twig.db" 'pragma user_version')" = 6
+          cat initial.json
+          node -e 'require("node:assert/strict").deepEqual(require("./initial.json").projects,[])'
+          test "$("$cli" --version)" = 0.9.5
+          "$cli" init --name smoke095
+          test -s .twig.json
+          test -s doc/development/通用开发工作流规范.md
+          "$cli" status | tee status.txt
+          grep -q smoke095 status.txt
+          curl -fsS "$base/api/overview" | tee result.json
+          node -e 'const p=require("./result.json").projects; require("node:assert")(p.length===1&&p[0].name==="smoke095"&&p[0].specVersion)'
+          test "$(sqlite3 -readonly "$TWIG_HOME/twig.db" 'pragma integrity_check')" = ok
+          node --input-type=module -e '
+            import {setTimeout as wait} from "node:timers/promises";
+            const pages=await (await fetch("http://127.0.0.1:9333/json/list")).json();
+            const page=pages.find(p=>p.type==="page" && p.url.startsWith("http://127.0.0.1:8577/"));
+            console.log(page.title,page.url);
+            const ws=new WebSocket(page.webSocketDebuggerUrl);
+            const timer=setTimeout(()=>process.exit(1),20000);
+            ws.onopen=()=>ws.send(JSON.stringify({id:1,method:"Page.reload"}));
+            ws.onmessage=async e=>{
+              const msg=JSON.parse(e.data);
+              if(msg.id===2 && msg.result?.result?.value?.includes("smoke095")){
+                console.log("Verified rendered project",msg.result.result.value.slice(0,500));
+                clearTimeout(timer); ws.close(); return;
+              }
+              if(msg.id){
+                await wait(500);
+                ws.send(JSON.stringify({id:2,method:"Runtime.evaluate",params:{expression:"document.body.innerText"}}));
+              }
+            };'
+          kill -0 "$pid"
+          if grep -Ei 'FATAL|uncaught|segmentation fault|MODULE_NOT_FOUND|启动失败' "$root/app.log"; then exit 1; fi
+          kill "$pid"
+          wait "$pid" || true
+          trap - EXIT
+          cat "$root/app.log"
+          snapshot() {
+            python3 -c '
+          from pathlib import Path
+          import hashlib,os
+          for root in [Path.cwd(), Path(os.environ["TWIG_HOME"])]:
+              for p in sorted(root.rglob("*")):
+                  print(p, p.stat().st_mode, p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "-")
+          '
+          }
+          snapshot > "$root/before"
+          "$cli" doctor | tee "$root/doctor"
+          grep -Fq '[OK]' "$root/doctor"
+          snapshot > "$root/after"
+          diff -u "$root/before" "$root/after"
+          "$cli" upgrade-spec --all --dry-run | tee "$root/plan"
+          grep -Fq '只读预演（未写入）' "$root/plan"
+          grep -Fq 'smoke095' "$root/plan"
+          grep -Eq -- '--plan [0-9a-f]{64}
+          shasum -a 256 -c "$ZIP.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.arch }}
+          path: release/${{ env.ZIP }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+ "$root/plan"
+          snapshot > "$root/after"
+          diff -u "$root/before" "$root/after"
+          test "$(sqlite3 -readonly "$TWIG_HOME/twig.db" 'pragma integrity_check')" = ok
+          cd "$GITHUB_WORKSPACE/release"
+          shasum -a 256 -c "$ZIP.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.arch }}
+          path: release/${{ env.ZIP }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
