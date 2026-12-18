@@ -34,8 +34,8 @@ npm install && npm run build
 
 | 架构 | 下载 |
 | --- | --- |
-| Apple Silicon（M 系列） | [twig-0.9.3-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/latest/download/twig-0.9.3-arm64-mac.zip) |
-| Intel | [twig-0.9.3-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/latest/download/twig-0.9.3-x64-mac.zip) |
+| Apple Silicon（M 系列） | [twig-0.9.4-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.4/twig-0.9.4-arm64-mac.zip) |
+| Intel | [twig-0.9.4-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.4/twig-0.9.4-x64-mac.zip) |
 
 下载解压后把 `twig.app` 拖进「应用程序」。首次打开如被 Gatekeeper 拦截（未签名应用）：右键 app → 打开 → 打开，或执行 `xattr -dr com.apple.quarantine /Applications/twig.app`。
 
