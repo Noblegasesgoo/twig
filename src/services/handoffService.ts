@@ -118,10 +118,18 @@ export class HandoffService {
     // 9. 质量命令证据：失败=error（exit code 是客观证据，且规范 §1.1 要求测试构建有真实证据）；
     //    已配置但从未执行=warn（启发式提醒，不阻断）；未配置=跳过本检查项
     const quality = new QualityService(this.repos, this.project);
-    const qualityCfg = quality.config();
-    const qualityNames = Object.keys(qualityCfg.commands);
+    let qualityNames: string[] = [];
+    try {
+      qualityNames = Object.keys(quality.config().commands);
+    } catch (e) {
+      issues.push({ level: "warn", check: "quality", message: `请修复质量配置：${e}` });
+    }
+    const latest = quality.latestRun();
+    const evidence = latest && quality.evidence(latest.summary);
+    if (evidence && evidence.state !== "current") {
+      issues.push({ level: "warn", check: "quality-evidence", message: evidence.message });
+    }
     if (qualityNames.length > 0) {
-      const latest = quality.latestRun();
       if (!latest) {
         issues.push({
           level: "warn",
@@ -178,6 +186,7 @@ export class HandoffService {
       errors,
       warnings: issues.length - errors,
       issues,
+      evidence,
     };
     this.repos.recordHandoff(this.project.id, report.ok, JSON.stringify(report));
     return report;

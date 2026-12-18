@@ -116,6 +116,20 @@ args = ["/path/to/twig/dist/index.js"]
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
 | 换机迁移 | 备份 = 拷贝 `~/.twig/` 整个目录；新机器克隆各仓库（`.twig.json` 随仓库走）后重跑 `twig init` 即自动重建功能队列（twig 托管的档案在 `~/.twig/archives/` 内，随备份一并迁移） |
 
+### v0.9.5 交接前验证
+
+先在目标项目运行 `twig doctor`（也可指定 `--root <目录>`）。它只读检查项目登记、配置、数据库版本和完整性、档案位置与冲突、Git 实际生效的 post-commit、异常锁和质量命令。输出会建议如何处理，不执行质量命令，也不创建数据库、迁移档案或修改暂存区。数据库日志不稳定时请正常关闭其它 twig 进程再试，保留日志文件。
+
+在 `.twig.json` 中配置可信的命令，例如 `"qualityCommands": {"test": "npm test"}`。运行 `twig run-quality`（MCP `run_quality`）后，`twig check`、`check_handoff` 和看板会区分最新证据仍有效、已过期或无法判定。每条命令执行前后比对 Git 提交树、暂存区、工作区内容及命令配置，包括未跟踪文件和删除，排除 Git 忽略的未跟踪生成物及 twig 档案。只勾验收清单不会使证据过期。旧记录、非 Git、无法读取的文件、链接或子模块、执行时检测到的变动都可能导致无法判定。过期或无法判定仅告警，失败仍按原规则处理。请检查原因后重跑，普通自检不会自动执行命令，CI 不读取本机历史。
+
+```bash
+twig upgrade-spec --dry-run                    # 当前项目
+twig upgrade-spec --all --dry-run              # 逐项目预演和汇总
+twig upgrade-spec --all --plan <预演返回的指纹>  # 保留相同选项，重新核对后执行
+```
+
+预演支持 `--root`、`--to`、`--force`，会列出目标版本、摘要、覆盖、冲突和跳过原因。MCP `upgrade_spec` 传 `dry_run: true`，执行时去掉该参数并传回 `plan`。带计划执行时，输入变化的项目会跳过，请重新预演。登记、档案位置或托管目录待对齐时，先运行 `twig doctor` 核对再处理。直接运行 `twig upgrade-spec` 仍按当前输入升级。使用 `--force` 可能覆盖本地编辑或重建已删除规范，未裁决的冲突始终需要人工处理。
+
 <a name="development"></a>
 ## 🛠️ 开发
 
@@ -123,7 +137,7 @@ args = ["/path/to/twig/dist/index.js"]
 git clone https://github.com/Noblegasesgoo/twig && cd twig
 npm install
 npm run typecheck    # tsc --noEmit
-npm test             # vitest，194 个测试
+npm test             # vitest
 npm run build        # tsc 产出 dist/
 npm run dev -- status   # tsx 直跑 CLI
 ```

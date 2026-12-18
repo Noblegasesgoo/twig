@@ -175,5 +175,26 @@ describe("MCP update_checklist / run_quality", () => {
     expect(r).toMatchObject({ configured: true, ok: true });
     const report = (await callTool("check_handoff", { root })) as { issues: { check: string }[] };
     expect(report.issues.filter((i) => i.check === "quality")).toHaveLength(0);
+    expect(report).toMatchObject({ evidence: { state: "current" } });
+    writeFileSync(join(root, "new.js"), "new");
+    expect(await callTool("check_handoff", { root })).toMatchObject({ evidence: { state: "stale" } });
   });
+});
+
+it("upgrade_spec dry_run 单项目和批量均不播种、不写入，计划过期保护本地修改", async () => {
+  const path = join(root, "doc/development/spec.md");
+  const dry = await callTool("upgrade_spec", { root, dry_run: true });
+  expect(dry).toMatchObject({ dryRun: true, wouldSeed: true, upgraded: false });
+  expect(repos.latestSpec(project().id)).toBeUndefined();
+  repos.saveSpec(project().id, "1.0.0", "# old\n");
+  const args = { all: true, force: true, to_version: "2.0.0" };
+  const batch = await callTool("upgrade_spec", { ...args, dry_run: true });
+  expect(batch).toMatchObject({ summary: { changes: 1 }, results: [{ result: { version: "2.0.0", wouldUpgrade: true } }] });
+  expect(repos.listSpecVersions(project().id)).toHaveLength(1);
+  expect(readFileSync(path, "utf8")).toBe("# old\n");
+  writeFileSync(path, "late edit");
+  const applied = await callTool("upgrade_spec", { ...args, plan: batch.plan });
+  expect(applied).toMatchObject({ summary: { changes: 0, skipped: 1 } });
+  expect(readFileSync(path, "utf8")).toBe("late edit");
+  expect(repos.listSpecVersions(project().id)).toHaveLength(1);
 });

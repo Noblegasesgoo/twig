@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import type { Project, ProjectFile, QualityCommandResult, QualityRunReport } from "../domain/types.js";
+import type { Project, ProjectFile, QualityEvidence, QualityCommandResult, QualityRunReport } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
-import { ProjectResolver } from "./projectResolver.js";
+import { assess, configHash, snapshot } from "./qualityEvidence.js";
+import { readProjectFile } from "./projectResolver.js";
 
 const DEFAULT_TIMEOUT_SECONDS = 600; // 10 分钟
 const OUTPUT_TAIL_LINES = 20;
@@ -20,15 +21,7 @@ export class QualityService {
 
   /** 读取项目质量配置（.twig.json，旧名兼容经 ProjectResolver）；未配置返回空命令表。 */
   config(): { commands: Record<string, string>; timeoutSeconds: number } {
-    let file: ProjectFile | undefined;
-    try {
-      file = new ProjectResolver(this.repos).resolve(this.project.rootPath).file;
-    } catch {
-      file = undefined; // 配置缺失/损坏时降级为未配置，不阻断自检
-    }
-    const commands = file?.qualityCommands ?? {};
-    const timeoutSeconds = file?.qualityTimeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
-    return { commands, timeoutSeconds };
+    return qualityConfig(readProjectFile(this.project));
   }
 
   /** 未配置 qualityCommands 时返回 configured=false（明确「未配置」，不报错、不入库）。 */
@@ -40,8 +33,17 @@ export class QualityService {
       return { configured: false, ok: true, results: [], startedAt, finishedAt: startedAt };
     }
     const results: QualityCommandResult[] = [];
+    const config = configHash(commands, timeoutSeconds);
     for (const name of names) {
-      results.push(await this.runOne(name, commands[name], timeoutSeconds * 1000));
+      const before = snapshot(this.project, config);
+      const result = await this.runOne(name, commands[name], timeoutSeconds * 1000);
+      const after = snapshot(this.project, config);
+      result.fingerprint = before.fingerprint;
+      if (before.fingerprint.source !== after.fingerprint.source || before.stamps !== after.stamps ||
+          this.currentConfigHash() !== config) {
+        result.fingerprint.problem = `${name} 执行期间源码或配置发生变化`;
+      }
+      results.push(result);
     }
     const report: QualityRunReport = {
       configured: true,
@@ -50,8 +52,27 @@ export class QualityService {
       startedAt,
       finishedAt: new Date().toISOString(),
     };
+    report.evidence = this.evidence(report);
     this.repos.recordQualityRun(this.project.id, report.ok, JSON.stringify(report));
     return report;
+  }
+
+  private currentConfigHash(): string {
+    try {
+      const { commands, timeoutSeconds } = this.config();
+      return configHash(commands, timeoutSeconds);
+    } catch {
+      return "";
+    }
+  }
+
+  evidence(report: QualityRunReport | string): QualityEvidence {
+    try {
+      return assess(typeof report === "string" ? JSON.parse(report) : report,
+        snapshot(this.project, this.currentConfigHash()).fingerprint);
+    } catch {
+      return { state: "unknown", message: "质量证据无法判定：历史摘要损坏，请重跑 twig run-quality" };
+    }
   }
 
   /** 最近一次质量执行（check 检查项消费）；无记录返回 undefined。 */
@@ -123,4 +144,17 @@ function tail(output: string): string {
   let text = lines.slice(-OUTPUT_TAIL_LINES).join("\n").trim();
   if (text.length > OUTPUT_TAIL_MAX_CHARS) text = "…" + text.slice(-OUTPUT_TAIL_MAX_CHARS);
   return text;
+}
+
+export function qualityConfig(file: ProjectFile) {
+  const commands = file.qualityCommands === undefined ? {} : file.qualityCommands;
+  const timeoutSeconds = file.qualityTimeoutSeconds === undefined ? DEFAULT_TIMEOUT_SECONDS : file.qualityTimeoutSeconds;
+  if (!commands || typeof commands !== "object" || Array.isArray(commands) ||
+      Object.entries(commands).some(([name, cmd]) => !name.trim() || typeof cmd !== "string" || !cmd.trim())) {
+    throw new Error("qualityCommands 应为命令名到非空命令字符串的映射");
+  }
+  if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0 || timeoutSeconds * 1000 > 2147483647) {
+    throw new Error("qualityTimeoutSeconds 应为有效的正数秒值");
+  }
+  return { commands, timeoutSeconds };
 }

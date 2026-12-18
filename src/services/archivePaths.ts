@@ -3,7 +3,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import type { Repositories } from "../storage/repositories.js";
 import type { ArchiveLocation, Project } from "../domain/types.js";
-import { twigHome } from "../storage/db.js";
+import { twigHomePath } from "../storage/db.js";
 
 /**
  * 档案路径解析：archiveRoot/specFile 始终是「相对档案根」的路径，两种存储位置只换根目录——
@@ -20,7 +20,7 @@ export function archiveSlug(project: Project): string {
 
 /** 指定存储位置下的档案根（绝对路径）。 */
 export function archiveBaseFor(project: Project, location: ArchiveLocation): string {
-  return location === "twig" ? join(twigHome(), "archives", archiveSlug(project)) : project.rootPath;
+  return location === "twig" ? join(twigHomePath(), "archives", archiveSlug(project)) : project.rootPath;
 }
 
 /** 当前生效存储位置下的档案根（绝对路径）。 */
@@ -74,7 +74,7 @@ export function copyMissingArchiveFiles(fromDir: string, toDir: string): number 
 
 /** 切换位置前先比较所有成对文件。只覆盖上次复制后未动的目标，冲突时整批停止。
  * file_sync 会随日常编辑刷新，不能充当两份档案上次一致时的基线。 */
-export function migrateArchive(repos: Repositories, from: Project, to: Project): number {
+export function planArchiveMigration(repos: Repositories, from: Project, to: Project) {
   const baseline = repos.archiveCopies(from.id);
   const copies = new Map<string, string>();
   const writes = new Map<string, string>();
@@ -123,6 +123,11 @@ export function migrateArchive(repos: Repositories, from: Project, to: Project):
   }
   visit(archiveDir(from));
   plan(specFilePath(from), specFilePath(to));
+  return { writes, copies };
+}
+
+export function migrateArchive(repos: Repositories, from: Project, to: Project): number {
+  const { writes, copies } = planArchiveMigration(repos, from, to);
   for (const [dst, src] of writes) {
     mkdirSync(dirname(dst), { recursive: true });
     writeFileSync(dst, readFileSync(src));
@@ -150,15 +155,21 @@ export interface ArchiveReconcile {
  * 幂等顺带修复「库已改名、档案目录仍是旧 slug」的存量孤儿档案：任意命令 resolve 时自动并回。
  * project 模式或无遗留目录返回 null。
  */
+export function oldArchiveDirs(project: Project): string[] {
+  const root = join(twigHomePath(), "archives");
+  if (!existsSync(root)) return [];
+  return readdirSync(root)
+    .filter(name => name.startsWith(`${project.id}-`) && name !== archiveSlug(project))
+    .filter(name => statSync(join(root, name)).isDirectory())
+    .sort();
+}
+
 export function reconcileManagedArchives(project: Project): ArchiveReconcile | null {
   if (project.archiveLocation !== "twig") return null;
-  const archivesRoot = join(twigHome(), "archives");
+  const archivesRoot = join(twigHomePath(), "archives");
   if (!existsSync(archivesRoot)) return null;
   const current = archiveSlug(project);
-  const stale = readdirSync(archivesRoot)
-    .filter((name) => name.startsWith(`${project.id}-`) && name !== current)
-    .filter((name) => statSync(join(archivesRoot, name)).isDirectory())
-    .sort();
+  const stale = oldArchiveDirs(project);
   if (stale.length === 0) return null;
   const currentDir = join(archivesRoot, current);
   const result: ArchiveReconcile = { mergedFrom: [], moved: 0, leftBehind: 0 };

@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
+import { doctor } from "./services/doctorService.js";
+import { plannedUpgrade } from "./services/upgradeService.js";
 import { openDb } from "./storage/db.js";
 import { Repositories } from "./storage/repositories.js";
 import { ProjectResolver } from "./services/projectResolver.js";
@@ -21,8 +23,10 @@ import type { ProjectFile, QualityRunReport } from "./domain/types.js";
 import { assertArchiveLocation } from "./domain/types.js";
 import { archiveDirFor, archiveRel } from "./services/archivePaths.js";
 
-const db = openDb();
-const repos = new Repositories(db);
+let active: Repositories | undefined;
+function writable(): Repositories {
+  return active ??= new Repositories(openDb());
+}
 
 function collect(value: string, prev: string[]): string[] {
   return [...prev, value];
@@ -38,7 +42,7 @@ function formatQualityReport(report: QualityRunReport): string {
     const tail = r.outputTail ? `\n    ${r.outputTail.split("\n").join("\n    ")}` : "";
     return `  - ${r.name}：${status} · ${r.durationMs}ms · ${r.command}${tail}`;
   });
-  return ["质量命令执行：", ...lines].join("\n");
+  return ["质量命令执行：", ...lines, report.evidence?.message].join("\n");
 }
 
 function writeAgentsEntry(root: string, archiveDir: string, dgPath: string): string {
@@ -65,6 +69,16 @@ const program = new Command();
 program.name("twig").description("树枝状本地开发工作流框架：接入任意开发 Agent，让项目在其上发芽生长，数据全部本地").version(packageVersion());
 
 program
+  .command("doctor")
+  .description("只读诊断项目配置、数据库、档案、Git 钩子、锁和质量命令（不修复、不执行）")
+  .option("--root <path>", "仓库根目录", process.cwd())
+  .action((opts) => {
+    const result = doctor(opts.root);
+    console.log(result.lines.join("\n"));
+    if (!result.ok) process.exitCode = 1;
+  });
+
+program
   .command("init", { isDefault: false })
   .description("在当前仓库初始化：写 .twig.json、登记项目、播种规范、补 AGENTS.md 入口（幂等，可重复执行）")
   .option("--root <path>", "仓库根目录", process.cwd())
@@ -75,6 +89,7 @@ program
   .option("--no-agents-md", "不修改 AGENTS.md")
   .option("--hook", "同时安装 post-commit 自动同步钩子（等价 twig hook install）")
   .action((opts) => {
+    const repos = writable();
     const root = resolve(opts.root);
     mkdirSync(root, { recursive: true });
     // 旧配置文件迁移：.devguard.json → .twig.json（存在 .twig.json 时不动作）
@@ -157,12 +172,14 @@ program
   .option("--root <path>", "仓库根目录", process.cwd())
   .option("--with-quality", "自检前顺带执行质量命令 run-quality（默认不执行，避免拖慢自检）")
   .action(async (opts) => {
+    const repos = writable();
     const { project, file } = new ProjectResolver(repos).resolve(opts.root);
     if (opts.withQuality) {
       const q = await new QualityService(repos, project).run();
       console.log(formatQualityReport(q));
     }
     const report = new HandoffService(repos, project, file.staleLockHours).check();
+    if (report.evidence?.state === "current") console.log(report.evidence.message);
     for (const i of report.issues) {
       console.log(`${i.level === "error" ? "[FAIL]" : "[WARN]"} [${i.check}] ${i.message}`);
     }
@@ -175,6 +192,7 @@ program
   .description("逐条执行 .twig.json 配置的 qualityCommands，结果（命令/exit code/输出摘要）记入本地库并进入自检报告与看板趋势（等价 MCP run_quality）")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action(async (opts) => {
+    const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const report = await new QualityService(repos, project).run();
     console.log(formatQualityReport(report));
@@ -195,6 +213,7 @@ program
   .option("--append <text>", "追加新验收项（未勾选状态，可重复）", collect, [] as string[])
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    const repos = writable();
     if (opts.check.length + opts.uncheck.length + opts.append.length === 0) {
       console.error("错误：至少提供一个 --check / --uncheck / --append");
       process.exit(1);
@@ -212,6 +231,7 @@ program
   .command("status")
   .description("查看全部已登记项目与功能状态（僵尸锁以 ⚠ 标注）")
   .action(() => {
+    const repos = writable();
     const resolver = new ProjectResolver(repos);
     for (const p of repos.listProjects()) {
       let project = p;
@@ -239,6 +259,7 @@ program
   .description("输出当前项目生效的开发工作流规范全文（等价 MCP get_spec）")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     console.log(new SpecService(repos).getSpec(project).content);
   });
@@ -254,6 +275,7 @@ program
   .option("--depends-on <keys>", "依赖的功能 key，逗号分隔", (v: string) => v.split(",").map((s) => s.trim()).filter(Boolean), [] as string[])
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const r = new BranchService(repos, project).startFeature(opts.key, opts.type, opts.session, opts.title, opts.dependsOn, opts.base);
     console.log(JSON.stringify(r, null, 2));
@@ -269,6 +291,7 @@ program
   .option("--title <title>")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const f = new FeatureService(repos, project).updateStatus(opts.key, opts.status, opts.session, opts.title);
     console.log(`${f.key} → ${f.status}（主 Session：${f.mainSession || "无"}）`);
@@ -284,6 +307,7 @@ program
   .option("--ended-at <time>")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const r = new FeatureService(repos, project).appendSession(opts.key, opts.title, opts.content, opts.startedAt, opts.endedAt ?? null);
     console.log(`已追加：${r.path}（第 ${r.seq} 条会话）`);
@@ -297,6 +321,7 @@ program
   .requiredOption("--body <body>", "背景/选项/决策与理由/影响/确认依据")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const r = new FeatureService(repos, project).appendDecision(opts.key, opts.title, opts.body);
     console.log(`已追加：${r.path}（D-${r.seq}）`);
@@ -311,6 +336,7 @@ program
   .option("--force", "持有者失联时强制释放")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((action, opts) => {
+    const repos = writable();
     if (action !== "acquire" && action !== "release") {
       console.error(`错误：未知动作 "${action}"，仅支持 acquire / release`);
       process.exit(1);
@@ -337,6 +363,7 @@ program
   .description("反向同步：扫描仓库档案文件，建立/更新哈希基线（人工改过档案后执行；check 的漂移检测以此为依据）")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const r = new SyncService(repos, project).scan();
     console.log(`扫描 ${r.scanned} 个档案文件：${r.changed} 个更新基线，${r.unchanged} 个无变化`);
@@ -378,6 +405,7 @@ program
   .option("--from <version>")
   .option("--to <version>")
   .action((opts) => {
+    const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const spec = new SpecService(repos);
     console.log(spec.diffVersions(project, opts.from, opts.to));
@@ -389,8 +417,35 @@ program
   .option("--root <path>", "仓库根目录", process.cwd())
   .option("--all", "对所有已登记项目执行（逐项目独立成败，汇总报告）")
   .option("--to <version>", "显式指定新版本号（必须大于当前版本，默认按当前版本递增修订号，如 1.0.1-twig → 1.0.2）")
+  .option("--dry-run", "只读预演，输出目标版本、冲突和执行计划")
+  .option("--plan <fingerprints>", "按预演指纹执行，输入变化则跳过（其余选项保持一致）")
   .option("--force", "放弃三方合并，直接采用模板内容覆盖规范文件（本地修改被覆盖、死文件被重建，决策记录正文留痕）")
   .action((opts) => {
+    if (opts.dryRun || opts.plan !== undefined) {
+      const report = plannedUpgrade(opts, writable);
+      console.log(opts.dryRun ? "只读预演（未写入）" : "按预演计划执行");
+      for (const item of report.results) {
+        const r = item.result;
+        if (!r) {
+          console.log(`${item.name}：${item.error?.startsWith("目录不存在") ? "跳过" : "失败"}，${item.error}`);
+          continue;
+        }
+        console.log(`${item.name}：v${r.fromVersion} → v${r.version} ${r.status} ${r.specPath ?? ""}`);
+        if (r.wouldSeed) console.log("  将播种初始规范版本");
+        if (r.localEditsOverridden) console.log("  --force 覆盖本地修改");
+        if (r.revive) console.log("  --force 重建已删除规范");
+        if (r.deadFileSkipped) console.log("  已删除，跳过物化");
+        if (r.conflictCount) console.log(`  ${r.conflictCount} 处冲突，需人工裁决`);
+        if (r.decisionPath) console.log(`  决策记录：${r.decisionPath}`);
+        if (r.summary) console.log(r.summary);
+      }
+      const s = report.summary;
+      console.log(`---- 汇总：${s.total} 项目 / ${s.changes} 升级 / ${s.latest} 已最新 / ${s.overrides} 覆盖 / ${s.conflicts} 处冲突 / ${s.skipped} 跳过 / ${s.failed} 失败`);
+      if (report.plan) console.log(`保留相同升级选项，将 --dry-run 替换为 --plan ${report.plan}`);
+      if (s.failed) process.exitCode = 1;
+      return;
+    }
+    const repos = writable();
     const spec = new SpecService(repos);
     if (opts.all) {
       const results = spec.upgradeAll({ to: opts.to, force: opts.force });
@@ -436,6 +491,7 @@ program
   .option("--port <port>", "端口号", "8577")
   .option("--host <host>", "监听地址（默认仅本机）", "127.0.0.1")
   .action(async (opts) => {
+    const repos = writable();
     const { startWebServer } = await import("./web/server.js");
     try {
       const handle = await startWebServer(repos, Number(opts.port), opts.host);
@@ -451,7 +507,7 @@ program
   .command("serve", { isDefault: true })
   .description("以 stdio 启动 MCP Server（供 Agent 客户端注册，默认命令）")
   .action(async () => {
-    await startMcpServer(repos);
+    await startMcpServer();
   });
 
 function basename(p: string): string {

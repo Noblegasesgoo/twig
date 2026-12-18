@@ -210,3 +210,74 @@ describe("run-quality CLI", () => {
     expect(r.status).toBe(1);
   });
 });
+
+describe("质量证据与执行结果独立", () => {
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test",
+    "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root });
+  const check = () => new HandoffService(repos, project()).check();
+
+  it("已提交、暂存、未暂存、未跟踪、删除及命令配置变化均提示重跑，重跑可刷新", async () => {
+    const path = join(root, "file with space.ts");
+    writeFileSync(path, "A");
+    writeFileSync(join(root, ".gitignore"), "build/\n");
+    writeConfig({ qualityCommands: { test: "exit 0" } });
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const quality = new QualityService(repos, project());
+    const run = async () => expect((await quality.run()).evidence?.state).toBe("current");
+    const stale = () => {
+      const report = check();
+      expect(report.evidence?.state).toBe("stale");
+      expect(report.issues.find(i => i.check === "quality-evidence")).toMatchObject({ level: "warn" });
+      expect(report.issues.find(i => i.check === "quality")).toBeUndefined();
+    };
+    await run();
+    mkdirSync(join(root, "build"));
+    writeFileSync(join(root, "build/out.js"), "ignored");
+    const checklist = "doc/development/features/one/验收清单.md";
+    mkdirSync(dirname(join(root, checklist)), { recursive: true });
+    writeFileSync(join(root, checklist), "- [x] OK");
+    git("add", checklist);
+    git("commit", "-qm", "checklist");
+    expect(check().evidence?.state).toBe("current");
+    writeFileSync(path, "B");
+    stale();
+    await run();
+    writeFileSync(path, "C");
+    stale();
+    git("add", ".");
+    writeFileSync(path, "B");
+    stale(); // 工作区内容恢复，但暂存内容不同
+    git("commit", "-qm", "source");
+    git("restore", ".");
+    stale();
+    await run();
+    writeFileSync(join(root, "new.ts"), "new");
+    stale();
+    await run();
+    rmSync(path);
+    stale();
+    await run();
+    writeConfig({ qualityCommands: { test: "exit 1" } });
+    stale();
+    expect((await quality.run()).ok).toBe(false);
+    writeFileSync(path, "D");
+    expect(check()).toMatchObject({ ok: false, evidence: { state: "stale" } });
+    expect(check().issues.some(i => i.check === "quality" && i.level === "error")).toBe(true);
+    expect(repos.listQualityRuns(project().id)).toHaveLength(6);
+  });
+
+  it("旧摘要、非 Git 及命令执行中改动均不能给出仍有效", async () => {
+    writeConfig({ qualityCommands: { test: "echo changed > file.ts", lint: "exit 0" } });
+    repos.recordQualityRun(project().id, true, JSON.stringify({ results: [{ name: "test" }] }));
+    expect(check().evidence?.state).toBe("unknown");
+    expect(check().evidence?.message).toContain("旧记录");
+    const quality = new QualityService(repos, project());
+    const result = await quality.run();
+    expect(result.ok).toBe(true);
+    expect(result.results[0].fingerprint?.source).not.toBe(result.results[1].fingerprint?.source);
+    expect(check().evidence?.message).toContain("执行期间");
+    rmSync(join(root, ".git"), { recursive: true });
+    expect((await quality.run()).evidence?.state).toBe("unknown");
+  });
+});

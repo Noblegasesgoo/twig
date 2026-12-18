@@ -1,7 +1,8 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { BASELINE_MIGRATION } from "./repositories.js";
+import { snapshotBytes } from "./snapshot.js";
 import Database from "better-sqlite3";
 
 function deprecate(msg: string): void {
@@ -10,13 +11,18 @@ function deprecate(msg: string): void {
 
 /** 所有本地数据的存放目录：默认 ~/.twig，可用 TWIG_HOME 覆盖。
  *  旧环境变量 DEVGUARD_HOME 仍兼容读取（打弃用提示）。 */
-export function twigHome(): string {
+export function twigHomePath(): string {
   let home = process.env.TWIG_HOME;
   if (!home && process.env.DEVGUARD_HOME) {
     home = process.env.DEVGUARD_HOME;
     deprecate("DEVGUARD_HOME 已更名为 TWIG_HOME，旧变量仍生效但即将移除，请尽快迁移。");
   }
   home ??= join(homedir(), ".twig");
+  return home;
+}
+
+export function twigHome(): string {
+  const home = twigHomePath();
   mkdirSync(home, { recursive: true });
   return home;
 }
@@ -157,4 +163,19 @@ export function openMemoryDb(): Database.Database {
   db.pragma("foreign_keys = ON");
   for (const m of MIGRATIONS) db.exec(m);
   return db;
+}
+
+export const schemaVersion = MIGRATIONS.length;
+
+/** SQLite 即便 readonly 也可能新建 WAL/SHM。只反序列化稳定的内存副本，绝不忽略待合入的日志。 */
+export function withSnapshot<T>(read: (db: Database.Database, version: number) => T): T {
+  const file = join(twigHomePath(), "twig.db");
+  if (!existsSync(file)) throw new Error(`数据库不存在：${file}，请检查 TWIG_HOME 或运行 twig init`);
+  const bytes = snapshotBytes(file);
+  const db = new Database(bytes, { readonly: true });
+  try {
+    return read(db, db.pragma("user_version", { simple: true }) as number);
+  } finally {
+    db.close();
+  }
 }
