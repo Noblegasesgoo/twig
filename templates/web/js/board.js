@@ -170,6 +170,11 @@ export async function runUpgradeSpecAction(name) {
   el.textContent = "升级中…";
   try {
     const r = await runUpgradeSpec(name);
+    if (r.conflictCount || r.deadFileSkipped) {
+      const reason = r.conflictCount ? r.conflictCount + " 处冲突，需人工裁决" : "规范文件已删除，跳过物化";
+      el.textContent = reason + "（v" + r.version + "）" + (r.upgraded ? "，决策记录：" + r.decisionPath : "，未重复写入");
+      return;
+    }
     if (!r.upgraded) {
       el.innerHTML = `<span class="ok">已是最新（v${esc(r.version)}），未产生任何写入</span>`;
       return;

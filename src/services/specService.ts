@@ -7,7 +7,8 @@ import { SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
 import { archiveRel } from "./archivePaths.js";
-import { merge3 } from "./merge3.js";
+import { ProjectResolver } from "./projectResolver.js";
+import { diffHunks, merge3 } from "./merge3.js";
 
 export { SPEC_UPGRADE_FEATURE_KEY };
 
@@ -35,6 +36,27 @@ export function render(content: string, vars: Record<string, string>): string {
   return content.replace(/\{\{(\w+)\}\}/g, (_, k: string) => vars[k] ?? `{{${k}}}`);
 }
 
+const normalize = (text: string) => text.replace(/\r\n/g, "\n");
+function pendingConflicts(text: string): number {
+  return Math.max(text.match(/^<<<<<<<(?: |$)/gm)?.length ?? 0, text.match(/^>>>>>>>(?: |$)/gm)?.length ?? 0);
+}
+
+// v5 及更早的快照可能包含冲突块。仅还原明确标为 twig 模板的一侧，绝不修改历史行。
+function legacyBase(snapshot: string, target: string): string {
+  const base = normalize(snapshot).replace(
+    /^<<<<<<< 本地修改（基于 v[^\n]*\n[\s\S]*?^=======\n([\s\S]*?)^>>>>>>> twig 模板 v[^\n]*(?:\n|$)/gm, "$1",
+  );
+  if (pendingConflicts(base)) throw new Error("旧版冲突基线无法安全还原，请备份人工裁决结果并检查历史版本");
+  if (base === normalize(snapshot)) return base;
+  // 旧冲突快照还可能混有本地增补。仅在旧侧出现的行无法证明是模板删除，
+  // 从共同祖先剔除，让本地侧继续保留这些行。
+  const lines = base.split("\n");
+  for (const h of diffHunks(lines, target.split("\n")).reverse()) {
+    if (!h.lines.length) lines.splice(h.baseStart, h.baseEnd - h.baseStart);
+  }
+  return lines.join("\n");
+}
+
 export class SpecService {
   constructor(private repos: Repositories) {}
 
@@ -45,13 +67,18 @@ export class SpecService {
     const template = loadTemplate("spec/通用开发工作流规范.md");
     const content = render(template, { archive_root: project.archiveRoot });
     const version = "1.0.1-twig";
-    this.repos.saveSpec(project.id, version, content);
+    this.repos.saveSpec(project.id, version, content, content);
     return version;
   }
 
   getSpec(project: Project): { version: string; content: string } {
     const spec = this.repos.latestSpec(project.id);
-    if (spec) return { version: spec.version, content: spec.content };
+    if (spec) {
+      const path = new ArchiveService(project).specPath;
+      // 升级快照不可变。裁决后读取实际规范，避免继续下发旧标记。
+      const content = pendingConflicts(spec.content) && existsSync(path) ? readFileSync(path, "utf8") : spec.content;
+      return { version: spec.version, content };
+    }
     this.seedFor(project);
     return this.getSpec(project);
   }
@@ -82,19 +109,7 @@ export class SpecService {
     return header + diffLines(a, b);
   }
 
-  /**
-   * 规范升级助手：以 templates/spec 当前模板为新版本——版本号递增写入 spec_versions、
-   * 三方合并物化仓库规范文件（基线 = 库内当前版本 × 本地文件 × 新模板：本地增量尽量保留、
-   * 模板修正尽量落入，无法裁决处写入 <<<<<<< / >>>>>>> 显式冲突标记）、自动追加含 diff 摘要
-   * 与合并裁决的决策记录（写入穿透：库 + 文件双落盘，决策记录为 features/规范升级/决策记录.md
-   * 单文件，不建六件套）。
-   * 幂等：以当前版本号为版本戳做三方合并探测，合并结果与现行内容一致即「已是最新」，零写入。
-   * 守卫：项目目录不存在直接报错跳过（不复活目录树）；--force 放弃合并、直接采用模板内容
-   * （本地修改被覆盖，决策记录正文留痕）；opts.to 必须大于当前版本（语义化比较），且不得命中
-   * 已有历史版本；死文件不复活——规范文件曾被物化（存在同步基线）后被本地删除时，仅库内版本
-   * 递增，不重建文件（从未物化过的缺失文件正常创建）。
-   * opts.template 仅供测试注入模板；opts.to 显式指定新版本号（默认修订号 +1）。
-   */
+  /** 物化快照用于历史与 diff，只有干净模板参与下一次三方合并。 */
   upgrade(project: Project, opts: { to?: string; template?: string; force?: boolean } = {}): SpecUpgradeResult {
     // M3：项目目录已被删除/移走时绝不重建目录树（upgrade --all 批量场景的红线）
     if (!existsSync(project.rootPath)) {
@@ -110,40 +125,37 @@ export class SpecService {
     const sync = new SyncService(this.repos, project);
     const diskExists = existsSync(specPath);
     const onDisk = diskExists ? readFileSync(specPath, "utf8") : null;
-    const baseLines = current.content.split("\n");
-    // 死文件判定：文件不在磁盘但存在同步基线 = 曾经物化后被有意删除，升级不得使其复活（--force 显式恢复除外）
     const deadFile = !diskExists && this.repos.getFileHash(project.id, archiveRel(project, specPath)) !== undefined;
     const revive = deadFile && opts.force === true;
-    // 本地侧缺失（死文件/从未物化）时以基线为本地侧，等价于纯模板落地
-    const localLines = (onDisk ?? current.content).split("\n");
-
-    // 幂等判定：模板按当前版本号归一后做合并探测，结果与现行内容一致即已是最新
-    const probe = merge3(baseLines, localLines, stampSpecVersion(rendered, current.version).split("\n"), {
-      local: "本地",
-      incoming: "模板",
-    });
-    if (probe.lines.join("\n") === current.content) {
-      return { upgraded: false, status: "已是最新", fromVersion: current.version, version: current.version };
+    const pending = pendingConflicts(normalize(onDisk ?? ""));
+    const unchanged = { upgraded: false, fromVersion: current.version, version: current.version };
+    if (pending) {
+      return { ...unchanged, status: "待人工裁决", conflictCount: pending, specPath };
+    }
+    const target = normalize(stampSpecVersion(rendered, current.version));
+    const base = normalize(current.template ?? legacyBase(current.content, target));
+    if (base === target && !revive && !(opts.force && onDisk !== null && normalize(onDisk) !== target)) {
+      return { ...unchanged, status: deadFile ? "已跳过" : "已是最新", deadFileSkipped: deadFile };
     }
     const version = nextSpecVersion(current.version, opts.to);
-    const incoming = stampSpecVersion(rendered, version);
+    const incoming = normalize(stampSpecVersion(rendered, version));
 
     let content: string;
     let conflictCount = 0;
     let localEditsOverridden = false;
     if (opts.force) {
       // --force：放弃合并，直接采用模板内容（覆盖本地修改，正文留痕）
-      content = incoming;
-      localEditsOverridden = onDisk !== null && onDisk !== current.content;
+      content = onDisk?.includes("\r\n") ? incoming.replace(/\n/g, "\r\n") : incoming;
+      localEditsOverridden = onDisk !== null && normalize(onDisk) !== base;
     } else {
-      const merged = merge3(baseLines, localLines, incoming.split("\n"), {
+      const merged = merge3(base.split("\n"), (onDisk ?? base).split("\n"), incoming.split("\n"), {
         local: `本地修改（基于 v${current.version}）`,
         incoming: `twig 模板 v${version}`,
       });
       content = merged.lines.join("\n");
       conflictCount = merged.conflicts.length;
     }
-    this.repos.saveSpec(project.id, version, content);
+    this.repos.saveSpec(project.id, version, content, incoming);
 
     // 物化到仓库文件（死文件不复活：仅库内版本递增；--force 显式恢复），并刷新同步基线避免漂移误报
     if (!deadFile || revive) {
@@ -156,7 +168,7 @@ export class SpecService {
     // 段落/条目级 diff 摘要 + 合并裁决 + 决策记录（库 + 文件双落；单文件落盘，不建六件套/索引行）
     const summary = summarizeSpecDiff(current.content, content);
     const bodyLines = [
-      `- 升级路径：v${current.version} → v${version}（内置模板已更新，模板先行）`,
+      `- 升级路径：v${current.version} → v${version}（模板先行）`,
       `- 规范文件：${project.specFile}（三方合并物化：基线 v${current.version} × 本地文件 × 模板 v${version}，本地增量保留、模板修正落入）`,
     ];
     if (deadFile && !revive) {
@@ -168,11 +180,11 @@ export class SpecService {
       bodyLines.push(`- ⚠️ 本次升级使用 --force 重建了此前被本地删除的规范文件（死文件显式复活）`);
     }
     if (localEditsOverridden) {
-      bodyLines.push(`- ⚠️ 本次升级使用 --force 覆盖了对规范文件的本地修改（磁盘内容此前与库内 v${current.version} 不一致）`);
+      bodyLines.push(`- ⚠️ 本次升级使用 --force 覆盖了对规范文件的本地修改（磁盘内容此前与模板基线 v${current.version} 不一致）`);
     }
     if (conflictCount > 0) {
       bodyLines.push(
-        `- ⚠️ 合并存在 ${conflictCount} 处冲突，已在规范文件中用 <<<<<<< / >>>>>>> 标记标出（两侧内容并存），需人工裁决后再次升级；twig 未做任何静默取舍`,
+        `- ⚠️ 合并存在 ${conflictCount} 处冲突，已在规范文件中用 <<<<<<< / >>>>>>> 标记标出（两侧内容并存），请人工裁决并保存文件，后续升级会保留裁决；twig 未做任何静默取舍`,
       );
     }
     const body = [
@@ -212,7 +224,8 @@ export class SpecService {
   upgradeAll(opts: { to?: string; template?: string; force?: boolean } = {}): SpecUpgradeProjectResult[] {
     return this.repos.listProjects().map((p) => {
       try {
-        return { name: p.name, rootPath: p.rootPath, ok: true, result: this.upgrade(p, opts) };
+        const project = new ProjectResolver(this.repos).refresh(p).project;
+        return { name: project.name, rootPath: project.rootPath, ok: true, result: this.upgrade(project, opts) };
       } catch (e) {
         return { name: p.name, rootPath: p.rootPath, ok: false, error: e instanceof Error ? e.message : String(e) };
       }

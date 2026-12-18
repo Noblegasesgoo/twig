@@ -149,10 +149,11 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
           let project = p;
           let staleLockHours: number | undefined;
           try {
-            const resolved = resolver.resolve(p.rootPath);
+            const resolved = resolver.refresh(p);
             project = resolved.project;
             staleLockHours = resolved.file.staleLockHours;
-          } catch {
+          } catch (error) {
+            if (existsSync(p.rootPath)) throw error;
             // 目录不可达的按默认阈值，概览整体不因此失败
           }
           return {
@@ -172,7 +173,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
       // ---- 开工登记：复用 branchService.startFeature（枚举/ref/锁校验全在 service 层） ----
       const startMatch = url.pathname.match(/^\/api\/start-feature\/(.+)$/);
       if (route.startsWith("POST ") && startMatch) {
-        const p = repos.getProjectByName(decodeURIComponent(startMatch[1]));
+        const p = new ProjectResolver(repos).byName(decodeURIComponent(startMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         let payload: Record<string, unknown>;
         try {
@@ -204,7 +205,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
       // ---- 状态流转：复用 featureService.updateStatus（枚举校验在 service 层） ----
       const updateMatch = url.pathname.match(/^\/api\/update-status\/(.+)$/);
       if (route.startsWith("POST ") && updateMatch) {
-        const p = repos.getProjectByName(decodeURIComponent(updateMatch[1]));
+        const p = new ProjectResolver(repos).byName(decodeURIComponent(updateMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         let payload: Record<string, unknown>;
         try {
@@ -228,7 +229,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
 
       const handoffMatch = url.pathname.match(/^\/api\/handoff\/(.+)$/);
       if (route.startsWith("POST ") && handoffMatch) {
-        const p = repos.getProjectByName(decodeURIComponent(handoffMatch[1]));
+        const p = new ProjectResolver(repos).byName(decodeURIComponent(handoffMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         json(res, 200, new HandoffService(repos, p).check());
         return;
@@ -236,7 +237,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
 
       const syncMatch = url.pathname.match(/^\/api\/sync\/(.+)$/);
       if (route.startsWith("POST ") && syncMatch) {
-        const p = repos.getProjectByName(decodeURIComponent(syncMatch[1]));
+        const p = new ProjectResolver(repos).byName(decodeURIComponent(syncMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         json(res, 200, new SyncService(repos, p).scan());
         return;
@@ -254,7 +255,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
       };
       const upgradeMatch = url.pathname.match(/^\/api\/upgrade-spec\/(.+)$/);
       if (route.startsWith("POST ") && upgradeMatch) {
-        const p = repos.getProjectByName(decodeURIComponent(upgradeMatch[1]));
+        const p = new ProjectResolver(repos).byName(decodeURIComponent(upgradeMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         json(res, 200, new SpecService(repos).upgrade(p, { force: await upgradeForce() }));
         return;
@@ -267,7 +268,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
 
       const historyMatch = url.pathname.match(/^\/api\/handoff-history\/(.+)$/);
       if (route.startsWith("GET ") && historyMatch) {
-        const p = repos.getProjectByName(decodeURIComponent(historyMatch[1]));
+        const p = new ProjectResolver(repos).byName(decodeURIComponent(historyMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200));
         const runs = repos
@@ -292,7 +293,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
       // 质量执行趋势：最近 run_quality 结果的通过与否与失败命令名
       const qualityHistoryMatch = url.pathname.match(/^\/api\/quality-history\/(.+)$/);
       if (route.startsWith("GET ") && qualityHistoryMatch) {
-        const p = repos.getProjectByName(decodeURIComponent(qualityHistoryMatch[1]));
+        const p = new ProjectResolver(repos).byName(decodeURIComponent(qualityHistoryMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200));
         const runs = repos
@@ -317,7 +318,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
       // ---- 档案文件浏览与编辑（仅 archiveRoot 内 .md，路径穿越防护在 ArchiveService） ----
       const filesMatch = url.pathname.match(/^\/api\/files\/(.+)$/);
       if (route.startsWith("GET ") && filesMatch) {
-        const p = repos.getProjectByName(decodeURIComponent(filesMatch[1]));
+        const p = new ProjectResolver(repos).byName(decodeURIComponent(filesMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         json(res, 200, { project: p.name, files: new ArchiveService(p).listArchiveFiles() });
         return;
@@ -325,7 +326,7 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
 
       const fileMatch = url.pathname.match(/^\/api\/file\/(.+)$/);
       if (fileMatch) {
-        const p = repos.getProjectByName(decodeURIComponent(fileMatch[1]));
+        const p = new ProjectResolver(repos).byName(decodeURIComponent(fileMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         const archive = new ArchiveService(p);
         const rel = url.searchParams.get("path") ?? "";

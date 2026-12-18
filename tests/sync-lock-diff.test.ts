@@ -49,8 +49,8 @@ describe("SyncService 漂移检测", () => {
   it("check_handoff 对漂移报 warn 且不阻断", () => {
     const features = new FeatureService(repos, project());
     const { path } = features.appendSession("feat-b", "会话", "内容", "2026-12-08T10:00:00+08:00", null);
-    execFileSync("git", ["-C", root, "add", "-A"]); // 消除暂存 error，隔离漂移变量
     writeFileSync(path, "外部修改\n", { flag: "a" });
+    execFileSync("git", ["-C", root, "add", "--", path]); // 暂存修改，隔离漂移变量
     const report = new HandoffService(repos, project()).check();
     expect(report.ok).toBe(true);
     expect(report.issues.filter((i) => i.check === "drift" && i.level === "warn").length).toBe(1);
@@ -114,7 +114,7 @@ describe("lockHeldMs 多格式兼容解析", () => {
   it("旧格式 localtime 字符串：按读取机器本地时区解释（维持现状行为）", () => {
     // "2026-12-10 20:00:00" 按本机时区解析； Asia/Shanghai 下 = UTC 12:00
     const local = new Date("2026-12-10T20:00:00").getTime();
-    expect(lockHeldMs("2026-12-10 20:00:00", now)).toBe(now - local);
+    expect(lockHeldMs("2026-12-10 20:00:00", local + 60_000)).toBe(60_000);
   });
 
   it("无法解析的字符串按刚获取处理（heldMs 0），未来时间不产生负值", () => {

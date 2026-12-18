@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -90,6 +90,7 @@ describe("HandoffService", () => {
     archive.initFeature("f3", "功能三");
     const checklist = join(archive.featureDir("f3"), "验收清单.md");
     writeFileSync(checklist, "- [x] 测试已执行（对数未完成）\n");
+    archive.gitAdd([checklist]); // 仅测试否定措辞，不引入未暂存修改
     const report = new HandoffService(repos, project()).check();
     expect(report.issues.filter((i) => i.check === "checklist-heuristic" && i.level === "warn").length).toBe(1);
     expect(report.ok).toBe(true); // warn 不阻断
@@ -198,5 +199,27 @@ describe("僵尸锁提示（stale-lock warn）", () => {
     expect(state.lock?.heldMs).toBeGreaterThan(24 * 3600 * 1000);
     const fresh = new FeatureService(repos, project()).getState("feat-state");
     expect(fresh.lock?.sessionId).toBe("S-1");
+  });
+});
+
+describe("只读 CI 自检", () => {
+  it("不补缺失文件，不暂存本地修改，不创建配置", () => {
+    const spec = join(root, project().specFile);
+    const status = () => execFileSync("git", ["-C", root, "status", "--porcelain"], { encoding: "utf8" });
+    writeFileSync(spec, "changed");
+    const before = status();
+    expect(before).toMatch(/^AM /m);
+    const report = HandoffService.checkCheckout(root);
+    expect(report.issues.map(i => i.check)).toEqual(expect.arrayContaining(["index-exists", "git-staged"]));
+    expect(status()).toBe(before);
+    rmSync(spec);
+    expect(HandoffService.checkCheckout(root).issues.some(i => i.check === "spec-exists")).toBe(true);
+    expect(existsSync(spec)).toBe(false);
+    expect(existsSync(join(root, ".twig.json"))).toBe(false);
+  });
+
+  it("无法验证托管档案时明确失败", () => {
+    writeFileSync(join(root, ".twig.json"), JSON.stringify({ archiveLocation: "twig" }));
+    expect(() => HandoffService.checkCheckout(root)).toThrow(/无法验证.*托管档案/);
   });
 });

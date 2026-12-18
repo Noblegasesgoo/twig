@@ -54,9 +54,9 @@ node $DG init --root "$(git rev-parse --show-toplevel)" --name "$(basename "$(gi
 
 `init` 自动完成：登记项目 → 写 `.twig.json`（若发现旧文件 `.devguard.json` 会自动迁移并提示）→ 生成 `doc/development/`（规范 + 开发索引）→ 在 `AGENTS.md` 追加 twig 入口段。
 
-**post-commit 自动同步（可选，推荐）**：加 `--hook`（或事后执行 `node $DG hook install`）在 `.git/hooks/post-commit` 安装钩子——每次 commit 后自动 `twig sync` 重建漂移基线，消除「人工改过档案忘记 sync → 误报漂移」的常见噪声。钩子带 twig 标记段：重复 install 幂等、uninstall 恢复备份；已有第三方 post-commit 会先备份成 `post-commit.twig-backup` 再覆盖。卸载：`node $DG hook uninstall`。
+**post-commit 自动同步（可选，推荐）**：加 `--hook`（或事后执行 `node $DG hook install`）在 Git 实际使用的 hooks 目录安装钩子。提交时按当前工作树运行 `twig sync`。单工作树默认目录中的第三方钩子会备份，可执行时仍会调用，卸载时恢复。外部路径、共享目录或自定义目录中已有的第三方钩子请手动集成。卸载：`node $DG hook uninstall`。
 
-**档案存储位置（可选，接入时与开发者确认）**：默认档案随仓库走（`doc/development/`，进 Git）；若开发者不希望约束档案进仓库，加 `--archive-location twig` 改由 twig 集中托管（存本机 `~/.twig/archives/`，备份 `~/.twig/` 时一并带走）。切换位置随时重跑 `twig init --archive-location <project|twig>`，旧档案自动复制、已有文件不覆盖。
+**档案存储位置（可选，接入时与开发者确认）**：默认档案随仓库走（`doc/development/`，进 Git）；若开发者不希望约束档案进仓库，加 `--archive-location twig` 改由 twig 集中托管（存本机 `~/.twig/archives/`，备份 `~/.twig/` 时一并带走）。切换位置随时重跑 `twig init --archive-location <project|twig>`，旧档案自动复制，只更新上次迁移后未改的旧副本。双边有修改或缺少共同基线时，保留两份并提示人工合并。
 
 逐项核对输出后：
 
@@ -113,7 +113,7 @@ git add -- <本任务相关路径>     # 显式暂存；commit 留给开发者
 | `lock acquire` 退出码 1 | 功能被其他 Session 持有，输出里有持有者 id，先协调 |
 | `check` 报档案未暂存 | `git add -- <提示路径>` |
 | 换机器后 `status` 看不到项目 | 在新机器重跑第 3 步 init（`.twig.json` 已随仓库过来） |
-| 档案想改放 twig 托管（或移回仓库） | 重跑 `node $DG init --root . --archive-location twig`（或 `project`）：旧档案自动复制到新位置，两边已有文件都不覆盖 |
+| 档案想改放 twig 托管（或移回仓库） | 重跑 `node $DG init --root . --archive-location twig`（或 `project`）：自动更新未改动的旧副本，遇到冲突先合并两份文件再重试 |
 | 人工改过档案后 `check` 反复报漂移 | 装一次自动同步：`node $DG hook install`（commit 后自动 sync）；一次性手动同步用 `node $DG sync` |
 | 弃用提示 `DEVGUARD_HOME` / `.devguard.json` | 旧名称仍生效；把环境变量改为 `TWIG_HOME`、执行 `git mv .devguard.json .twig.json` 即可消除 |
 

@@ -260,14 +260,14 @@ export class ArchiveService {
         [
           "-c", "core.quotePath=false",
           "-C", this.root,
-          "status", "--porcelain", "--untracked-files=all", "--", this.project.archiveRoot,
+          "status", "--porcelain", "--untracked-files=all", "--no-renames", "-z", "--", this.project.archiveRoot, this.project.specFile,
         ],
         { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
       );
       return out
-        .split("\n")
-        .filter((l) => /\.md$/.test(l) && /^( M|MM|\?\?)/.test(l))
-        .map((l) => l.slice(3).trim().replace(/^"|"$/g, ""));
+        .split("\0")
+        .filter(l => l.length >= 4 && (l.endsWith(".md") || l.slice(3) === this.project.specFile) && l[1] !== " ")
+        .map(l => l.slice(3));
     } catch {
       return [];
     }

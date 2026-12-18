@@ -122,7 +122,8 @@ describe("CLI 僵尸锁提示", () => {
   });
 
   it(".twig.json staleLockHours 配置覆盖默认阈值", () => {
-    writeFileSync(join(root, ".twig.json"), JSON.stringify({ name: "demo", archiveRoot: "doc/development", specFile: "doc/development/spec.md", staleLockHours: 1 }));
+    const config = join(root, ".twig.json");
+    writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), staleLockHours: 1 }));
     runCli(["lock", "acquire", "--key", "z2", "--session", "S-1", "--root", root], home);
     const db = new Database(join(home, "twig.db"));
     const past = new Date(Date.now() - 2 * 3600 * 1000);
@@ -170,4 +171,15 @@ describe("devguard → twig 兼容回退", () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stderr).toContain(".devguard.json");
   });
+});
+
+it("--all 汇总未决冲突，不误报已最新", () => {
+  const file = join(root, "doc/development/通用开发工作流规范.md");
+  const marked = "<<<<<<< 本地\nx\n=======\ny\n>>>>>>> 模板\n";
+  writeFileSync(file, marked);
+  const r = runCli(["upgrade-spec", "--all"], home);
+  expect(r.stdout).toContain("待人工裁决");
+  expect(r.stdout).toContain("0 已最新");
+  expect(r.stdout).toContain("1 处冲突");
+  expect(readFileSync(file, "utf8")).toBe(marked);
 });

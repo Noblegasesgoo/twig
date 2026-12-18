@@ -110,6 +110,7 @@ export interface DecisionEntry {
 }
 
 export interface SpecVersion {
+  template: string | null;
   id: number;
   projectId: number;
   version: string;
@@ -119,9 +120,9 @@ export interface SpecVersion {
 
 /** upgrade_spec 单项目升级结果 */
 export interface SpecUpgradeResult {
-  /** false = 模板与现行版本一致（已是最新），未产生任何写入 */
+  /** false = 模板未变或有未决冲突，未产生升级写入 */
   upgraded: boolean;
-  /** 人类可读状态：已升级 / 已是最新 */
+  /** 人类可读状态：已升级 / 已是最新 / 待人工裁决 / 已跳过 */
   status: string;
   fromVersion: string;
   /** 升级后的新版本号（upgraded=false 时为当前版本） */

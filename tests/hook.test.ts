@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, realpathSync, statSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +26,7 @@ let root: string;
 let home: string;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "twig-hook-"));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "twig-hook-")));
   home = mkdtempSync(join(tmpdir(), "twig-home-"));
   writeFileSync(join(home, "twig.db"), "");
   const gitInit = git(root, ["init", "-q"]);
@@ -52,10 +52,10 @@ describe("twig hook install", () => {
     const content = readFileSync(p, "utf8");
     expect(content).toContain("# >>> twig post-commit hook >>>");
     expect(content).toContain("sync --root");
-    expect(content).toContain(root);
+    expect(content).not.toContain(root);
+    expect(content).toContain("git rev-parse --show-toplevel");
     // 可执行权限（git 钩子必需）
-    const stat = spawnSync("stat", ["-f", "%Lp", p], { encoding: "utf8" });
-    expect(stat.stdout.trim()).toBe("755");
+    expect(statSync(p).mode & 0o777).toBe(0o755);
   });
 
   it("幂等：重复 install 不重复备份、不报错", () => {
@@ -151,5 +151,61 @@ describe("post-commit 钩子端到端", () => {
     expect(commit.status, commit.stderr).toBe(0);
     expect(existsSync(mockOut)).toBe(true);
     expect(readFileSync(mockOut, "utf8")).toContain(`sync --root ${root}`);
+  });
+});
+
+describe("Git 实际 hooks 目录", () => {
+  const commit = (dir: string, bin: string) => {
+    const r = git(dir, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "test"],
+      { TWIG_BIN: bin, TWIG_HOME: home });
+    expect(r.status, r.stderr).toBe(0);
+  };
+
+  it("linked worktree 共用默认 hook，每次按提交工作树执行；共享第三方 hook 不接管", () => {
+    const bin = join(home, "mock");
+    const log = join(home, "log");
+    writeFileSync(bin, '#!/bin/sh\nprintf "%s\\n" "$3" >> "' + log + '"\n', { mode: 0o755 });
+    commit(root, bin);
+    const linked = join(realpathSync(home), "linked tree");
+    expect(git(root, ["worktree", "add", "-q", "--detach", linked]).status).toBe(0);
+    const install = runCli(["hook", "install", "--root", linked], home);
+    expect(install.status, install.stderr).toBe(0);
+    expect(runCli(["hook", "install", "--root", root], home).stdout).toContain("幂等");
+    commit(linked, bin);
+    commit(root, bin);
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([linked, root]);
+    expect(runCli(["hook", "uninstall", "--root", linked], home).status).toBe(0);
+    expect(runCli(["hook", "uninstall", "--root", root], home).stdout).toContain("未发现");
+    writeFileSync(hookPath(), "#!/bin/sh\nexit 0\n");
+    expect(runCli(["hook", "install", "--root", linked], home).status).toBe(1);
+    expect(readFileSync(hookPath(), "utf8")).toBe("#!/bin/sh\nexit 0\n");
+  });
+
+  it("使用仓库内 core.hooksPath，拒绝改写外部目录", () => {
+    git(root, ["config", "core.hooksPath", ".custom-hooks"]);
+    expect(runCli(["hook", "install", "--root", root], home).status).toBe(0);
+    const custom = join(root, ".custom-hooks", "post-commit");
+    expect(existsSync(custom)).toBe(true);
+    expect(existsSync(hookPath())).toBe(false);
+    expect(runCli(["hook", "uninstall", "--root", root], home).status).toBe(0);
+    expect(existsSync(custom)).toBe(false);
+    git(root, ["config", "core.hooksPath", home]);
+    writeFileSync(join(home, "post-commit"), "third-party");
+    for (const action of ["install", "uninstall"]) {
+      expect(runCli(["hook", action, "--root", root], home).stderr).toContain("core.hooksPath");
+    }
+    expect(readFileSync(join(home, "post-commit"), "utf8")).toBe("third-party");
+  });
+
+  it("保留普通仓库原钩子的执行和卸载权限", () => {
+    const marker = join(home, "third-party");
+    const script = '#!/bin/sh\ntouch "' + marker + '"\n';
+    writeFileSync(hookPath(), script, { mode: 0o700 });
+    expect(runCli(["hook", "install", "--root", root], home).status).toBe(0);
+    commit(root, "/usr/bin/false");
+    expect(existsSync(marker)).toBe(true);
+    expect(runCli(["hook", "uninstall", "--root", root], home).status).toBe(0);
+    expect(readFileSync(hookPath(), "utf8")).toBe(script);
+    expect(statSync(hookPath()).mode & 0o777).toBe(0o700);
   });
 });

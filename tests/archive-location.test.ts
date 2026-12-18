@@ -10,7 +10,7 @@ import { FeatureService } from "../src/services/featureService.js";
 import { HandoffService } from "../src/services/handoffService.js";
 import { ProjectResolver } from "../src/services/projectResolver.js";
 import { SpecService } from "../src/services/specService.js";
-import { archiveDirFor, archiveSlug, copyMissingArchiveFiles } from "../src/services/archivePaths.js";
+import { archiveDirFor, archiveSlug, reconcileManagedArchives, copyMissingArchiveFiles } from "../src/services/archivePaths.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -227,6 +227,15 @@ describe("项目改名：twig 托管档案迁移（HIGH 回归）", () => {
     );
   }
 
+  it("仅大小写改名一次对齐，下一次解析不再提示", () => {
+    const before = registerManaged("Demo");
+    seedAndWrite(before);
+    const after = registerManaged("demo");
+    expect(readdirSync(join(home, "archives"))).toEqual([archiveSlug(after)]);
+    expect(existsSync(new ArchiveService(after).specPath)).toBe(true);
+    expect(reconcileManagedArchives(after)).toBeNull();
+  });
+
   it("register 改名：旧 slug 目录整体迁移，档案仍可读写（文件 + 库双断言）", () => {
     const p1 = registerManaged(); // demo / twig 托管
     const before = seedAndWrite(p1);
@@ -338,6 +347,36 @@ describe("CLI：init --archive-location", () => {
     expect(cfg.archiveLocation).toBe("twig");
   });
 
+  it("旧配置自定义路径和字段完整保留，往返更新旧副本，双边改动拒绝回退", () => {
+    const config = { name: "demo", archiveRoot: "notes", specFile: "rules/custom.md",
+      staleLockHours: 48, qualityCommands: { lint: "true" }, custom: ["keep"] };
+    writeFileSync(join(root, ".devguard.json"), JSON.stringify(config));
+    mkdirSync(join(root, "notes"));
+    mkdirSync(join(root, "rules"));
+    const file = join(root, "notes/history.md");
+    writeFileSync(file, "start");
+    writeFileSync(join(root, config.specFile), "custom spec");
+    const change = (location: string) => runCli(["init", "--root", root, "--no-agents-md", "--archive-location", location]);
+    const first = change("twig");
+    expect(first.status, first.stderr).toBe(0);
+    const stored = () => JSON.parse(readFileSync(join(root, ".twig.json"), "utf8"));
+    expect(stored()).toEqual({ ...config, archiveLocation: "twig" });
+    const base = join(home, "archives", "1-demo");
+    const managed = join(base, "notes/history.md");
+    expect(readFileSync(join(base, config.specFile), "utf8")).toBe("custom spec");
+    writeFileSync(managed, "new");
+    expect(change("project").status).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe("new");
+    writeFileSync(file, "project edit");
+    writeFileSync(managed, "managed edit");
+    const conflict = change("twig");
+    expect(conflict.status).not.toBe(0);
+    expect(conflict.stderr).toContain("档案迁移冲突");
+    expect(stored().archiveLocation).toBe("project");
+    expect(readFileSync(file, "utf8")).toBe("project edit");
+    expect(readFileSync(managed, "utf8")).toBe("managed edit");
+  });
+
   it("非法 --archive-location 报错退出非 0，不产生档案", () => {
     const r = runCli(["init", "--root", root, "--no-agents-md", "--archive-location", "nowhere"]);
     expect(r.status).not.toBe(0);
@@ -374,4 +413,17 @@ describe("CLI：init --archive-location", () => {
     expect(s2.status, s2.stderr).toBe(0);
     expect(readFileSync(sessionFile, "utf8")).toContain("会话二"); // 改名后追加仍落新目录
   });
+});
+
+it("手改位置后直接 --all，规范从原位置迁移且只升级新位置", () => {
+  const p = register("project");
+  mkdirSync(join(root, p.archiveRoot), { recursive: true });
+  writeFileSync(join(root, p.specFile), "old\n");
+  repos.saveSpec(p.id, "1.0.0", "old\n");
+  writeFileSync(join(root, ".twig.json"), JSON.stringify({ archiveLocation: "twig" }));
+  const r = new SpecService(repos).upgradeAll({ template: "next\n" });
+  expect(r[0].result?.upgraded).toBe(true);
+  expect(project().archiveLocation).toBe("twig");
+  expect(readFileSync(join(managedBase(), p.specFile), "utf8")).toBe("next\n");
+  expect(readFileSync(join(root, p.specFile), "utf8")).toBe("old\n");
 });
