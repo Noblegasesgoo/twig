@@ -1,3 +1,4 @@
+import { maxDecision } from "./decisionService.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../domain/types.js";
@@ -119,7 +120,8 @@ export class FeatureService {
   appendDecision(key: string, title: string, body: string): { path: string; seq: number } {
     const archive = new ArchiveService(this.project);
     archive.initFeature(key, key);
-    const seq = this.repos.appendDecision(this.project.id, key, title, body).seq;
+    const seq = this.repos.appendDecision(this.project.id, key, title, body,
+      maxDecision(join(archive.featureDir(key), "决策记录.md"))).seq;
     const text = [`## D-${seq}：${title}`, ``, body, ``].join("\n");
     const path = archive.appendToFile(key, "决策记录.md", text);
     this.sync.recordFile(path);

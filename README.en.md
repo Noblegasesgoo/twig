@@ -85,7 +85,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 <a name="how-it-works"></a>
 ## 🌳 How it works
 
-- **Four entries, one service**: CLI (17 commands; the default `serve` is the stdio MCP server), MCP Server (15 tools — register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
+- **Four entries, one service**: CLI (the default `serve` is the stdio MCP server), MCP Server (register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
 - **Single-file SQLite storage**: project registry, feature/session/decision index, spec versions, sync baselines, locks, and self-check history all live in `~/.twig/twig.db` (WAL); per-project path mapping lives in each repo's `.twig.json` (travels with Git).
 - **Write-through to the six-piece archive**: feature contract, current progress, requirements & design, decision log, session log, acceptance checklist — every write lands in both SQLite and repo Markdown files (append-only, history is never rewritten). Repo files are authoritative; the database provides versioning, indexing, and validation.
 - **Templates first**: spec and archive wording comes from `templates/`; spec upgrades are materialized in batch via `twig upgrade-spec --all` — never hand-edit generated artifacts.
@@ -116,7 +116,28 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Auto reverse-sync after commit (post-commit hook runs `twig sync`, eliminating false drift alarms from forgotten syncs) | `twig hook install` (remove with `twig hook uninstall`; `twig init --hook` installs during onboarding) |
 | CI merge gate for pull requests and pushes to main | `.github/workflows/twig-check.yml` runs `dist/ci.js` against the checkout with an in-memory database. Machine-local archives fail this check. Run `twig check` on their host. |
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
-| Machine migration | Back up = copy the whole `~/.twig/` directory; on the new machine, clone your repos (`.twig.json` travels with them) and re-run `twig init` to rebuild the feature queue automatically |
+| Machine migration | Use `twig backup` and `twig restore --dry-run` with the same version for one project |
+
+### Project migration and decision history in the v0.9.7 source build
+
+Move source code separately with Git or another backup. Pause edits and sync. Use the same twig version on both machines. This example uses a new project directory and a separate database. You can also restore alongside unrelated projects.
+
+```bash
+twig backup --root /work/app --output /private-backups/app.json
+export TWIG_HOME=/data/new-twig
+twig restore --input /private-backups/app.json --root /work/new-app --dry-run
+twig restore --input /private-backups/app.json --root /work/new-app
+cd /work/new-app
+twig status
+twig resume --key api
+twig upgrade-spec --dry-run
+twig decisions --search cursor
+twig decisions --key api --id D-1 --json
+```
+
+- Both `project` and `twig` storage support custom relative paths. The package includes the active Markdown archive, the spec, feature and session records, decisions, checklists, handoffs, checks and quality history. Disk edits take priority. Spec versions, merge bases and sync hashes survive, including existing drift. A new config contains only the name and storage mapping.
+- **Packages may contain private project records.** Keep them outside the repo and data directory. The versioned JSON manifest has a SHA-256 integrity check and limits of 64 MiB and 20,000 files. It is unsigned and unencrypted. Restore only trusted packages. Keep secrets out of notes. Git, uncommitted source contents, live locks, environment files, quality commands and logs are excluded. Review Git and local configuration, rerun verification and make a fresh handoff.
+- Dry runs write nothing. Resolve reported conflicts, links, version mismatches or concurrent changes before retrying. Restore never overwrites files or stages changes. Decision queries return full text and archive-relative line references, identifying database-only history when Markdown is missing. MCP exposes read-only `trace_decisions`, `preview_backup` and `preview_restore`. Use the CLI for writes.
 
 ### Cross-agent handoff in v0.9.6
 

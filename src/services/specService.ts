@@ -1,3 +1,4 @@
+import { maxDecision } from "./decisionService.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -225,7 +226,7 @@ export class SpecService {
       `完整行级 diff：twig diff-spec --from ${current.version} --to ${version}`,
     ].join("\n");
     const title = `规范升级至 v${version}`;
-    const decisionEntry = this.repos.appendDecision(project.id, SPEC_UPGRADE_FEATURE_KEY, title, body);
+    const decisionEntry = this.repos.appendDecision(project.id, SPEC_UPGRADE_FEATURE_KEY, title, body, maxDecision(decisionFile));
     const decisionSeq = decisionEntry.seq;
     const decisionPath = archive.appendToFile(
       SPEC_UPGRADE_FEATURE_KEY,
