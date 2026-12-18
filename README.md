@@ -34,10 +34,10 @@ npm install && npm run build
 
 | 架构 | 下载 |
 | --- | --- |
-| Apple Silicon（M 系列） | [twig-0.9.6-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.6/twig-0.9.6-arm64-mac.zip) |
-| Intel | [twig-0.9.6-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.6/twig-0.9.6-x64-mac.zip) |
+| Apple Silicon（M 系列） | [twig-0.9.7-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.7/twig-0.9.7-arm64-mac.zip) |
+| Intel | [twig-0.9.7-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.7/twig-0.9.7-x64-mac.zip) |
 
-核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v0.9.6)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
+核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v0.9.7)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
 
 > 📣 本框架原名 **devguard**，旧命令 / 环境变量 / 配置文件在过渡期内全部兼容（打弃用提示），`twig init` 会自动迁移 `.devguard.json` → `.twig.json`。
 
@@ -116,7 +116,7 @@ args = ["/path/to/twig/dist/index.js"]
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
 | 换机迁移 | 同版本使用 `twig backup` 和 `twig restore --dry-run` 核对单项目备份 |
 
-### v0.9.7 源码版 · 单项目迁移与决策追溯
+### v0.9.7 · 单项目迁移与决策追溯
 
 先用 Git 或其他方式单独迁移源码。暂停编辑和同步，用相同版本的 twig 执行以下操作。示例将档案恢复到新目录和独立数据目录。也可在已有其他项目的目标库中恢复。
 
