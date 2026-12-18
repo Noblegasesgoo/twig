@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { assertArchiveLocation, type Project, type ProjectFile } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { migrateArchive, reconcileManagedArchives } from "./archivePaths.js";
@@ -12,6 +12,10 @@ export class ProjectResolver {
   constructor(private repos: Repositories) {}
 
   resolve(rootParam?: string): { project: Project; file: ProjectFile } {
+    return this.refresh(this.lookup(rootParam));
+  }
+
+  lookup(rootParam?: string): Project {
     const cwd = realpathSync(resolve(rootParam ?? process.cwd()));
     const candidates = this.repos
       .listProjects()
@@ -26,7 +30,7 @@ export class ProjectResolver {
         `当前目录未登记任何 twig 项目（cwd=${cwd}）。请在目标仓库根目录执行：twig init`,
       );
     }
-    return this.refresh(project);
+    return project;
   }
 
   byName(name: string): Project | undefined {
@@ -35,23 +39,7 @@ export class ProjectResolver {
   }
 
   refresh(project: Project): { project: Project; file: ProjectFile } {
-    if (!existsSync(project.rootPath)) throw new Error(`目录不存在：${project.rootPath}`);
-    const filePath = join(project.rootPath, ".twig.json");
-    const legacyPath = join(project.rootPath, ".devguard.json"); // 旧文件名，兼容读取（见下方弃用提示）
-    let file: ProjectFile = {
-      name: project.name,
-      archiveRoot: project.archiveRoot,
-      specFile: project.specFile,
-      archiveLocation: project.archiveLocation,
-    };
-    const chosen = existsSync(filePath) ? filePath : existsSync(legacyPath) ? legacyPath : null;
-    if (chosen) {
-      if (chosen === legacyPath) {
-        console.error("[twig] 弃用提示：配置文件 .devguard.json 已更名为 .twig.json，旧文件仍生效，请执行 git mv .devguard.json .twig.json 迁移。");
-      }
-      file = { ...file, ...(JSON.parse(readFileSync(chosen, "utf8")) as Partial<ProjectFile>) };
-    }
-    if (file.archiveLocation !== undefined) assertArchiveLocation(file.archiveLocation);
+    const file = readProjectFile(project);
     if (file.archiveLocation !== project.archiveLocation || file.archiveRoot !== project.archiveRoot ||
         file.specFile !== project.specFile || file.name !== project.name) {
       project = this.register(project.rootPath, file);
@@ -88,4 +76,40 @@ function realpathSafe(p: string): string {
   } catch {
     return p; // 路径已不存在（仓库被移走/删除）时退回原值，交给后续「未登记」报错
   }
+}
+
+export function readProjectFile(project: Project): ProjectFile {
+  if (!existsSync(project.rootPath)) throw new Error(`目录不存在：${project.rootPath}`);
+  const filePath = join(project.rootPath, ".twig.json");
+  const legacyPath = join(project.rootPath, ".devguard.json"); // 旧文件名，兼容读取（见下方弃用提示）
+  let file: ProjectFile = {
+    name: project.name,
+    archiveRoot: project.archiveRoot,
+    specFile: project.specFile,
+    archiveLocation: project.archiveLocation,
+  };
+  const chosen = existsSync(filePath) ? filePath : existsSync(legacyPath) ? legacyPath : null;
+  if (chosen) {
+    if (chosen === legacyPath) {
+      console.error("[twig] 弃用提示：配置文件 .devguard.json 已更名为 .twig.json，旧文件仍生效，请执行 git mv .devguard.json .twig.json 迁移。");
+    }
+    const data = JSON.parse(readFileSync(chosen, "utf8"));
+    if (!data || Array.isArray(data) || typeof data !== "object") throw new Error("项目配置必须是 JSON 对象");
+    file = { ...file, ...data };
+  }
+  if (file.archiveLocation !== undefined) assertArchiveLocation(file.archiveLocation);
+  for (const key of ["name", "archiveRoot", "specFile"] as const) {
+    const value = file[key];
+    if (typeof value !== "string" || !value.trim() ||
+        (key !== "name" && (isAbsolute(value) || value.split(/[\\/]/).includes("..")))) {
+      throw new Error(`项目配置 ${key} 非法，请检查名称和相对路径`);
+    }
+  }
+  return file;
+}
+
+/** 只投影可配置字段，绝不从项目文件接收数据库 id 或仓库根。 */
+export function configuredProject(project: Project, file: ProjectFile): Project {
+  const { name, archiveRoot, specFile, archiveLocation = "project" } = file;
+  return { ...project, name, archiveRoot, specFile, archiveLocation };
 }

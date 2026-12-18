@@ -65,10 +65,14 @@ export class HookService {
     }
   }
 
+  effectiveHookPath(): string {
+    return resolve(this.projectRoot, this.git("rev-parse", "--path-format=absolute", "--git-path", "hooks"), "post-commit");
+  }
+
   hookPath(): string {
     const root = this.git("rev-parse", "--show-toplevel");
     const common = this.git("rev-parse", "--path-format=absolute", "--git-common-dir");
-    const dir = resolve(root, this.git("rev-parse", "--path-format=absolute", "--git-path", "hooks"));
+    const dir = dirname(this.effectiveHookPath());
     if (dir !== join(common, "hooks") && !dir.startsWith(root + sep)) {
       throw new Error(`拒绝修改外部或共享 core.hooksPath：${dir}`);
     }

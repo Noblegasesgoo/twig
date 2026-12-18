@@ -16,6 +16,11 @@ export const BASELINE_MIGRATION = `
 export class Repositories {
   constructor(private db: Database.Database) {}
 
+  checkIntegrity(): void {
+    const result = this.db.pragma("quick_check", { simple: true });
+    if (result !== "ok") throw new Error(`数据库完整性检查失败：${result}`);
+  }
+
   // ---- projects ----
 
   upsertProject(name: string, rootPath: string, archiveRoot: string, specFile: string, archiveLocation: ArchiveLocation = "project"): Project {

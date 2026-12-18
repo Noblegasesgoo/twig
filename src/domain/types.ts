@@ -118,8 +118,21 @@ export interface SpecVersion {
   createdAt: string;
 }
 
+export interface UpgradeOptions {
+  to?: string;
+  template?: string;
+  force?: boolean;
+  dryRun?: boolean;
+  plan?: string;
+}
+
 /** upgrade_spec 单项目升级结果 */
 export interface SpecUpgradeResult {
+  dryRun?: boolean;
+  wouldUpgrade?: boolean;
+  wouldSeed?: boolean;
+  revive?: boolean;
+  plan?: string;
   /** false = 模板未变或有未决冲突，未产生升级写入 */
   upgraded: boolean;
   /** 人类可读状态：已升级 / 已是最新 / 待人工裁决 / 已跳过 */
@@ -160,6 +173,7 @@ export interface HandoffIssue {
 }
 
 export interface HandoffReport {
+  evidence?: QualityEvidence;
   project: string;
   checkedAt: string;
   ok: boolean;
@@ -192,7 +206,19 @@ export interface ProjectFile {
 }
 
 /** 单条质量命令的执行结果（run_quality 产物，JSON 存 quality_runs.summary） */
+export interface QualityEvidence {
+  state: "current" | "stale" | "unknown";
+  message: string;
+}
+
+export interface QualityFingerprint {
+  config: string;
+  source?: string;
+  problem?: string;
+}
+
 export interface QualityCommandResult {
+  fingerprint?: QualityFingerprint;
   name: string;
   command: string;
   /** 进程退出码；超时/启动失败为 null */
@@ -206,6 +232,7 @@ export interface QualityCommandResult {
 
 /** run_quality 一次执行的完整报告 */
 export interface QualityRunReport {
+  evidence?: QualityEvidence;
   configured: boolean;
   ok: boolean;
   results: QualityCommandResult[];

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
+import { QualityService } from "../services/qualityService.js";
 import { SpecService } from "../services/specService.js";
 import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
@@ -311,7 +312,9 @@ export function startWebServer(repos: Repositories, port = 0, host = "127.0.0.1"
             }
             return { ok: r.ok === 1, failed, createdAt: r.createdAt };
           });
-        json(res, 200, { project: p.name, runs });
+        const quality = new QualityService(repos, p);
+        const latest = quality.latestRun();
+        json(res, 200, { project: p.name, runs, evidence: latest && quality.evidence(latest.summary) });
         return;
       }
 

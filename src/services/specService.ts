@@ -1,13 +1,14 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
-import type { Project, SpecUpgradeProjectResult, SpecUpgradeResult } from "../domain/types.js";
+import type { Project, SpecUpgradeProjectResult, SpecUpgradeResult, UpgradeOptions } from "../domain/types.js";
 import { SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
-import { archiveRel } from "./archivePaths.js";
-import { ProjectResolver } from "./projectResolver.js";
+import { archiveRel, oldArchiveDirs, planArchiveMigration } from "./archivePaths.js";
+import { configuredProject, ProjectResolver, readProjectFile } from "./projectResolver.js";
 import { diffHunks, merge3 } from "./merge3.js";
 
 export { SPEC_UPGRADE_FEATURE_KEY };
@@ -110,13 +111,14 @@ export class SpecService {
   }
 
   /** 物化快照用于历史与 diff，只有干净模板参与下一次三方合并。 */
-  upgrade(project: Project, opts: { to?: string; template?: string; force?: boolean } = {}): SpecUpgradeResult {
+  upgrade(project: Project, opts: UpgradeOptions = {}): SpecUpgradeResult {
     // M3：项目目录已被删除/移走时绝不重建目录树（upgrade --all 批量场景的红线）
     if (!existsSync(project.rootPath)) {
       throw new Error(`目录不存在：${project.rootPath}（项目可能已删除或移走，跳过升级，未做任何写入）`);
     }
-    if (!this.repos.latestSpec(project.id)) this.seedFor(project);
-    const current = this.repos.latestSpec(project.id)!;
+    const previous = this.repos.latestSpec(project.id);
+    const seed = () => render(loadTemplate("spec/通用开发工作流规范.md"), { archive_root: project.archiveRoot });
+    const current = previous ?? { version: "1.0.1-twig", content: seed(), template: null };
     const rendered = render(opts.template ?? loadTemplate("spec/通用开发工作流规范.md"), {
       archive_root: project.archiveRoot,
     });
@@ -125,10 +127,28 @@ export class SpecService {
     const sync = new SyncService(this.repos, project);
     const diskExists = existsSync(specPath);
     const onDisk = diskExists ? readFileSync(specPath, "utf8") : null;
-    const deadFile = !diskExists && this.repos.getFileHash(project.id, archiveRel(project, specPath)) !== undefined;
+    const baseline = this.repos.getFileHash(project.id, archiveRel(project, specPath));
+    const deadFile = !diskExists && baseline !== undefined;
+    const decisionFile = join(archive.featureDir(SPEC_UPGRADE_FEATURE_KEY), "决策记录.md");
+    const plan = opts.dryRun || opts.plan !== undefined ? createHash("sha256").update(JSON.stringify([
+      project, previous, rendered, opts.to, !!opts.force, specPath, onDisk, baseline,
+      existsSync(decisionFile) ? readFileSync(decisionFile, "utf8") : null,
+      this.repos.getFileHash(project.id, archiveRel(project, decisionFile)),
+      this.repos.listDecisions(project.id, SPEC_UPGRADE_FEATURE_KEY),
+      ...[".twig.json", ".devguard.json"].map(name => {
+        const path = join(project.rootPath, name);
+        return existsSync(path) ? readFileSync(path, "utf8") : null;
+      }),
+    ])).digest("hex") : undefined;
+    const preview = opts.dryRun ? { dryRun: true, wouldUpgrade: false, wouldSeed: !previous, plan, specPath } : {};
+    if (opts.plan !== undefined && !opts.plan.split(",").includes(plan!)) {
+      return { upgraded: false, fromVersion: current.version, version: current.version,
+        status: "输入已变化，已跳过，请重新预演（--dry-run）" };
+    }
+    if (!previous && !opts.dryRun) this.seedFor(project);
     const revive = deadFile && opts.force === true;
     const pending = pendingConflicts(normalize(onDisk ?? ""));
-    const unchanged = { upgraded: false, fromVersion: current.version, version: current.version };
+    const unchanged = { ...preview, upgraded: false, fromVersion: current.version, version: current.version };
     if (pending) {
       return { ...unchanged, status: "待人工裁决", conflictCount: pending, specPath };
     }
@@ -155,6 +175,15 @@ export class SpecService {
       content = merged.lines.join("\n");
       conflictCount = merged.conflicts.length;
     }
+    const summary = summarizeSpecDiff(current.content, content);
+    if (opts.dryRun) {
+      const existing = this.repos.getSpecVersion(project.id, version);
+      if (existing && existing.content !== content) throw new Error(`规范版本 ${version} 已存在，拒绝覆盖历史`);
+      return {
+        ...unchanged, status: "将升级", wouldUpgrade: true, version, decisionPath: decisionFile,
+        summary, localEditsOverridden, conflictCount, deadFileSkipped: deadFile && !revive, revive,
+      };
+    }
     this.repos.saveSpec(project.id, version, content, incoming);
 
     // 物化到仓库文件（死文件不复活：仅库内版本递增；--force 显式恢复），并刷新同步基线避免漂移误报
@@ -166,7 +195,6 @@ export class SpecService {
     }
 
     // 段落/条目级 diff 摘要 + 合并裁决 + 决策记录（库 + 文件双落；单文件落盘，不建六件套/索引行）
-    const summary = summarizeSpecDiff(current.content, content);
     const bodyLines = [
       `- 升级路径：v${current.version} → v${version}（模板先行）`,
       `- 规范文件：${project.specFile}（三方合并物化：基线 v${current.version} × 本地文件 × 模板 v${version}，本地增量保留、模板修正落入）`,
@@ -215,15 +243,38 @@ export class SpecService {
       decisionSeq,
       summary,
       localEditsOverridden,
+      revive,
       conflictCount,
       deadFileSkipped: deadFile && !revive,
     };
   }
 
+  /** 只读路径不能调用 refresh。待迁移项目需先核对冲突，不能拿旧路径的内容预测新路径。 */
+  upgradeRegistered(registered: Project, opts: UpgradeOptions): SpecUpgradeResult {
+    if (!opts.dryRun && opts.plan === undefined) {
+      return this.upgrade(new ProjectResolver(this.repos).refresh(registered).project, opts);
+    }
+    const next = configuredProject(registered, readProjectFile(registered));
+    if (next.archiveLocation !== registered.archiveLocation) {
+      planArchiveMigration(this.repos, registered, next);
+      throw new Error("档案位置待迁移，已跳过，请核对后运行 twig init 再重新预演");
+    }
+    if (next.archiveLocation === "twig" && oldArchiveDirs(next).length) {
+      throw new Error("托管目录待对齐，已跳过，请用 twig doctor 核对后运行 twig init 再重新预演");
+    }
+    if (next.name !== registered.name || next.archiveRoot !== registered.archiveRoot || next.specFile !== registered.specFile) {
+      throw new Error("项目登记与配置不同，已跳过，请核对后运行 twig init 再重新预演");
+    }
+    return this.upgrade(next, opts);
+  }
+
   /** 批量升级全部已登记项目（upgrade_spec --all）：逐项目独立成败，互不影响；目录不存在的项目单独标注跳过。 */
-  upgradeAll(opts: { to?: string; template?: string; force?: boolean } = {}): SpecUpgradeProjectResult[] {
+  upgradeAll(opts: UpgradeOptions = {}): SpecUpgradeProjectResult[] {
     return this.repos.listProjects().map((p) => {
       try {
+        if (opts.dryRun || opts.plan !== undefined) {
+          return { name: p.name, rootPath: p.rootPath, ok: true, result: this.upgradeRegistered(p, opts) };
+        }
         const project = new ProjectResolver(this.repos).refresh(p).project;
         return { name: project.name, rootPath: project.rootPath, ok: true, result: this.upgrade(project, opts) };
       } catch (e) {

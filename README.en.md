@@ -118,6 +118,20 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Back up = copy the whole `~/.twig/` directory; on the new machine, clone your repos (`.twig.json` travels with them) and re-run `twig init` to rebuild the feature queue automatically |
 
+### Verification before handoff in v0.9.5
+
+Run `twig doctor` in the project or pass `--root <path>`. It checks registration, configuration, database version and integrity, archive locations and conflicts, the effective Git post-commit hook, abnormal locks and quality commands. It suggests repairs without running commands, creating a database, migrating archives or changing the index. If database logs are unstable, close other twig processes normally and retry. Keep the log files.
+
+Configure trusted commands in `.twig.json`, for example `"qualityCommands": {"test": "npm test"}`. After `twig run-quality` (MCP `run_quality`), `twig check`, `check_handoff` and the dashboard report whether the latest evidence is current, stale or unknown. Fingerprints cover the Git tree, index, working files and command settings before and after each command, including untracked files and deletions. Git-ignored untracked output and twig archives are excluded. Checking off an item alone keeps evidence current. Legacy results, non-Git projects, unreadable files, links, submodules or changes detected during execution can yield an unknown status. Stale and unknown evidence produce warnings. Existing failure rules still apply. Investigate and rerun explicitly. A normal check never runs quality commands, and CI has no access to local history.
+
+```bash
+twig upgrade-spec --dry-run               # current project
+twig upgrade-spec --all --dry-run         # per-project preview and totals
+twig upgrade-spec --all --plan <token>    # keep the same options and recheck before applying
+```
+
+Previews support `--root`, `--to` and `--force` and show target versions, changes, overwrites, conflicts and reasons for skipping projects. For MCP `upgrade_spec`, pass `dry_run: true`, then replace it with the returned `plan` to apply. Projects with changed inputs are skipped. Preview them again. If registration or archive migration is pending, inspect with `twig doctor` first. Plain `twig upgrade-spec` still upgrades from current inputs. Using `--force` can overwrite local edits or restore a deleted spec. Resolve outstanding conflicts manually first.
+
 <a name="development"></a>
 ## 🛠️ Development
 
@@ -125,7 +139,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 git clone https://github.com/Noblegasesgoo/twig && cd twig
 npm install
 npm run typecheck    # tsc --noEmit
-npm test             # vitest, 194 tests
+npm test             # vitest
 npm run build        # tsc -> dist/
 npm run dev -- status   # run the CLI via tsx
 ```

@@ -15,7 +15,7 @@ import { BranchService } from "./branchService.js";
  *    无法区分时按读取机器本地时区解释（维持换机前行为）。
  * 无法解析返回 0（视为刚获取）。
  */
-export function lockHeldMs(acquiredAt: string, now: number = Date.now()): number {
+export function lockTimestamp(acquiredAt: string): number {
   let parsed: number;
   if (/^\d{10,16}$/.test(acquiredAt)) {
     parsed = Number(acquiredAt);
@@ -24,6 +24,11 @@ export function lockHeldMs(acquiredAt: string, now: number = Date.now()): number
   } else {
     parsed = new Date(acquiredAt.replace(" ", "T")).getTime();
   }
+  return parsed;
+}
+
+export function lockHeldMs(acquiredAt: string, now: number = Date.now()): number {
+  const parsed = lockTimestamp(acquiredAt);
   return Number.isNaN(parsed) ? 0 : Math.max(0, now - parsed);
 }
 

@@ -287,7 +287,7 @@ async function loadQualityHistory(name) {
     }).join("");
     const passRate = Math.round((runs.filter((r) => r.ok).length / n) * 100);
     const latest = runs[runs.length - 1];
-    el.innerHTML = `<div class="title">质量执行趋势<span class="stats">最近 ${n} 次 · 通过率 <b>${passRate}%</b> · 最新 ${latest.createdAt}：${latest.ok ? "全部通过" : "未通过（" + esc(latest.failed.join("、")) + "）"}</span></div>
+    el.innerHTML = `<div class="title">质量执行趋势<span class="stats">最近 ${n} 次 · 通过率 <b>${passRate}%</b> · 最新 ${latest.createdAt}：${latest.ok ? "全部通过" : "未通过（" + esc(latest.failed.join("、")) + "）"} · ${esc(data.evidence?.message ?? "")}</span></div>
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
         <line class="grid-line" x1="0" y1="${H - 1}" x2="${W}" y2="${H - 1}"/>
         ${bars}

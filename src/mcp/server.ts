@@ -1,7 +1,9 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { Repositories } from "../storage/repositories.js";
+import { plannedUpgrade } from "../services/upgradeService.js";
+import { openDb } from "../storage/db.js";
+import { Repositories } from "../storage/repositories.js";
 import { packageVersion } from "../version.js";
 import { FEATURE_STATUSES, TASK_TYPES, type Project, type ProjectFile } from "../domain/types.js";
 import { SpecService } from "../services/specService.js";
@@ -16,14 +18,14 @@ import { QualityService } from "../services/qualityService.js";
  * twig MCP Server：agent 侧唯一接口。
  * 设计原则：只读为主、写操作全部"穿透到仓库文件"；返回结构化 JSON 文本。
  */
-export async function startMcpServer(repos: Repositories): Promise<void> {
+export async function startMcpServer(repos?: Repositories): Promise<void> {
   await createMcpServer(repos).connect(new StdioServerTransport());
 }
 
 /** 组装 Server（不含传输层），便于测试用内存传输直连。 */
-export function createMcpServer(repos: Repositories): Server {
+export function createMcpServer(active?: Repositories): Server {
   const server = new Server({ name: "twig", version: packageVersion() }, { capabilities: { tools: {} } });
-  const resolver = new ProjectResolver(repos);
+  const writable = () => active ??= new Repositories(openDb());
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
@@ -87,7 +89,7 @@ export function createMcpServer(repos: Repositories): Server {
       },
       {
         name: "check_handoff",
-        description: "交接自检：规范存在、六件套完整、索引与目录一致、档案显式暂存；并对持有超过 staleLockHours（默认 24）的主处理锁给僵尸锁 warn。返回结构化问题列表，error 须处理、warn 须人工确认。",
+        description: "交接自检：规范存在、六件套完整、索引与目录一致、档案显式暂存；并对持有超过 staleLockHours（默认 24）的主处理锁给僵尸锁 warn。质量证据返回 current / stale / unknown，不自动重跑。返回结构化问题列表，error 须处理、warn 须人工确认。",
         inputSchema: {
           type: "object",
           properties: { root: { type: "string" } },
@@ -179,6 +181,8 @@ export function createMcpServer(repos: Repositories): Server {
           type: "object",
           properties: {
             root: { type: "string" },
+            dry_run: { type: "boolean", description: "只读预演，不改变数据库、档案或暂存区" },
+            plan: { type: "string", description: "使用预演返回的 plan 和相同升级选项执行，输入变化则跳过" },
             all: { type: "boolean", description: "对所有已登记项目执行批量升级（与 root 互斥，优先 all）" },
             to_version: { type: "string", description: "显式指定新版本号（必须大于当前版本；默认按当前版本递增修订号，如 1.0.1-twig → 1.0.2）" },
             force: { type: "boolean", description: "放弃三方合并，直接采用模板内容覆盖（本地修改被覆盖/已删除文件被重建，决策记录正文留痕）" },
@@ -187,7 +191,7 @@ export function createMcpServer(repos: Repositories): Server {
       },
       {
         name: "run_quality",
-        description: "质量命令闭环：逐条执行 .twig.json 配置的 qualityCommands（shell 命令，仓库根执行，单条默认超时 10 分钟可配），捕获 exit code 与输出尾部摘要记入本地库，进入 check_handoff 自检报告与看板趋势。未配置 qualityCommands 时明确返回「未配置」不报错。",
+        description: "质量命令闭环：逐条执行 .twig.json 配置的 qualityCommands（shell 命令，仓库根执行，单条默认超时 10 分钟可配），捕获 exit code 与输出尾部摘要记入本地库，按命令记录源码和配置指纹，进入 check_handoff 自检报告与看板趋势。未配置 qualityCommands 时明确返回「未配置」不报错。",
         inputSchema: {
           type: "object",
           properties: { root: { type: "string" } },
@@ -214,6 +218,19 @@ export function createMcpServer(repos: Repositories): Server {
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const args = (req.params.arguments ?? {}) as Record<string, any>;
     try {
+      if (req.params.name === "upgrade_spec") {
+        if ("dryRun" in args || "dry-run" in args) throw new Error("请使用 dry_run: true 预演");
+        if (args.dry_run !== undefined && typeof args.dry_run !== "boolean") throw new Error("dry_run 必须为布尔值");
+        if (args.dry_run || args.plan !== undefined) {
+          const report = plannedUpgrade({ root: args.root, all: args.all === true, to: args.to_version,
+            force: args.force === true, dryRun: args.dry_run, plan: args.plan }, writable, active);
+          const first = report.results[0];
+          const result = args.all ? report : { ...first.result, error: first.error, totals: report.summary };
+          return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+        }
+      }
+      const repos = writable();
+      const resolver = new ProjectResolver(repos);
       // 懒解析：upgrade_spec 的 all=true 是跨项目批量操作，不依赖 root（MCP 进程 cwd 未必已登记）
       let resolved: { project: Project; file: ProjectFile } | null = null;
       const resolve = () => (resolved ??= resolver.resolve(args.root));

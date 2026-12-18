@@ -448,3 +448,22 @@ describe("干净模板基线", () => {
     expect(readFileSync(decisionFile(), "utf8")).toContain("--force 重建");
   });
 });
+
+it("预演与实际三方合并共用冲突计数和摘要，预演不改文件、基线或历史", () => {
+  const p = project();
+  const service = new SpecService(repos);
+  const base = repos.latestSpec(p.id)!.content;
+  const local = base.replace("## 1. 总则", "## local");
+  writeFileSync(specFile(), local);
+  const template = base.replace("## 1. 总则", "## incoming");
+  const before = repos.listSpecVersions(p.id);
+  const preview = service.upgrade(p, { template, dryRun: true });
+  expect(preview).toMatchObject({ upgraded: false, wouldUpgrade: true, conflictCount: 1 });
+  expect(readFileSync(specFile(), "utf8")).toBe(local);
+  expect(existsSync(decisionFile())).toBe(false);
+  expect(repos.listSpecVersions(p.id)).toEqual(before);
+  expect(repos.getFileHash(p.id, p.specFile)).toBeUndefined();
+  const actual = service.upgrade(p, { template, plan: preview.plan });
+  expect(actual).toMatchObject({ upgraded: true, version: preview.version, conflictCount: 1, summary: preview.summary });
+  expect(repos.latestSpec(p.id)?.content).toBe(readFileSync(specFile(), "utf8"));
+});
