@@ -32,6 +32,21 @@ export function formatResume(r: ReturnType<typeof resume>) {
       `  进展 ${note.progress}`, `  当时阻塞 ${note.blockers || "未填写"}（需复核）`, `  建议下一步 ${note.next}`);
   }
   if (r.latestSession) lines.push(`另见普通会话 S-${r.latestSession.seq} ${r.latestSession.title}`);
+  lines.push(...formatChanges(changes));
+  lines.push(`当前 ${f.status} · 功能分支 ${f.branch || "未登记"} · Git ${git.branch ?? "—"} @ ${git.head?.slice(0, 10) ?? "—"}`,
+    `  规范 ${spec.version ?? "未知"} · ${spec.path}`,
+    `  主锁 ${f.lock?.sessionId ?? "无"}${f.lock?.stale ? "（疑似超时）" : ""} · 依赖 ${list(f.dependsOn, String) || "无"} · 等待 ${list(f.blockedBy, String) || "无"}`,
+    "  验收清单.md 待办 " + (open ? list(open, i => "#" + i.line + " " + i.text) || "无" : "未知"),
+    "  决策记录.md " + (decisions ? list(decisions, d => "D-" + d.seq + " " + d.title) || "无" : "未知"),
+    "  质量 " + (q.ok === null ? (q.configured ? "无记录，请运行 twig run-quality" : "无记录") :
+      `上次${q.ok ? "通过" : "失败"} · ${q.createdAt} · ${q.evidence?.message ?? "时效未知"}`));
+  if (q.ok === false && q.evidence?.state === "current") lines.push("  请修复失败并重跑 twig run-quality");
+  lines.push(...r.warnings.map(w => "[WARN] " + w));
+  return lines.map(plain).join("\n");
+}
+
+export function formatChanges(changes: ReturnType<typeof resume>["changes"]) {
+  const lines: string[] = [];
   if (changes) {
     const { git: g, checklist: c } = changes;
     lines.push("交接后变化（Git 为项目范围）" + ({ changed: "", unchanged: " 无变化", unknown: " 部分未知" })[changes.state]);
@@ -53,14 +68,5 @@ export function formatResume(r: ReturnType<typeof resume>) {
     if (changes.featureChanged) lines.push("  功能状态、分支、依赖或锁变化");
     if (changes.qualityChanged) lines.push("  质量结果或证据时效变化");
   }
-  lines.push(`当前 ${f.status} · 功能分支 ${f.branch || "未登记"} · Git ${git.branch ?? "—"} @ ${git.head?.slice(0, 10) ?? "—"}`,
-    `  规范 ${spec.version ?? "未知"} · ${spec.path}`,
-    `  主锁 ${f.lock?.sessionId ?? "无"}${f.lock?.stale ? "（疑似超时）" : ""} · 依赖 ${list(f.dependsOn, String) || "无"} · 等待 ${list(f.blockedBy, String) || "无"}`,
-    "  验收清单.md 待办 " + (open ? list(open, i => "#" + i.line + " " + i.text) || "无" : "未知"),
-    "  决策记录.md " + (decisions ? list(decisions, d => "D-" + d.seq + " " + d.title) || "无" : "未知"),
-    "  质量 " + (q.ok === null ? (q.configured ? "无记录，请运行 twig run-quality" : "无记录") :
-      `上次${q.ok ? "通过" : "失败"} · ${q.createdAt} · ${q.evidence?.message ?? "时效未知"}`));
-  if (q.ok === false && q.evidence?.state === "current") lines.push("  请修复失败并重跑 twig run-quality");
-  lines.push(...r.warnings.map(w => "[WARN] " + w));
-  return lines.map(plain).join("\n");
+  return lines.map(plain);
 }

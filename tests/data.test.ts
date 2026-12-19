@@ -61,6 +61,7 @@ it.each(["project", "twig"])("%s 自定义路径 · WAL 中仅 A → 换机，�
     decision("other", "另一功能");
     cli(0, "run-quality");
     cli(0, "lock", "acquire", "--key", "api", "--session", "alice");
+    cli(0, "declare-scope", "--key", "api", "--session", "alice", "--path", "PRIVATE_SCOPE");
     const sent = JSON.parse(cli(0, "handoff", "--key", "api", "--progress", "完成", "--next", "复核", "--json"));
     const base = location === "twig" ? join(home, "archives", new Repositories(db).getProjectByRoot(root)!.id + "-A") : root;
     const path = join(base, "notes/features/api/决策记录.md");
@@ -76,7 +77,7 @@ it.each(["project", "twig"])("%s 自定义路径 · WAL 中仅 A → 换机，�
     expect(backup()).toContain(preview.sha256);
     expect(backup(1)).toContain("存在");
     const raw = readFileSync(file, "utf8");
-    expect(raw).not.toMatch(/private-B|NEVER_EXPORT_B|PRIVATE_TOKEN|SOURCE_SECRET|ENV_SECRET|LOCK_SECRET|qualityCommands/);
+    expect(raw).not.toMatch(/PRIVATE_SCOPE|private-B|NEVER_EXPORT_B|PRIVATE_TOKEN|SOURCE_SECRET|ENV_SECRET|LOCK_SECRET|qualityCommands/);
     expect(raw).not.toContain(source);
     expect(sent.seq).toBe(2);
     expect(JSON.parse(raw).manifest.records.spec_versions[0].template_content).toBeTruthy();

@@ -1,3 +1,4 @@
+import { Collaboration } from "./collaboration.js";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, truncateSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -10,6 +11,7 @@ import { captureGit, compareGit, gitSummary, limited } from "./handoffGit.js";
 import { HandoffService } from "./handoffService.js";
 import { ProjectResolver, readProjectFile } from "./projectResolver.js";
 import { QualityService } from "./qualityService.js";
+import { checkedPath } from "./dataPaths.js";
 import { SyncService } from "./syncService.js";
 
 function validate(key: string) {
@@ -58,23 +60,31 @@ function summary(facts: HandoffFacts) {
     decisions: decisions && limited(decisions.slice().reverse(), 5) };
 }
 
-export function handoff(repos: Repositories, root: string | undefined, key: string, input: HandoffNote) {
+export function handoff(repos: Repositories, root: string | undefined, key: string, input: HandoffNote, revision?: string) {
   validate(key);
   const { progress, blockers = "", next, session } = input;
   if ([progress, blockers, next, session ?? ""].some(s => typeof s !== "string" || s.length > 2000) ||
       !progress.trim() || !next.trim()) throw new Error("请填写进展和下一步，各字段须为 2000 字以内文本");
   const note = { progress, blockers, next, session };
-  const { project, file } = new ProjectResolver(repos).resolve(root);
+  const resolver = new ProjectResolver(repos);
+  const project = revision === undefined ? resolver.resolve(root).project : resolver.lookup(root);
+  const file = readProjectFile(project);
+  if (revision !== undefined && (project.archiveLocation !== file.archiveLocation || project.name !== file.name ||
+    project.specFile !== file.specFile || project.archiveRoot !== file.archiveRoot)) throw new Error("登记已变化，请运行 twig doctor");
   const archive = new ArchiveService(project);
   const path = join(archive.featureDir(key), "会话记录.md");
   let undo: (() => void) | undefined;
   try {
     return repos.transaction(() => {
+      const lock = repos.getLock(project.id, key);
+      if (session && lock && session !== lock.sessionId) throw new Error(`主处理锁被 ${lock.sessionId} 持有，请只读旁观`);
+      if (revision !== undefined) new Collaboration(repos, project).verify(key, session ?? "", revision);
       const report = new HandoffService(repos, project, file.staleLockHours).check();
       const ordered = report.issues.slice().sort((a, b) => Number(a.level === "warn") - Number(b.level === "warn"));
       const gate = { ...report, issues: limited(ordered) };
       if (!gate.ok) return { ok: false as const, gate };
       if (!existsSync(path)) throw new Error("功能尚未建档，请先用 append-session 创建六件套");
+      checkedPath(path);
       const stat = lstatSync(path);
       if (!stat.isFile() || stat.nlink !== 1 || !realpathSync(path).startsWith(realpathSync(archive.baseDir) + sep)) {
         throw new Error("会话记录不是档案内的独立普通文件");
@@ -188,9 +198,9 @@ function read(repos: Repositories, root: string | undefined, key: string, legacy
 
 export function resume(root: string | undefined, key: string, active?: Repositories) {
   validate(key);
-  if (active) return read(active, root, key);
+  if (active) return read(active, root, key, active.version === 6);
   return withSnapshot((db, version) => {
-    if (version !== schemaVersion && version !== 6) {
+    if (version > schemaVersion || version < 6) {
       throw new Error(`数据库 v${version} 无法只读恢复，请运行 twig doctor 核对版本（未迁移）`);
     }
     return read(new Repositories(db), root, key, version === 6);

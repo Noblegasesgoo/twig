@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { assertFeatureKey, type DecisionQuery } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { archiveBase } from "./archivePaths.js";
-import { checkedPath, readText, relativeName, snapshotRead } from "./dataPaths.js";
+import { checkedPath, readText, relativeName } from "./dataPaths.js";
+import { readLocal } from "./collaboration.js";
 import { ProjectResolver } from "./projectResolver.js";
 
 export function parseDecisions(text: string) {
@@ -78,5 +79,5 @@ export function traceDecisions(root: string | undefined, query: DecisionQuery, a
     return { project: project.name, warnings, items: items.filter(i => (!id || i.id === id) &&
       (!needle || [i.title, i.body, i.feature, i.id].some(s => s.toLowerCase().includes(needle)))) };
   };
-  return active ? read(active) : snapshotRead(read);
+  return readLocal(read, active);
 }

@@ -81,8 +81,8 @@ export class SpecService {
       const content = pendingConflicts(spec.content) && existsSync(path) ? readFileSync(path, "utf8") : spec.content;
       return { version: spec.version, content };
     }
-    this.seedFor(project);
-    return this.getSpec(project);
+    // 未播种时只展示模板，读取不产生新版本。
+    return { version: "1.0.1-twig", content: render(loadTemplate("spec/通用开发工作流规范.md"), { archive_root: project.archiveRoot }) };
   }
 
   /** 把指定版本规范写回仓库 specFile（档案载体保持文件形态）。 */

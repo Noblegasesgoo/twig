@@ -2,12 +2,19 @@
 import { fetchFile, fetchFileList, fetchOverview, saveFileContent } from "./api.js";
 import { cssId, esc, icon } from "./ui.js";
 
+let generation = 0;
 let currentProject = null; // 当前选中的项目名
 let currentFile = null; // {project, path}
 
 /** 进入文件视图时调用：加载项目列表并选中默认项目。 */
-export async function initFilesView() {
+export async function initFilesView(project) {
+  const request = ++generation;
+  currentFile = null;
+  currentProject = project ?? currentProject;
+  resetEditor();
+  document.getElementById("file-tree").textContent = "加载中…";
   const data = await fetchOverview();
+  if (request !== generation) return;
   const select = document.getElementById("file-project");
   select.innerHTML = data.projects
     .map((p) => `<option value="${esc(p.name)}"${p.name === currentProject ? " selected" : ""}>${esc(p.name)}</option>`)
@@ -26,7 +33,12 @@ export async function initFilesView() {
 export async function loadFileTree() {
   const tree = document.getElementById("file-tree");
   try {
-    const list = await fetchFileList(currentProject);
+    const request = ++generation;
+    tree.textContent = "加载中…";
+    const list = await fetchFileList(currentProject).catch(error => {
+      if (request === generation) throw error;
+    });
+    if (request !== generation) return;
     tree.innerHTML = list.files.length
       ? `<div class="tree">${renderChildren(buildTree(list.files), "")}</div>`
       : '<div class="empty">该项目暂无档案文件</div>';
@@ -37,12 +49,12 @@ export async function loadFileTree() {
 
 /** 把相对路径列表构造成嵌套树：{ [dirname]: node }，node = { __files: [{name, path}], ...子目录 } */
 function buildTree(files) {
-  const root = {};
+  const root = Object.create(null);
   for (const full of files) {
     const parts = full.split("/");
     let node = root;
     for (let i = 0; i < parts.length - 1; i++) {
-      node[parts[i]] = node[parts[i]] ?? {};
+      node[parts[i]] = node[parts[i]] ?? Object.create(null);
       node = node[parts[i]];
     }
     node.__files = node.__files ?? [];
@@ -60,7 +72,7 @@ function renderChildren(node, depth) {
     const child = node[d];
     const count = countFiles(child);
     parts.push(`<div class="node" data-node="${cssId(d)}">
-      <button class="row folder" data-toggle><svg class="icon chev"><use href="#i-chevron"/></svg>${icon("folder")}<span class="label">${esc(d)}</span><span style="color:var(--faint);font-weight:400;font-size:11px">${count}</span></button>
+      <button class="row folder" aria-expanded="true" data-toggle><svg class="icon chev"><use href="#i-chevron"/></svg>${icon("folder")}<span class="label">${esc(d)}</span><span style="color:var(--faint);font-weight:400;font-size:11px">${count}</span></button>
       <div class="children">${renderChildren(child, depth + 1)}</div>
     </div>`);
   }
@@ -88,7 +100,7 @@ export function bindFilesView() {
   document.getElementById("file-tree").addEventListener("click", (e) => {
     const folder = e.target.closest("button[data-toggle]");
     if (folder) {
-      folder.closest(".node").classList.toggle("node-collapsed");
+      folder.setAttribute("aria-expanded", String(!folder.closest(".node").classList.toggle("node-collapsed")));
       return;
     }
     const file = e.target.closest("button.file");
@@ -105,40 +117,49 @@ function resetEditor() {
 }
 
 async function selectFile(project, path) {
-  currentFile = { project, path };
+  resetEditor();
+  const file = currentFile = { project, path };
   document.getElementById("editor-path").textContent = path;
   const status = document.getElementById("editor-status");
   status.className = "";
   status.textContent = "加载中…";
   try {
     const r = await fetchFile(project, path);
+    if (file !== currentFile) return;
+    file.previous = r.content;
     document.getElementById("editor").value = r.content;
     document.getElementById("editor").style.display = "";
     document.getElementById("editor-placeholder").style.display = "none";
     document.getElementById("editor-save").disabled = false;
     status.textContent = r.content.length + " 字符";
-    loadFileTree(); // 刷新高亮
+    for (const b of document.querySelectorAll("button.file")) b.classList.toggle("active", b.dataset.path === path);
   } catch (e) {
+    if (file !== currentFile) return;
     status.className = "error";
     status.textContent = "加载失败：" + e.message;
   }
 }
 
 export async function saveFile() {
-  if (!currentFile) return;
+  const file = currentFile;
+  if (!file || file.previous === undefined) return;
   const status = document.getElementById("editor-status");
   const btn = document.getElementById("editor-save");
   btn.disabled = true;
   status.className = "";
   status.textContent = "保存中…";
   try {
-    await saveFileContent(currentFile.project, currentFile.path, document.getElementById("editor").value);
+    const content = document.getElementById("editor").value;
+    await saveFileContent(file.project, file.path, content, file.previous);
+    if (file !== currentFile) return;
+    file.previous = content;
     status.className = "saved";
     status.textContent = "已保存并暂存（同步基线已刷新）";
   } catch (e) {
+    if (file !== currentFile) return;
     status.className = "error";
     status.textContent = "保存失败：" + e.message;
   } finally {
-    btn.disabled = false;
+    if (file === currentFile) btn.disabled = false;
   }
 }
