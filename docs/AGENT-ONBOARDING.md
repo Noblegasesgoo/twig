@@ -98,7 +98,7 @@ node $DG update-status --key <key> --status 验证中 --session <S-xxx>
 
 - `node "$DG" collaboration --root /work/app --json` 对应 MCP `collaboration`。按 `features[].lock` 判定当前持锁者，`mainSession` 只是登记信息。用户自行约定唯一会话 ID。超时以取得时间和项目 `staleLockHours` 为准，不推断在线。不同电脑、数据库或独立登记的工作树之间不互斥。
 - 同一空锁只允许一个会话成功，其他会话退出 1 并看到持有者。未完成或未登记的依赖排队，退出 2，确认后重新开工。旁观者先读规范、协作概览、决策和接续，不执行写操作。看板手动刷新，不会替你运行质量命令。
-- v1.0.1 开发版中，CLI `lock acquire` 与 MCP `acquire_lock` 对新取锁执行与看板相同的排队检查。依赖未完成时不能直接取新锁。重新开工时，省略 `--depends-on` 或 MCP 的 `depends_on` 会保留尚未满足的依赖。依赖就绪后，只有仍为「排队中」的功能需要重跑 `start-feature` 或 `start_feature`。未建档的 key 仍可直接取锁。已有锁时，持锁者重入保持幂等，其他会话仍会收到持有者信息。
+- 从 v1.0.1 起，CLI `lock acquire` 与 MCP `acquire_lock` 对新取锁执行与看板相同的排队检查。依赖未完成时不能直接取新锁。重新开工时，省略 `--depends-on` 或 MCP 的 `depends_on` 会保留尚未满足的依赖。依赖就绪后，只有仍为「排队中」的功能需要重跑 `start-feature` 或 `start_feature`。未建档的 key 仍可直接取锁。已有锁时，持锁者重入保持幂等，其他会话仍会收到持有者信息。
 - 持锁者可调用下列工具替换范围，或执行 `node "$DG" declare-scope --key api --session A --path src/api --path tests/api.ts`。传空数组或 CLI `--clear` 清空。最多 64 项，每项 512 字符。按项目相对路径填写，斜杠统一，合并重复段分隔符，忽略单点和尾斜杠，拒绝绝对路径、上级段、通配符与控制字符。按完整路径段比较，大小写不同也会提醒。链接或文件系统别名可能漏报。相交先协调，未声明显示未知，均不会自动阻断。
 - A 成功交接后按提示检查暂存，重新读概览，用返回的当前 `revision` 执行 `node "$DG" lock release --key api --session A --revision "$REV"`。MCP `handoff`、`release_lock` 与 `declare_scope` 也接受可选 `revision`。建议用持锁会话和最新 `revision` 交接。带 `revision` 的 `handoff` 必须提供持锁会话，旧式 `handoff` 仍可同时省略两者。版本过期就刷新复核。只传会话 ID 时，无法分辨同名会话再次取锁。强制释放只用于人工核实失联后按规范留痕。B 只读接续并重新核对变化后显式取锁。交接不完成任务，不自动移交。会话 ID 不能充当安全凭据。
 - 停止旧客户端，先备份数据和自定义档案。v0.9.5 库 6、v0.9.6/7 库 7 可先用上述只读入口核对。无基线时按当前事实人工复核。检查配置、路径、手改内容和冲突，确认后执行 `init`，首次写入迁移到库 8。备份必须用创建它的确切版本预演和恢复。v1.0.0 的明文包须先用 v1.0.0 在独立目录恢复，再升级到 v1.0.1。备份不携带活动锁和声明。完整 Git 克隆中安装依赖后用 `node scripts/verify-legacy.mjs` 重放 v0.9.5 至 v1.0.0 的四个旧版样本。

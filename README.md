@@ -34,10 +34,10 @@ npm install && npm run build
 
 | 架构 | 下载 |
 | --- | --- |
-| Apple Silicon（M 系列） | [twig-1.0.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.0/twig-1.0.0-arm64-mac.zip) |
-| Intel | [twig-1.0.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.0/twig-1.0.0-x64-mac.zip) |
+| Apple Silicon（M 系列） | [twig-1.0.1-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.1/twig-1.0.1-arm64-mac.zip) |
+| Intel | [twig-1.0.1-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.1/twig-1.0.1-x64-mac.zip) |
 
-核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.0)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
+核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.1)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
 
 > 📣 本框架原名 **devguard**，旧命令 / 环境变量 / 配置文件在过渡期内全部兼容（打弃用提示），`twig init` 会自动迁移 `.devguard.json` → `.twig.json`。
 
@@ -117,8 +117,6 @@ args = ["/path/to/twig/dist/index.js"]
 | 换机迁移 | 同版本使用 `twig backup` 和 `twig restore --dry-run` 核对单项目备份 |
 
 ### 本机多会话协作
-
-**v1.0.1 开发版**　上方 macOS 下载和校验仍对应正式版 v1.0.0。
 
 - `twig lock acquire` 和 MCP `acquire_lock` 与看板一样，会阻止为依赖未完成或仍在排队的功能新取锁。重新开工时，省略 `--depends-on` 或 MCP 的 `depends_on` 会保留尚未满足的依赖。依赖就绪后，只有仍处于「排队中」的功能需要重跑 `twig start-feature` 或 MCP `start_feature`。
 - macOS 桌面端可复用本机已有的 `twig web` 服务，也可自行启动服务。关窗后点击 Dock 图标或再次启动应用，即可回到同一服务的看板。退出应用只会停止它自己启动的服务。
