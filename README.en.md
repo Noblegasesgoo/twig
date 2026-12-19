@@ -23,10 +23,10 @@ twig is a **local dev-workflow framework**: a project is a branch, and your agen
 <a name="install"></a>
 ## 🌱 Install
 
-From source (developers; CLI lives in `~/projects/twig`):
+Building from source requires Node.js 22 or later.
 
 ```bash
-git clone https://github.com/Noblegasesgoo/twig ~/projects/twig && cd twig
+git clone https://github.com/Noblegasesgoo/twig ~/projects/twig && cd ~/projects/twig
 npm install && npm run build
 ```
 
@@ -34,10 +34,10 @@ Desktop app (non-developers / no Node needed — the CLI is built into the `.app
 
 | Architecture | Download |
 | --- | --- |
-| Apple Silicon (M-series) | [twig-0.9.7-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.7/twig-0.9.7-arm64-mac.zip) |
-| Intel | [twig-0.9.7-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.7/twig-0.9.7-x64-mac.zip) |
+| Apple Silicon (M-series) | [twig-1.0.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.0/twig-1.0.0-arm64-mac.zip) |
+| Intel | [twig-1.0.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.0/twig-1.0.0-x64-mac.zip) |
 
-Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v0.9.7), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
+Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.0), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
 
 > 📣 twig was formerly named **devguard**. Old commands / env vars / config files remain compatible during the transition (with deprecation notices); `twig init` migrates `.devguard.json` → `.twig.json` automatically.
 
@@ -118,9 +118,9 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Use `twig backup` and `twig restore --dry-run` with the same version for one project |
 
-### Local collaboration in v1.0.0 (source build)
+### Local collaboration in v1.0.0
 
-Use Node 22 or newer. The download and verification links above still point to v0.9.7. Choose a registered project on the desktop or run `twig init` in the repository and refresh. Run the read-only diagnostic and select a feature to review its owner, dependencies, acceptance items, quality evidence and decision sources. Preview spec upgrades before applying them. Project commands, backups and restores use the CLI.
+Choose a registered project on the desktop or run `twig init` in the repository and refresh. Run the read-only diagnostic and select a feature to review its owner, dependencies, acceptance items, quality evidence and decision sources. Preview spec upgrades before applying them. Project commands, backups and restores use the CLI.
 
 ```sh
 # A already holds the api lock

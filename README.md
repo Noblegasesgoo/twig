@@ -23,10 +23,10 @@ twig（树枝）是一个**本地开发约束框架**：项目是一根树枝，
 <a name="install"></a>
 ## 🌱 安装
 
-源码部署（开发者，CLI 在 `~/projects/twig`）：
+从源码构建需要 Node.js 22 或更高版本。
 
 ```bash
-git clone https://github.com/Noblegasesgoo/twig ~/projects/twig && cd twig
+git clone https://github.com/Noblegasesgoo/twig ~/projects/twig && cd ~/projects/twig
 npm install && npm run build
 ```
 
@@ -34,10 +34,10 @@ npm install && npm run build
 
 | 架构 | 下载 |
 | --- | --- |
-| Apple Silicon（M 系列） | [twig-0.9.7-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.7/twig-0.9.7-arm64-mac.zip) |
-| Intel | [twig-0.9.7-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v0.9.7/twig-0.9.7-x64-mac.zip) |
+| Apple Silicon（M 系列） | [twig-1.0.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.0/twig-1.0.0-arm64-mac.zip) |
+| Intel | [twig-1.0.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.0/twig-1.0.0-x64-mac.zip) |
 
-核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v0.9.7)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
+核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.0)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
 
 > 📣 本框架原名 **devguard**，旧命令 / 环境变量 / 配置文件在过渡期内全部兼容（打弃用提示），`twig init` 会自动迁移 `.devguard.json` → `.twig.json`。
 
@@ -116,9 +116,9 @@ args = ["/path/to/twig/dist/index.js"]
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
 | 换机迁移 | 同版本使用 `twig backup` 和 `twig restore --dry-run` 核对单项目备份 |
 
-### v1.0.0 开发版 · 本机多会话协作
+### v1.0.0 · 本机多会话协作
 
-源码需要 Node 22 或更新版本。上方下载与校验仍对应已发布的 v0.9.7。桌面选择已登记项目，或在目标仓库运行 `twig init` 后刷新。点开功能可查看锁、依赖、验收余项、质量时效和决策原文。先用只读诊断核对项目，升级规范先预演。运行项目命令和备份恢复请按「接入与备份」中的 CLI 指引操作。
+在桌面端选择已登记项目，或在目标仓库运行 `twig init` 后刷新。点开功能可查看锁、依赖、验收余项、质量时效和决策原文。先用只读诊断核对项目，升级规范先预演。运行项目命令和备份恢复请按「接入与备份」中的 CLI 指引操作。
 
 ```sh
 # A 已通过 start-feature 或 lock acquire 持有 api 的主锁
