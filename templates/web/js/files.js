@@ -6,21 +6,34 @@ let generation = 0;
 let currentProject = null; // 当前选中的项目名
 let currentFile = null; // {project, path}
 
+export function selectedFileProject() {
+  return currentProject;
+}
+
 /** 进入文件视图时调用：加载项目列表并选中默认项目。 */
 export async function initFilesView(project) {
   const request = ++generation;
   currentFile = null;
   currentProject = project ?? currentProject;
   resetEditor();
-  document.getElementById("file-tree").textContent = "加载中…";
-  const data = await fetchOverview();
-  if (request !== generation) return;
   const select = document.getElementById("file-project");
+  select.innerHTML = "";
+  const tree = document.getElementById("file-tree");
+  tree.textContent = "加载中…";
+  let data;
+  try {
+    data = await fetchOverview();
+  } catch (error) {
+    if (request === generation) tree.textContent = error.message;
+    return;
+  }
+  if (request !== generation) return;
   select.innerHTML = data.projects
     .map((p) => `<option value="${esc(p.name)}"${p.name === currentProject ? " selected" : ""}>${esc(p.name)}</option>`)
     .join("");
   if (!data.projects.length) {
-    document.getElementById("file-tree").innerHTML = '<div class="empty">尚未登记任何项目</div>';
+    currentProject = null;
+    tree.innerHTML = '<div class="empty">尚未登记任何项目</div>';
     return;
   }
   if (!currentProject || !data.projects.some((p) => p.name === currentProject)) {
@@ -32,22 +45,22 @@ export async function initFilesView(project) {
 
 export async function loadFileTree() {
   const tree = document.getElementById("file-tree");
+  const request = ++generation;
   try {
-    const request = ++generation;
     tree.textContent = "加载中…";
-    const list = await fetchFileList(currentProject).catch(error => {
-      if (request === generation) throw error;
-    });
+    const list = await fetchFileList(currentProject);
     if (request !== generation) return;
     tree.innerHTML = list.files.length
       ? `<div class="tree">${renderChildren(buildTree(list.files), "")}</div>`
       : '<div class="empty">该项目暂无档案文件</div>';
   } catch (e) {
+    if (request !== generation) return;
     tree.innerHTML = '<div class="empty">文件树加载失败：' + esc(e.message) + "</div>";
   }
 }
 
-/** 把相对路径列表构造成嵌套树：{ [dirname]: node }，node = { __files: [{name, path}], ...子目录 } */
+// 文件数组不能占用合法目录名（如功能 key 为 __files）。
+const fileEntries = Symbol("files");
 function buildTree(files) {
   const root = Object.create(null);
   for (const full of files) {
@@ -57,16 +70,16 @@ function buildTree(files) {
       node[parts[i]] = node[parts[i]] ?? Object.create(null);
       node = node[parts[i]];
     }
-    node.__files = node.__files ?? [];
-    node.__files.push({ name: parts[parts.length - 1], path: full });
+    node[fileEntries] = node[fileEntries] ?? [];
+    node[fileEntries].push({ name: parts[parts.length - 1], path: full });
   }
   return root;
 }
 
 /** 递归渲染树节点（文件夹在前，文件在后；默认全部展开）。 */
 function renderChildren(node, depth) {
-  const dirs = Object.keys(node).filter((k) => k !== "__files").sort();
-  const files = node.__files ?? [];
+  const dirs = Object.keys(node).sort();
+  const files = node[fileEntries] ?? [];
   const parts = [];
   for (const d of dirs) {
     const child = node[d];
@@ -84,8 +97,8 @@ function renderChildren(node, depth) {
 }
 
 function countFiles(node) {
-  let n = (node.__files ?? []).length;
-  for (const k of Object.keys(node)) if (k !== "__files") n += countFiles(node[k]);
+  let n = (node[fileEntries] ?? []).length;
+  for (const k of Object.keys(node)) n += countFiles(node[k]);
   return n;
 }
 

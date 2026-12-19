@@ -6,9 +6,10 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const main = fileURLToPath(new URL("../desktop/main.cjs", import.meta.url));
+const page = readFileSync(new URL("../templates/web/index.html", import.meta.url), "utf8");
 
 // 在独立上下文里执行真实入口，无需安装 Electron、启动子进程或占用端口。
-function launch(reuse: boolean) {
+function launch(reuse: boolean, options: { status?: number; page?: string; spawnError?: boolean } = {}) {
   vi.useFakeTimers();
   const app = Object.assign(new EventEmitter(), {
     requestSingleInstanceLock: () => true,
@@ -35,31 +36,57 @@ function launch(reuse: boolean) {
     stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn(),
   });
   const spawn = vi.fn(() => {
-    setTimeout(() => child.stdout.emit("data", "http://127.0.0.1:9021"), 0);
+    if (options.spawnError) setTimeout(() => child.emit("error", new Error("spawn failed")), 0);
+    else setTimeout(() => child.stdout.emit("data", "http://127.0.0.1:9021"), 0);
     return child;
   });
   const http = {
-    get({ port }: { port: number }, respond: (res: { resume(): void }) => void) {
+    get({ port, path }: { port: number; path: string }, respond: (res: { resume(): void }) => void) {
       const request = new EventEmitter();
       // CLI 不在线时让初次探测超过 800ms 的重试期限。
       if (!reuse && port === 8577) setTimeout(() => request.emit("error"), 900);
-      else setTimeout(() => respond({ resume() {} }), 100);
+      else setTimeout(() => {
+        const response = Object.assign(new EventEmitter(), { statusCode: options.status ?? 200, resume() {} });
+        respond(response);
+        response.emit("data", Buffer.from(options.page ?? (path === "/" ? page : "{}")));
+        response.emit("end");
+      }, 100);
       return request;
     },
   };
+  const dialog = { showErrorBox: vi.fn() };
   const modules: Record<string, unknown> = {
-    electron: { app, BrowserWindow }, "node:path": path, "node:child_process": { spawn }, "node:http": http,
+    electron: { app, BrowserWindow, dialog }, "node:path": path, "node:child_process": { spawn }, "node:http": http,
   };
   runInNewContext(readFileSync(main, "utf8"), {
     require: (name: string) => modules[name], __dirname: path.dirname(main),
     process: { platform: "darwin" }, Date, setTimeout, URL,
   }, { filename: main });
-  return { app, windows, spawn, child };
+  return { app, windows, spawn, child, dialog };
 }
 
 afterEach(() => { vi.useRealTimers(); });
 
 describe("macOS 桌面窗口", () => {
+  it.each([{ status: 404 }, { status: 200, page: "<title>other app</title>" }])(
+    "8577 返回非看板响应（$status）时不打开无关页面", async options => {
+      const { app, windows, spawn, dialog } = launch(true, options);
+      await vi.runAllTimersAsync();
+      expect(windows).toHaveLength(0);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(dialog.showErrorBox).toHaveBeenCalledWith("twig 启动失败", expect.stringContaining("8577"));
+      expect(app.quit).toHaveBeenCalled();
+    },
+  );
+
+  it("启动子进程失败时报告错误，不能按超时兜底开窗", async () => {
+    const { app, windows, dialog } = launch(false, { spawnError: true });
+    await vi.runAllTimersAsync();
+    expect(windows).toHaveLength(0);
+    expect(dialog.showErrorBox).toHaveBeenCalledWith("twig 启动失败", expect.stringContaining("spawn failed"));
+    expect(app.quit).toHaveBeenCalled();
+  });
+
   it("子进程已启动但服务尚未就绪时，反复激活不会提前开窗", async () => {
     const { app, windows, spawn } = launch(false);
     await vi.advanceTimersByTimeAsync(950); // 初次探测失败后、下一次探测返回前
