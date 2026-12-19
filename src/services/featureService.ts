@@ -1,3 +1,4 @@
+import { readText } from "./dataPaths.js";
 import { maxDecision } from "./decisionService.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,7 +7,24 @@ import { assertFeatureStatus, FEATURE_STATUSES, resolveStaleLockHours, SPEC_UPGR
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
-import { BranchService } from "./branchService.js";
+import { BranchService, unreadyDependencies } from "./branchService.js";
+
+/** 只计数字会话标题，不把日期式会话 ID 或代码示例当作序号。 */
+export function maxSession(path: string) {
+  let max = 0;
+  let fence = "";
+  for (const line of readText(path).split(/\r?\n/)) {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) fence = "";
+      continue;
+    }
+    if (marker) { fence = marker; continue; }
+    const heading = line.match(/^ {0,3}#{2,3}\s+S-(\d+)(?:[:：\s]|$)/i);
+    if (heading) max = Math.max(max, Number(heading[1]));
+  }
+  return max;
+}
 
 /**
  * 锁已持有时长（毫秒）。acquired_at 兼容三种格式：
@@ -58,21 +76,23 @@ export class FeatureService {
 
   listFeatures() {
     const archive = new ArchiveService(this.project);
-    const dbKeys = this.repos.listFeatures(this.project.id).map((f) => f.key);
+    const rows = this.repos.listFeatures(this.project.id);
+    const features = new Map(rows.map(f => [f.key, f]));
+    const unready = unreadyDependencies(rows.flatMap(f => f.dependsOn), key => features.get(key));
     const keys = [
-      ...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex(), ...dbKeys, ...this.repos.listLocks(this.project.id).map(l => l.featureKey)]),
+      ...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex(), ...features.keys(), ...this.repos.listLocks(this.project.id).map(l => l.featureKey)]),
     ]
       .filter((key) => key !== SPEC_UPGRADE_FEATURE_KEY) // 保留 key：规范升级决策记录载体，不是真实功能
       .sort();
-    return keys.map((key) => this.getState(key));
+    return keys.map((key) => this.getState(key, unready));
   }
 
-  getState(key: string) {
+  getState(key: string, unready?: ReadonlySet<string>) {
     const archive = new ArchiveService(this.project);
     const meta = this.repos.getFeature(this.project.id, key);
     const onDisk = archive.listFeatureKeysOnDisk().includes(key);
     const lock = this.repos.getLock(this.project.id, key);
-    const blockedBy = new BranchService(this.repos, this.project).blockedBy(key);
+    const blockedBy = new BranchService(this.repos, this.project).blockedBy(key, meta?.dependsOn ?? [], unready);
     const indexStatus = archive.indexStatus(key);
     const status =
       blockedBy.length > 0 ? "排队中" : (meta?.status ?? indexStatus ?? (onDisk ? "待澄清" : "未建档"));
@@ -105,13 +125,15 @@ export class FeatureService {
   /** 写入穿透：追加会话记录（文件 + db + 同步基线）。seq 由库原子分配，返回文件路径。 */
   appendSession(key: string, title: string, content: string, startedAt: string, endedAt: string | null): { path: string; seq: number } {
     const archive = new ArchiveService(this.project);
-    archive.initFeature(key, title);
-    const entry = this.repos.appendSession(this.project.id, key, title, content, startedAt, endedAt);
+    const feature = this.repos.getFeature(this.project.id, key);
+    archive.initFeature(key, feature?.title ?? title);
+    const entry = this.repos.appendSession(this.project.id, key, title, content, startedAt, endedAt,
+      maxSession(join(archive.featureDir(key), "会话记录.md")));
     const seq = entry.seq;
     const heading = `## S-${seq}：${title}`;
     const body = [`${heading}`, ``, `- 功能标识：${key}`, `- 开始时间：${startedAt}`, ``, content, ``].join("\n");
     const path = archive.appendToFile(key, "会话记录.md", body);
-    this.repos.upsertFeature(this.project.id, key, { title });
+    this.repos.upsertFeature(this.project.id, key, feature ? {} : { title });
     this.sync.recordFile(path);
     return { path, seq };
   }

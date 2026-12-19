@@ -9,6 +9,7 @@ import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
 import { ArchiveService } from "../src/services/archiveService.js";
 import { FeatureService } from "../src/services/featureService.js";
+import { handoff, resume } from "../src/services/transferService.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -69,6 +70,62 @@ describe("换机状态重建（FeatureService.rebuildFromArchive）", () => {
     // 主 Session 无法从档案得知：置空并在 notes 说明
     expect(alpha.mainSession).toBe("");
     expect(r.notes.some((n) => n.includes("主处理 Session"))).toBe(true);
+  });
+
+  it("换机后追加会话沿用档案编号，忽略日期和代码示例，保留原功能标题", () => {
+    const archive = new ArchiveService(project());
+    const { dir } = archive.initFeature("api", "接口开发");
+    const path = join(dir, "会话记录.md");
+    const history = [
+      "## S-1：开发", "## S-7: 补验证", "## S-2026-12-19-01：手写",
+      "~~~md", "## S-999：仅示例", "~~~", "没有尾换行",
+    ].join("\r\n");
+    writeFileSync(path, history);
+    const svc = new FeatureService(repos, project());
+    svc.rebuildFromArchive();
+    expect(svc.appendSession("api", "接续", "内容", "today", null).seq).toBe(8);
+    expect(readFileSync(path, "utf8")).toContain(history + "\n## S-8：接续");
+    expect(repos.latestSession(project().id, "api")).toMatchObject({ seq: 8, title: "接续" });
+    expect(svc.getState("api").title).toBe("接口开发");
+
+    // 用户切回较早的档案版本，不能复用已分配的序号。
+    writeFileSync(path, history);
+    expect(svc.appendSession("api", "复验", "内容", "today", null).seq).toBe(9);
+    expect(readFileSync(path, "utf8")).toContain("## S-9：复验");
+  });
+
+  it("换机后直接交接从仓库最大会话号续写，接续与本地基线一致", () => {
+    const { dir } = new ArchiveService(project()).initFeature("api", "接口开发");
+    const path = join(dir, "会话记录.md");
+    const history = "## S-1：首次开发\n## S-4：功能交接\n";
+    writeFileSync(path, history);
+    new FeatureService(repos, project()).rebuildFromArchive();
+    const result = handoff(repos, root, "api", { progress: "已确认", blockers: "", next: "复验" });
+    expect(result).toMatchObject({ ok: true, seq: 5 });
+    expect(readFileSync(path, "utf8")).toContain(history + "\n## S-5：功能交接");
+    expect(repos.latestSession(project().id, "api")?.seq).toBe(5);
+    expect(resume(root, "api", repos).last?.seq).toBe(5);
+  });
+
+  it("接续时规范文件被替换为目录，提示缺失且仍可查阅交接", () => {
+    const archive = new ArchiveService(project());
+    archive.initFeature("api", "接口开发");
+    expect(handoff(repos, root, "api", { progress: "已确认", blockers: "", next: "复验" }).ok).toBe(true);
+    rmSync(archive.specPath);
+    mkdirSync(archive.specPath);
+    const result = resume(root, "api", repos);
+    expect(result.last?.note.next).toBe("复验");
+    expect(result.current.spec.digest).toBeNull();
+    expect(result.warnings.join()).toContain("规范文件");
+  });
+
+  it("接续按决策查询规则识别 CRLF 标题，忽略代码围栏示例和决策正文", () => {
+    const { dir } = new ArchiveService(project()).initFeature("api", "接口开发");
+    expect(handoff(repos, root, "api", { progress: "已确认", blockers: "", next: "复验" }).ok).toBe(true);
+    writeFileSync(join(dir, "决策记录.md"), "## D-3：采用游标\r\n私有正文\r\n~~~md\n## D-7：示例\n~~~\n");
+    const result = resume(root, "api", repos);
+    expect(result.changes?.decisions?.items).toEqual([{ seq: 3, title: "采用游标", line: 1 }]);
+    expect(JSON.stringify(result)).not.toContain("私有正文");
   });
 
   it("db 已有记录一律不动（db 为准），计入 skipped", () => {

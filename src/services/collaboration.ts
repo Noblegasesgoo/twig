@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { checkSession, resolveStaleLockHours, type Project } from "../domain/types.js";
 import { Repositories } from "../storage/repositories.js";
 import { schemaVersion, withSnapshot } from "../storage/db.js";
+import { BranchService } from "./branchService.js";
 import { FeatureService } from "./featureService.js";
 import { readProjectFile } from "./projectResolver.js";
 import { QualityService } from "./qualityService.js";
@@ -44,11 +45,11 @@ function digest(data: unknown) {
 export class Collaboration {
   constructor(private repos: Repositories, private project: Project) {}
 
-  private revision(key: string, lock: ReturnType<Repositories["scopedLocks"]>[number] | undefined) {
+  private revision(key: string, lock: ReturnType<Repositories["scopedLocks"]>[number] | undefined, blockedBy?: string[]) {
     const id = this.project.id;
     const feature = this.repos.getFeature(id, key);
     return digest([this.project, key, lock, feature, feature?.dependsOn.map(d => this.repos.getFeature(id, d)?.status),
-      this.repos.latestSession(id, key)?.id]);
+      blockedBy ?? new BranchService(this.repos, this.project).blockedBy(key, feature?.dependsOn ?? []), this.repos.latestSession(id, key)?.id]);
   }
 
   verify(key: string, session: string, revision: string, requireHolder = true) {
@@ -113,7 +114,7 @@ export class Collaboration {
         : f.lock ? (f.lock.stale ? "已超时，请联系持锁者，禁止自动接管" : "旁观者只读接续，等待持锁者交接并显式释放")
         : f.status === "排队中" ? "依赖已就绪，请重新开工"
         : f.status === "已完成" ? "已完成，可查阅交接和决策" : "先只读接续并核对变化，再显式取锁";
-      return { ...f, paths, unknown, conflicts, next, revision: this.revision(f.key, mine) };
+      return { ...f, paths, unknown, conflicts, next, revision: this.revision(f.key, mine, f.blockedBy) };
     });
     return { name: p.name, rootPath: p.rootPath, archiveRoot: p.archiveRoot, archiveLocation: p.archiveLocation,
       staleLockHours, features, quality: latest && { ok: latest.ok, at: latest.createdAt, evidence: quality.evidence(latest.summary) },
