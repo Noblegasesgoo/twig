@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { BASELINE_MIGRATION, HANDOFF_MIGRATION } from "./repositories.js";
+import { BASELINE_MIGRATION, HANDOFF_MIGRATION, SCOPE_MIGRATION } from "./repositories.js";
 import { snapshotBytes } from "./snapshot.js";
 import Database from "better-sqlite3";
 
@@ -123,6 +123,7 @@ const MIGRATIONS: string[] = [
   `,
   BASELINE_MIGRATION,
   HANDOFF_MIGRATION,
+  SCOPE_MIGRATION,
 ];
 
 /** 首次启动时把旧版 ~/.devguard/devguard.db 整体拷贝到默认数据目录 ~/.twig/twig.db（旧文件保留不动）。
@@ -148,12 +149,19 @@ export function openDb(file?: string): Database.Database {
   const db = new Database(target);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
-  const version = db.pragma("user_version", { simple: true }) as number;
-  for (let i = version; i < MIGRATIONS.length; i++) {
+  try {
+    // 在写锁内重读版本，避免两个首次写入者重复执行 ALTER TABLE。
     db.transaction(() => {
-      db.exec(MIGRATIONS[i]);
-      db.pragma(`user_version = ${i + 1}`);
-    })();
+      const version = db.pragma("user_version", { simple: true }) as number;
+      if (version > MIGRATIONS.length) throw new Error("数据库版本较新，请升级 twig");
+      for (let i = version; i < MIGRATIONS.length; i++) {
+        db.exec(MIGRATIONS[i]);
+        db.pragma(`user_version = ${i + 1}`);
+      }
+    }).immediate();
+  } catch (error) {
+    db.close();
+    throw error;
   }
   return db;
 }
@@ -184,13 +192,17 @@ export const schemaVersion = MIGRATIONS.length;
 
 /** SQLite 即便 readonly 也可能新建 WAL/SHM。只反序列化稳定的内存副本，绝不忽略待合入的日志。 */
 export function withSnapshot<T>(read: (db: Database.Database, version: number) => T): T {
-  const file = join(twigHomePath(), "twig.db");
-  if (!existsSync(file)) throw new Error(`数据库不存在：${file}，请检查 TWIG_HOME 或运行 twig init`);
-  const bytes = snapshotBytes(file);
-  const db = new Database(bytes, { readonly: true });
+  const db = openSnapshot();
   try {
     return read(db, db.pragma("user_version", { simple: true }) as number);
   } finally {
     db.close();
   }
+}
+
+export function openSnapshot(allowEmpty = false): Database.Database {
+  const file = join(twigHomePath(), "twig.db");
+  if (allowEmpty && !existsSync(file)) return openMemoryDb();
+  if (!existsSync(file)) throw new Error(`数据库不存在：${file}，请检查 TWIG_HOME 或运行 twig init`);
+  return new Database(snapshotBytes(file), { readonly: true });
 }

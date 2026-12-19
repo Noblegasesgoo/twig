@@ -30,7 +30,16 @@ export function runSync(project) {
   return postJSON("/api/sync/" + encodeURIComponent(project));
 }
 
-export function runUpgradeSpec(project) {
+export function inspect(view, project, query = {}) {
+  return getJSON("/api/" + view + "/" + encodeURIComponent(project) + "?" + new URLSearchParams(query));
+}
+
+export function operate(project, payload) {
+  return postJSON("/api/operate/" + encodeURIComponent(project), payload);
+}
+
+export function runUpgradeSpec(project, plan) {
+  if (plan) return operate(project, { action: "upgrade", plan });
   return postJSON("/api/upgrade-spec/" + encodeURIComponent(project));
 }
 
@@ -58,11 +67,11 @@ export function fetchFile(project, path) {
   return getJSON(`/api/file/${encodeURIComponent(project)}?path=${encodeURIComponent(path)}`);
 }
 
-export async function saveFileContent(project, path, content) {
+export async function saveFileContent(project, path, content, previous) {
   const res = await fetch(`/api/file/${encodeURIComponent(project)}?path=${encodeURIComponent(path)}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ path, content }),
+    body: JSON.stringify({ path, content, previous }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);

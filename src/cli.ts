@@ -10,9 +10,10 @@ import { doctor } from "./services/doctorService.js";
 import { handoff, resume } from "./services/transferService.js";
 import { formatHandoff, formatResume } from "./transferFormat.js";
 import { plannedUpgrade } from "./services/upgradeService.js";
+import { Collaboration, readLocal } from "./services/collaboration.js";
 import { openDb } from "./storage/db.js";
 import { Repositories } from "./storage/repositories.js";
-import { ProjectResolver } from "./services/projectResolver.js";
+import { ProjectResolver, readProjectFile } from "./services/projectResolver.js";
 import { SpecService } from "./services/specService.js";
 import { FeatureService } from "./services/featureService.js";
 import { HandoffService } from "./services/handoffService.js";
@@ -25,7 +26,7 @@ import { formatHeldAge } from "./services/featureService.js";
 import { startMcpServer } from "./mcp/server.js";
 import { packageVersion } from "./version.js";
 import type { ProjectFile, QualityRunReport } from "./domain/types.js";
-import { assertArchiveLocation } from "./domain/types.js";
+import { assertArchiveLocation, checkSession } from "./domain/types.js";
 import { archiveDirFor, archiveRel } from "./services/archivePaths.js";
 
 let active: Repositories | undefined;
@@ -302,22 +303,41 @@ program
     console.log(`已更新：${r.path}（勾选/取消 ${r.updated} 项，追加 ${r.appended} 项，共 ${r.items.length} 项）`);
   });
 
+program.command("collaboration")
+  .description("只读查看本项目的主锁、依赖、范围交集与质量证据")
+  .option("--root <path>").option("--json")
+  .action(opts => {
+    const view = readLocal(r => new Collaboration(r, new ProjectResolver(r).lookup(opts.root)).overview());
+    if (opts.json) return void console.log(JSON.stringify(view));
+    console.log(view.name, view.rootPath, view.warning ?? "");
+    console.log(`超时阈值 ${view.staleLockHours} 小时 · 质量 ${view.quality ? (view.quality.ok ? "通过" : "失败") + " " + view.quality.evidence.message : "无记录"}`);
+    for (const f of view.features) {
+      console.log(`${f.key} [${f.status}] ${f.lock ? f.lock.sessionId + " 持锁 " + formatHeldAge(f.lock.heldMs) : "无锁"} · ${f.next}`);
+      console.log("  范围", f.paths.join("、") || "未声明，交集未知");
+      for (const c of f.conflicts) console.log(`  交叠 ${c.path} ↔ ${c.key} / ${c.session} / ${c.other}`);
+      for (const u of f.unknown) console.log(`  ${u.key} / ${u.session} 范围未知`);
+    }
+  });
+
+program.command("declare-scope")
+  .description("替换持锁会话的计划范围，可重复 --path，或用 --clear 清空")
+  .requiredOption("--key <key>").requiredOption("--session <id>")
+  .option("--root <path>").option("--path <file>", "项目相对路径", collect, [])
+  .option("--clear").option("--revision <id>")
+  .action(opts => {
+    if (!!opts.clear === !!opts.path.length) throw new Error("请选择 --path 或 --clear");
+    const r = writable();
+    console.log(JSON.stringify(new Collaboration(r, new ProjectResolver(r).lookup(opts.root))
+      .declare(opts.key, opts.session, opts.path, opts.revision)));
+  });
+
 program
   .command("status")
   .description("查看全部已登记项目与功能状态（僵尸锁以 ⚠ 标注）")
-  .action(() => {
-    const repos = writable();
-    const resolver = new ProjectResolver(repos);
-    for (const p of repos.listProjects()) {
-      let project = p;
-      let staleLockHours: number | undefined;
-      try {
-        const resolved = resolver.resolve(p.rootPath); // resolve 会把 .twig.json 手改的存储位置懒同步回库
-        project = resolved.project;
-        staleLockHours = resolved.file.staleLockHours;
-      } catch {
-        // 目录已删除/不可达的项目按默认阈值，status 整体不因此失败
-      }
+  .action(() => readLocal(repos => {
+    for (const project of repos.listProjects()) {
+      let staleLockHours;
+      try { staleLockHours = readProjectFile(project).staleLockHours; } catch { /* 目录不可达 */ }
       const loc = project.archiveLocation === "twig" ? "（twig 托管）" : "";
       console.log(`\n■ ${project.name}（${project.rootPath}）档案：${project.archiveRoot}${loc}`);
       const features = new FeatureService(repos, project, staleLockHours).listFeatures();
@@ -327,16 +347,18 @@ program
         console.log(`  - ${f.key} [${f.status}] 主Session=${f.mainSession || "无"} 未勾验收项=${f.openChecklistItems.length}${stale}`);
       }
     }
-  });
+  }));
 
 program
   .command("get-spec")
   .description("输出当前项目生效的开发工作流规范全文（等价 MCP get_spec）")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
-    const repos = writable();
-    const { project } = new ProjectResolver(repos).resolve(opts.root);
-    console.log(new SpecService(repos).getSpec(project).content);
+    console.log(readLocal(r => {
+      const project = new ProjectResolver(r).lookup(opts.root);
+      readProjectFile(project);
+      return new SpecService(r).getSpec(project).content;
+    }));
   });
 
 program
@@ -408,6 +430,7 @@ program
   .argument("<action>", "acquire 或 release")
   .requiredOption("--key <key>")
   .requiredOption("--session <id>")
+  .option("--revision <id>", "按协作快照复核后释放")
   .option("--force", "持有者失联时强制释放")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((action, opts) => {
@@ -418,10 +441,19 @@ program
     }
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const svc = new FeatureService(repos, project);
+    checkSession(opts.key, opts.session);
     if (action === "acquire") {
       const r = svc.acquireLock(opts.key, opts.session);
       console.log(JSON.stringify(r));
       process.exit(r.acquired ? 0 : 1);
+    }
+    if (opts.revision !== undefined) {
+      const released = repos.transaction(() => {
+        new Collaboration(repos, project).verify(opts.key, opts.session, opts.revision);
+        return svc.releaseLock(opts.key, opts.session);
+      });
+      console.log(JSON.stringify({ released, forced: false }));
+      process.exit(released ? 0 : 1);
     }
     if (opts.force) {
       svc.forceReleaseLock(opts.key);
@@ -480,10 +512,7 @@ program
   .option("--from <version>")
   .option("--to <version>")
   .action((opts) => {
-    const repos = writable();
-    const { project } = new ProjectResolver(repos).resolve(opts.root);
-    const spec = new SpecService(repos);
-    console.log(spec.diffVersions(project, opts.from, opts.to));
+    console.log(readLocal(r => new SpecService(r).diffVersions(new ProjectResolver(r).lookup(opts.root), opts.from, opts.to)));
   });
 
 program
@@ -566,10 +595,9 @@ program
   .option("--port <port>", "端口号", "8577")
   .option("--host <host>", "监听地址（默认仅本机）", "127.0.0.1")
   .action(async (opts) => {
-    const repos = writable();
     const { startWebServer } = await import("./web/server.js");
     try {
-      const handle = await startWebServer(repos, Number(opts.port), opts.host);
+      const handle = await startWebServer(undefined, Number(opts.port), opts.host);
       console.log(`✔ twig 看板已启动: http://${handle.host}:${handle.port}`);
       console.log("  按 Ctrl+C 停止");
     } catch (e) {

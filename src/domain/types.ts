@@ -83,7 +83,7 @@ export function assertFeatureStatus(status: string): void {
  * 拒绝空值、路径分隔符、点号、空白与控制字符——阻断 ../ 路径穿越写与绝对路径。
  */
 export function assertFeatureKey(key: string): void {
-  if (!/^[\p{L}\p{N}_-]+$/u.test(key)) {
+  if (typeof key !== "string" || !/^[\p{L}\p{N}_-]+$/u.test(key)) {
     throw new Error(`功能 key 不合法：「${key}」；只允许中英文、数字、连字符与下划线（不允许路径分隔符、点号与空白）`);
   }
 }
@@ -307,3 +307,10 @@ export type ProjectRecords = {
 };
 
 export type DecisionQuery = { key?: string; id?: string; search?: string };
+
+export function checkSession(key: string, session: string) {
+  assertFeatureKey(key);
+  if (typeof session !== "string" || !session || session !== session.trim() || /[\x00-\x1f\x7f]/.test(session)) {
+    throw new Error("请填写有效会话 ID，不能含首尾空格或控制字符");
+  }
+}

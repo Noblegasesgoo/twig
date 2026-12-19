@@ -21,6 +21,12 @@ export const HANDOFF_MIGRATION = `
   );
 `;
 
+// 声明随锁行删除。旧锁的空代号在第一次释放前保持不变。
+export const SCOPE_MIGRATION = `
+  ALTER TABLE session_locks ADD COLUMN scope TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE session_locks ADD COLUMN generation TEXT NOT NULL DEFAULT '';
+`;
+
 // SQL 标识符均为代码常量，数据包仅提供绑定值。保留按 id 追加的先后顺序。
 const portableColumns = {
   features: "key,title,status,main_session,updated_at,task_type,branch,depends_on",
@@ -36,6 +42,14 @@ const portableColumns = {
 /** 数据访问层：所有 SQL 集中在这里，服务层不直接写 SQL。 */
 export class Repositories {
   constructor(private db: Database.Database) {}
+
+  get version(): number {
+    return this.db.pragma("user_version", { simple: true }) as number;
+  }
+
+  read<T>(fn: () => T): T {
+    return this.db.transaction(fn).deferred();
+  }
 
   projectRecords(id: number): ProjectRecords {
     const records = {} as ProjectRecords;
@@ -363,7 +377,7 @@ export class Repositories {
   acquireLock(projectId: number, featureKey: string, sessionId: string): { acquired: boolean; holder: string | null } {
     // acquired_at 显式存 epoch 毫秒字符串（不依赖列默认的 localtime），跨机跨时区拷贝 db 后 heldMs 仍准确
     const info = this.db
-      .prepare(`INSERT OR IGNORE INTO session_locks (project_id, feature_key, session_id, acquired_at) VALUES (?, ?, ?, ?)`)
+      .prepare(`INSERT OR IGNORE INTO session_locks (project_id, feature_key, session_id, acquired_at, generation) VALUES (?, ?, ?, ?, lower(hex(randomblob(16))))`)
       .run(projectId, featureKey, sessionId, String(Date.now()));
     if (info.changes > 0) return { acquired: true, holder: sessionId };
     // INSERT 被忽略说明锁已存在（他进程在本进程判定与插入之间抢先落库）；回读持有者，绝不抛 SqliteError
@@ -371,6 +385,23 @@ export class Repositories {
     return existing
       ? { acquired: existing.sessionId === sessionId, holder: existing.sessionId }
       : { acquired: false, holder: null };
+  }
+
+  setScope(projectId: number, key: string, session: string, paths: string[]) {
+    const result = this.db.prepare(`UPDATE session_locks SET scope = ?
+      WHERE project_id = ? AND feature_key = ? AND session_id = ?`)
+      .run(JSON.stringify(paths), projectId, key, session);
+    if (!result.changes) throw new Error("仅当前主处理锁持有者可声明范围，请刷新");
+  }
+
+  scopedLocks(projectId: number) {
+    // SELECT * 兼容 v6/v7 缺少两列的只读快照。
+    const rows = this.db.prepare(`SELECT * FROM session_locks WHERE project_id = ? ORDER BY feature_key`)
+      .all(projectId) as { feature_key: string; session_id: string; acquired_at: string; scope?: string; generation?: string }[];
+    return rows.map(row => ({
+      key: row.feature_key, session: row.session_id, acquiredAt: row.acquired_at,
+      generation: row.generation ?? "", paths: JSON.parse(row.scope ?? "[]") as string[],
+    }));
   }
 
   releaseLock(projectId: number, featureKey: string, sessionId: string): boolean {

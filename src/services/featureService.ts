@@ -60,7 +60,7 @@ export class FeatureService {
     const archive = new ArchiveService(this.project);
     const dbKeys = this.repos.listFeatures(this.project.id).map((f) => f.key);
     const keys = [
-      ...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex(), ...dbKeys]),
+      ...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex(), ...dbKeys, ...this.repos.listLocks(this.project.id).map(l => l.featureKey)]),
     ]
       .filter((key) => key !== SPEC_UPGRADE_FEATURE_KEY) // 保留 key：规范升级决策记录载体，不是真实功能
       .sort();

@@ -6,7 +6,7 @@
   <img src="assets/logo.svg" alt="twig logo" width="140">
   <br><br>
   <a href="https://github.com/Noblegasesgoo/twig/releases/latest"><img src="https://img.shields.io/github/v/release/Noblegasesgoo/twig?style=flat-square" alt="release"></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" alt="node >= 18">
+  <img src="https://img.shields.io/badge/node-%3E%3D22-339933?style=flat-square&logo=node.js&logoColor=white" alt="node >= 22">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Noblegasesgoo/twig?style=flat-square" alt="license MIT"></a>
 </div>
 
@@ -117,6 +117,26 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | CI merge gate for pull requests and pushes to main | `.github/workflows/twig-check.yml` runs `dist/ci.js` against the checkout with an in-memory database. Machine-local archives fail this check. Run `twig check` on their host. |
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Use `twig backup` and `twig restore --dry-run` with the same version for one project |
+
+### Local collaboration in v1.0.0 (source build)
+
+Use Node 22 or newer. The download and verification links above still point to v0.9.7. Choose a registered project on the desktop or run `twig init` in the repository and refresh. Run the read-only diagnostic and select a feature to review its owner, dependencies, acceptance items, quality evidence and decision sources. Preview spec upgrades before applying them. Project commands, backups and restores use the CLI.
+
+```sh
+# A already holds the api lock
+twig declare-scope --key api --session A --path src/orders --path tests/api.ts
+twig collaboration --json
+twig handoff --key api --session A --progress "API agreed" --next "Test edge cases"
+# Only after successful handoff and agreement to transfer
+twig lock release --key api --session A
+# B reviews changes and pending work before acquiring the lock
+twig resume --key api
+twig lock acquire --key api --session B
+```
+
+The desktop, CLI and MCP `collaboration` tool share one registered project in one local TWIG_HOME. Session IDs are self-reported. A lock records ownership only. Expiry triggers a warning. Optional paths are compared by whole segments, conservatively ignoring case. Missing scope means unknown overlap. Declarations do not monitor source files, resolve aliases or block edits. Releasing a lock clears its scope. Neither is transferred by backup. Handoff and resume leave locks and status unchanged. Use the dashboard on a trusted machine only.
+
+**Upgrade** Stop older clients and back up the project, archives and data directory. Use `collaboration` and `resume` to inspect v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7) without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep old writers disconnected. For a v0.9.7 plaintext backup, preview and restore it with v0.9.7 in a separate location before upgrading. Version 1.0.0 restores only matching backups and refuses overwrites.
 
 ### Project migration and decision history in v0.9.7
 

@@ -6,7 +6,7 @@
   <img src="assets/logo.svg" alt="twig logo" width="140">
   <br><br>
   <a href="https://github.com/Noblegasesgoo/twig/releases/latest"><img src="https://img.shields.io/github/v/release/Noblegasesgoo/twig?style=flat-square" alt="release"></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" alt="node >= 18">
+  <img src="https://img.shields.io/badge/node-%3E%3D22-339933?style=flat-square&logo=node.js&logoColor=white" alt="node >= 22">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Noblegasesgoo/twig?style=flat-square" alt="license MIT"></a>
 </div>
 
@@ -115,6 +115,26 @@ args = ["/path/to/twig/dist/index.js"]
 | 档案存储位置（仓库内 ↔ twig 集中托管） | `twig init --archive-location twig`（或 `.twig.json` 加 `"archiveLocation": "twig"`；切换时自动复制档案，只更新未修改的旧副本，双方改动冲突时保留两份并提示人工合并） |
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
 | 换机迁移 | 同版本使用 `twig backup` 和 `twig restore --dry-run` 核对单项目备份 |
+
+### v1.0.0 开发版 · 本机多会话协作
+
+源码需要 Node 22 或更新版本。上方下载与校验仍对应已发布的 v0.9.7。桌面选择已登记项目，或在目标仓库运行 `twig init` 后刷新。点开功能可查看锁、依赖、验收余项、质量时效和决策原文。先用只读诊断核对项目，升级规范先预演。运行项目命令和备份恢复请按「接入与备份」中的 CLI 指引操作。
+
+```sh
+# A 已通过 start-feature 或 lock acquire 持有 api 的主锁
+twig declare-scope --key api --session A --path src/orders --path tests/api.ts
+twig collaboration --json
+twig handoff --key api --session A --progress "接口定稿" --next "补边界用例"
+# 仅交接通过且确认可移交后执行
+twig lock release --key api --session A
+# B 刷新，复核变化、依赖与待办后显式接手
+twig resume --key api
+twig lock acquire --key api --session B
+```
+
+同一台机器、同一 TWIG_HOME、同一登记项目内，`collaboration` 和 MCP 同名工具只读展示协作情况。会话 ID 由使用者提供，锁仅记录谁取得了主处理权，不代表在线或身份认证。超时只告警。范围可省略，未声明时交集未知。按路径段保守忽略大小写比较，不跟踪源码变动、不解析链接、不自动阻止写入。释放时清空，备份不迁移活动锁和范围。交接与接续不改锁或功能状态。只在可信的本机环境使用看板。
+
+**旧版升级**　停用旧进程，单独备份本地数据目录、项目与档案。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8，勿让旧进程继续写入。持有 v0.9.7 明文包时，先用 v0.9.7 在独立目录预演并恢复，然后升级。1.0.0 仅恢复同版本包，禁止覆盖。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
 
 ### v0.9.7 · 单项目迁移与决策追溯
 

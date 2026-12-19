@@ -74,7 +74,7 @@ function createWindow(url) {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 960,
+    minWidth: 480,
     minHeight: 640,
     title: "twig",
     backgroundColor: "#0a0c10",
@@ -83,8 +83,11 @@ function createWindow(url) {
   });
   // 外部链接交系统浏览器
   mainWindow.webContents.setWindowOpenHandler(({ url: u }) => {
-    shell.openExternal(u);
+    if (/^https?:\/\//i.test(u)) shell.openExternal(u);
     return { action: "deny" };
+  });
+  mainWindow.webContents.on("will-navigate", (event, target) => {
+    if (new URL(target).origin !== new URL(url).origin) event.preventDefault();
   });
   mainWindow.loadURL(url);
   mainWindow.on("closed", () => (mainWindow = null));

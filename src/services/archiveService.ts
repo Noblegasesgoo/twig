@@ -1,3 +1,4 @@
+import { checkedPath } from "./dataPaths.js";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, relative, resolve } from "node:path";
@@ -106,7 +107,7 @@ export class ArchiveService {
     const abs = this.resolveSafe(rel);
     if (!abs) throw new Error(`非法路径（只允许 ${this.project.archiveRoot} 内的 .md 文件）：${rel}`);    if (Buffer.byteLength(content, "utf8") > 1024 * 1024) throw new Error("文件超过 1MB，拒绝写入");
     const tmp = `${abs}.twig-tmp`;
-    writeFileSync(tmp, content, "utf8");
+    writeFileSync(tmp, content, { encoding: "utf8", flag: "wx" });
     renameSync(tmp, abs);
     this.gitAdd([abs]);
     return abs;
@@ -118,6 +119,7 @@ export class ArchiveService {
     const rootWithSep = this.archiveDir.endsWith("/") ? this.archiveDir : this.archiveDir + "/";
     if (!abs.startsWith(rootWithSep)) return null;
     if (!abs.endsWith(".md")) return null;
+    try { checkedPath(abs); } catch { return null; }
     return abs;
   }
 

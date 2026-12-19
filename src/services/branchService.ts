@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Project } from "../domain/types.js";
-import { assertTaskType, assertFeatureKey } from "../domain/types.js";
+import { assertTaskType, assertFeatureKey, checkSession } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 
 export interface StartFeatureResult {
@@ -67,6 +67,18 @@ export class BranchService {
   }
 
   startFeature(key: string, taskType: string, sessionId: string, title?: string, dependsOn: string[] = [], base?: string): StartFeatureResult {
+    checkSession(key, sessionId);
+    return this.repos.transaction(() => {
+      const holder = this.repos.getLock(this.project.id, key);
+      if (holder && holder.sessionId !== sessionId) throw new Error(`主处理锁被 ${holder.sessionId} 持有，无法开工，请先协调`);
+      const existing = this.repos.getFeature(this.project.id, key);
+      const deps = !dependsOn.length && existing?.status === "排队中" ? existing.dependsOn : dependsOn;
+      for (const dep of deps) assertFeatureKey(dep);
+      return this.start(key, taskType, sessionId, title, deps, base);
+    });
+  }
+
+  private start(key: string, taskType: string, sessionId: string, title: string | undefined, dependsOn: string[], base?: string): StartFeatureResult {
     // 0. 入口枚举校验：错字/任意类型直接报错（首尾空白宽容剔除），防止静默落入"复用当前分支"
     const type = taskType.trim();
     assertTaskType(type);
@@ -75,7 +87,7 @@ export class BranchService {
     const blockers = dependsOn.filter((d) => {
       if (d === key) return false;
       const dep = this.repos.getFeature(this.project.id, d);
-      return dep ? dep.status !== "已完成" : false; // 未登记的依赖不阻塞（视为新独立需求）
+      return dep?.status !== "已完成";
     });
     if (blockers.length > 0) {
       this.repos.upsertFeature(this.project.id, key, {
@@ -164,7 +176,7 @@ export class BranchService {
     return meta.dependsOn.filter((d) => {
       if (d === key) return false;
       const dep = this.repos.getFeature(this.project.id, d);
-      return dep ? dep.status !== "已完成" : false;
+      return dep?.status !== "已完成";
     });
   }
 }

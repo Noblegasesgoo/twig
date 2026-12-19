@@ -24,7 +24,7 @@ export function doctor(root: string) {
       const repos = new Repositories(db);
       repos.checkIntegrity();
       if (version !== schemaVersion) {
-        fail(`数据库 ${path} v${version}（需要 v${schemaVersion}），请备份后${version < schemaVersion ? "用 twig status 迁移" : "更新 twig"}`);
+        fail(`数据库 ${path} v${version}（需要 v${schemaVersion}），请备份后${version < schemaVersion ? "核对配置并用 twig init 迁移" : "更新 twig"}`);
         return;
       }
       info(`数据库可读 ${path} v${version}`);
