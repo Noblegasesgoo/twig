@@ -10,6 +10,7 @@ const releases = [
   ["47ea37cd96a2b3532151d3f66d3ee27f7dbd440f", 6, "project"],
   ["6099a4a71d6b533a886b2ad8b95a8c6fdd6220ad", 7, "twig"],
   ["c4c7847fce71755371c1d591fb9146ee6602084f", 7, "project"],
+  ["9ed29eeaae39753f3321cd9b7e9840dc2eef07fe", 8, "project"],
 ];
 
 for (const [commit, schema, location] of releases) {
@@ -21,6 +22,8 @@ for (const [commit, schema, location] of releases) {
     execFileSync("tar", ["-x", "-C", old], { input });
     symlinkSync(resolve("node_modules"), join(old, "node_modules"), "dir");
     const version = JSON.parse(readFileSync(join(old, "package.json"))).version;
+    const hasBackup = version === "0.9.7" || version === "1.0.0";
+    const scope = "src/private-v100-scope";
     let root = join(dir, "repo"), home = join(dir, "home");
     const call = (source, args, code = 0) => {
       const result = spawnSync(process.execPath, ["--import", "tsx", join(source, "src/cli.ts"), ...args, "--root", root],
@@ -38,7 +41,8 @@ for (const [commit, schema, location] of releases) {
     legacy("record-decision", "--key", "api", "--title", "历史决策", "--body", "证据");
     legacy("run-quality");
     legacy("lock", "acquire", "--key", "api", "--session", "A");
-    if (schema === 7) legacy("handoff", "--key", "api", "--progress", "历史交接", "--next", "复核");
+    if (schema === 8) legacy("declare-scope", "--key", "api", "--session", "A", "--path", scope);
+    if (schema >= 7) legacy("handoff", "--key", "api", "--progress", "历史交接", "--next", "复核");
     const base = location === "twig" ? join(home, "archives/1-repo") : root;
     const spec = join(base, "guide.md");
     const md = join(base, "notes/features/api/决策记录.md");
@@ -46,37 +50,66 @@ for (const [commit, schema, location] of releases) {
     appendFileSync(spec, "\n<<<<<<< 本地\n旧\n=======\n新\n>>>>>>> 模板\n");
     const before = db();
     assert.equal(before.readUInt32BE(60), schema);
-    const view = JSON.parse(current("collaboration", "--json"));
+    const overview = () => JSON.parse(current("collaboration", "--json"));
+    const view = overview();
+    if (schema === 8) assert.deepEqual(view.features[0].paths, [scope]);
     assert.equal(view.features[0].lock.sessionId, "A");
     assert.equal(view.quality.ok, true);
     const resume = () => JSON.parse(current("resume", "--key", "api", "--json"));
-    assert.equal(resume().last?.note.progress, schema === 7 ? "历史交接" : undefined);
+    assert.equal(resume().last?.note.progress, schema >= 7 ? "历史交接" : undefined);
     assert.match(current("decisions", "--key", "api"), /手改正文/);
     assert.match(current("upgrade-spec", "--dry-run"), /待人工裁决/);
     assert.deepEqual(db(), before);
     const pack = join(dir, "legacy.json");
-    if (version === "0.9.7") legacy("backup", "--output", pack);
+    if (hasBackup) {
+      legacy("backup", "--output", pack);
+      if (schema === 8) {
+        const raw = readFileSync(pack, "utf8");
+        const { manifest } = JSON.parse(raw);
+        assert.equal(manifest.version, "1.0.0");
+        assert.equal(manifest.schema, 8);
+        // 保留交接时的锁快照，排除当前声明的工作范围。
+        assert.equal(JSON.parse(manifest.records.handoffs[0].facts).feature.lock.sessionId, "A");
+        assert(!raw.includes(scope));
+      }
+    }
     for (let i = 0; i < 2; i++) {
-      current("declare-scope", "--key", "api", "--session", "A", "--path", "src");
+      if (schema === 8) current("lock", "acquire", "--key", "api", "--session", "A");
+      else current("declare-scope", "--key", "api", "--session", "A", "--path", "src");
       assert.equal(db().readUInt32BE(60), 8);
-      assert.equal(resume().last?.seq, schema === 7 ? 2 : undefined);
+      assert.equal(resume().last?.seq, schema >= 7 ? 2 : undefined);
       assert.match(current("decisions", "--key", "api"), /手改正文/);
       assert.match(current("upgrade-spec", "--dry-run"), /待人工裁决/);
       assert.match(readFileSync(spec, "utf8"), /<<<<<<< 本地/);
       assert.match(readFileSync(join(base, "notes/features/api/会话记录.md"), "utf8"), /历史会话/);
-      assert.equal(JSON.parse(current("collaboration", "--json")).quality.ok, true);
+      const after = overview();
+      assert.equal(after.quality.ok, true);
+      assert.equal(after.features[0].lock.sessionId, "A");
+      if (schema === 8) {
+        assert.equal(after.features[0].lock.acquiredAt, view.features[0].lock.acquiredAt);
+        assert.deepEqual(after.features[0].paths, [scope]);
+      }
     }
-    if (version === "0.9.7") {
+    if (hasBackup) {
+      const fresh = join(dir, "current.json");
+      if (schema === 8) current("backup", "--output", fresh);
       root = join(dir, "target");
       home = join(dir, "new-home");
       const restore = ["restore", "--input", pack];
       for (const options of [["--dry-run"], []]) {
         assert.match(call(process.cwd(), [...restore, ...options], 1), /不兼容/);
         assert(!existsSync(root) && !existsSync(home));
+        if (schema === 8) {
+          assert.match(call(old, ["restore", "--input", fresh, ...options], 1), /不兼容/);
+          assert(!existsSync(root) && !existsSync(home));
+        }
       }
       legacy(...restore, "--dry-run");
       legacy(...restore);
-      assert.equal(db().readUInt32BE(60), 7);
+      assert.equal(db().readUInt32BE(60), schema);
+      const restored = overview().features[0];
+      assert.equal(restored.lock, null);
+      assert.deepEqual(restored.paths, []);
       current("lock", "acquire", "--key", "api", "--session", "B");
       // lock 命令退出时 WAL 可能仍未 checkpoint，直接读取 SQLite 提交视图。
       const live = new Database(join(home, "twig.db"), { readonly: true });

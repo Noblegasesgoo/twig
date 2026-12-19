@@ -65,10 +65,7 @@ export class Collaboration {
   acquire(key: string, session: string, revision: string) {
     return this.repos.transaction(() => {
       this.verify(key, session, revision, false);
-      const features = new FeatureService(this.repos, this.project);
-      const state = features.getState(key);
-      if (state.blockedBy.length || state.status === "排队中") throw new Error("请核对依赖后重新开工");
-      return features.acquireLock(key, session);
+      return new FeatureService(this.repos, this.project).acquireLock(key, session);
     });
   }
 

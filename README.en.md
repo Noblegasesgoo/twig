@@ -118,7 +118,12 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Use `twig backup` and `twig restore --dry-run` with the same version for one project |
 
-### Local collaboration in v1.0.0
+### Local collaboration
+
+**v1.0.1 development build** · The macOS downloads and checksums above are for the stable v1.0.0 release.
+
+- Like the dashboard, `twig lock acquire` and MCP `acquire_lock` block new locks on features with unmet dependencies or a queued status. When restarting work, omitting `--depends-on` or MCP’s `depends_on` preserves unmet dependencies. Once dependencies are ready, rerun `twig start-feature` or MCP `start_feature` only for features that are still queued.
+- The macOS app can reuse a local `twig web` server or start its own. After closing the window, click the Dock icon or launch the app again to reopen the dashboard on the same server. Quitting stops only the server the app started.
 
 Choose a registered project on the desktop or run `twig init` in the repository and refresh. Run the read-only diagnostic and select a feature to review its owner, dependencies, acceptance items, quality evidence and decision sources. Preview spec upgrades before applying them. Project commands, backups and restores use the CLI.
 
@@ -136,7 +141,9 @@ twig lock acquire --key api --session B
 
 The desktop, CLI and MCP `collaboration` tool share one registered project in one local TWIG_HOME. Session IDs are self-reported. A lock records ownership only. Expiry triggers a warning. Optional paths are compared by whole segments, conservatively ignoring case. Missing scope means unknown overlap. Declarations do not monitor source files, resolve aliases or block edits. Releasing a lock clears its scope. Neither is transferred by backup. Handoff and resume leave locks and status unchanged. Use the dashboard on a trusted machine only.
 
-**Upgrade** Stop older clients and back up the project, archives and data directory. Use `collaboration` and `resume` to inspect v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7) without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep old writers disconnected. For a v0.9.7 plaintext backup, preview and restore it with v0.9.7 in a separate location before upgrading. Version 1.0.0 restores only matching backups and refuses overwrites.
+For handoffs, pass the lock holder’s `--session` and the feature’s latest `--revision` from the collaboration view. Legacy `handoff` calls without a revision can still omit the session ID.
+
+**Upgrade** Stop older clients and back up the project, archives and data directory. Use `collaboration` and `resume` to inspect v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7) without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep old writers disconnected. Backup previews and restores require the exact version that created the backup. Restores refuse overwrites. For a v0.9.7 or v1.0.0 plaintext backup, use that version to restore it in a separate location before upgrading to v1.0.1.
 
 ### Project migration and decision history in v0.9.7
 
