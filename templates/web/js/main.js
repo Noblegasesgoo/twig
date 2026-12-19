@@ -18,6 +18,8 @@ const guide = `<h2>接入本地项目</h2><p>在目标仓库根目录执行 <cod
 
 async function load(name = project?.name, key = feature?.key, message = "") {
   const token = ++request;
+  // 从档案视图切换到另一项目时，不能在请求期间显示旧项目详情。
+  if (name !== project?.name) main.textContent = "正在切换项目…";
   main.inert = true;
   main.setAttribute("aria-busy", "true");
   notice.textContent = "正在读取本地项目…";
@@ -303,6 +305,8 @@ function switchView(view) {
   history.replaceState(null,"","#"+view);
   if (files) {
     ++request;
+    main.inert = false;
+    main.removeAttribute("aria-busy");
     notice.textContent = "";
     initFilesView(project?.name).catch(e => $("file-tree").textContent = e.message);
   } else load(returning ? $("file-project").value || project?.name : project?.name);
