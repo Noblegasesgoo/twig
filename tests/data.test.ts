@@ -164,6 +164,8 @@ it("拒绝损坏、不兼容、越界、链接、重复、配置和目标编辑�
     (m: any) => m.files.push(m.files[0]),
     (m: any) => m.files[0].path = "../escape.md",
     (m: any) => m.files[0].path = "/escape.md",
+    (m: any) => m.files[0].path = "notes/./alias.md",
+    (m: any) => m.files[0].path = "notes/features/bad.key/决策记录.md",
     (m: any) => m.project.specFile = ".git/hooks/post-commit",
     (m: any) => m.project.qualityCommands = { t: "touch injected" },
     (m: any) => m.records.decisions.push(m.records.decisions[0]),
@@ -245,4 +247,91 @@ it("两次读取间档案变动时拒绝生成包，也不允许包自包含", (
   expect(backup(1)).toContain("正在变化");
   expect(existsSync(file)).toBe(false);
   expect(readFileSync(join(root, "guide.md"), "utf8")).toContain("concurrent edit");
+}, 20000);
+
+it("手改决策记录未留尾换行，追加仍独立成行，保留原文与数据库同步基线", () => {
+  init("A");
+  decision("api", "最初");
+  const path = "notes/features/api/决策记录.md";
+  appendFileSync(join(root, path), "\n## D-7：人工记录\n旧正文");
+  const before = readFileSync(join(root, path), "utf8");
+  expect(decision("api", "追加")).toContain("D-8");
+  const after = readFileSync(join(root, path), "utf8");
+  expect(after.startsWith(before + "\n## D-8：追加\n")).toBe(true);
+  const traced = JSON.parse(cli(0, "decisions", "--key", "api", "--json"));
+  expect(traced.warnings).toEqual([]);
+  expect(traced.items[1]).toMatchObject({ id: "D-7", body: "旧正文" });
+  expect(traced.items[2]).toMatchObject({ id: "D-8", path, source: "markdown" });
+  const db = new Database(join(home, "twig.db"), { readonly: true });
+  try {
+    const repos = new Repositories(db);
+    const id = repos.getProjectByRoot(root)!.id;
+    expect(repos.projectDecisions(id).at(-1)).toMatchObject({ seq: 8, title: "追加" });
+    expect(repos.getFileHash(id, path)).toBe(sha1(after));
+  } finally { db.close(); }
+}, 20000);
+
+it("相对路径带 ./ 和目录尾斜杠时可追溯、备份及恢复，保留克隆已有配置", () => {
+  cli(0, "init", "--no-agents-md", "--name", "A", "--archive-root", "./notes/", "--spec-file", "./guide.md");
+  decision("api", "回归");
+  const config = readFileSync(join(root, ".twig.json"), "utf8");
+  const path = "notes/features/api/决策记录.md";
+  const content = readFileSync(join(root, path), "utf8");
+  backup();
+  const { manifest } = JSON.parse(readFileSync(file, "utf8"));
+  expect(manifest.project).toMatchObject({ archiveRoot: "notes", specFile: "guide.md" });
+  expect(manifest.files).toContainEqual({ path, content });
+  expect(JSON.parse(cli(0, "decisions", "--json")).items[0]).toMatchObject({ path, source: "markdown" });
+
+  home = join(dir, "new-home");
+  root = join(dir, "clone");
+  mkdirSync(root);
+  const target = join(root, ".twig.json");
+  writeFileSync(target, config.replace("./notes/", "../notes"));
+  expect(restore(1, "--dry-run")).toContain("notes");
+  expect(existsSync(home)).toBe(false);
+  writeFileSync(target, config);
+  restore(0, "--dry-run");
+  restore();
+  expect(readFileSync(target, "utf8")).toBe(config);
+  expect(readFileSync(join(root, path), "utf8")).toBe(content);
+  const db = new Database(join(home, "twig.db"), { readonly: true });
+  try {
+    const repos = new Repositories(db);
+    const project = repos.getProjectByRoot(root)!;
+    expect(project).toMatchObject({ archiveRoot: "./notes/", specFile: "./guide.md" });
+    expect(repos.getFileHash(project.id, path)).toBe(sha1(content));
+  } finally { db.close(); }
+  file = join(dir, "second.json");
+  backup();
+}, 30000);
+
+it("features 目录下的 Markdown 索引可随功能原文一同迁移", () => {
+  init("A");
+  decision("api", "记录");
+  const index = "notes/features/README.md";
+  writeFileSync(join(root, index), "# 功能列表\n");
+  backup();
+  home = join(dir, "new-home");
+  root = join(dir, "clone");
+  restore();
+  expect(readFileSync(join(root, index), "utf8")).toBe("# 功能列表\n");
+  expect(JSON.parse(cli(0, "decisions", "--key", "api", "--json")).items[0])
+    .toMatchObject({ title: "记录", source: "markdown" });
+}, 20000);
+
+it("质量命令的 NUL 分隔输出不会阻止备份，命令及日志仍全部移除", () => {
+  writeFileSync(join(root, ".twig.json"), JSON.stringify({
+    qualityCommands: { list: "printf 'PRIVATE_OUTPUT\\000second'" },
+  }));
+  init("A");
+  cli(0, "run-quality");
+  backup();
+  const raw = readFileSync(file, "utf8");
+  expect(raw).not.toContain("PRIVATE_OUTPUT");
+  const summary = JSON.parse(JSON.parse(raw).manifest.records.quality_runs[0].summary);
+  expect(summary.results[0]).toMatchObject({ name: "list", command: "", outputTail: "" });
+  home = join(dir, "new-home");
+  root = join(dir, "clone");
+  restore(0, "--dry-run");
 }, 20000);

@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { HandoffIssue, HandoffReport, Project } from "../domain/types.js";
-import { assertArchiveLocation, SIX_FILES, resolveStaleLockHours } from "../domain/types.js";
+import { assertArchiveLocation, SIX_FILES, SPEC_UPGRADE_FEATURE_KEY, resolveStaleLockHours } from "../domain/types.js";
 import { Repositories } from "../storage/repositories.js";
 import { openMemoryDb } from "../storage/db.js";
 import { ArchiveService } from "./archiveService.js";
+import { pendingConflicts } from "./merge3.js";
 import { SyncService } from "./syncService.js";
 import { QualityService } from "./qualityService.js";
 import { FeatureService, formatHeldAge } from "./featureService.js";
@@ -44,9 +45,12 @@ export class HandoffService {
     const issues: HandoffIssue[] = [];
     const archive = new ArchiveService(this.project);
 
-    // 1. 规范文件存在
-    if (!existsSync(archive.specPath)) {
+    // 1. 升级会暂存含标记的规范。即使暂存区干净也须确认已完成裁决。
+    const spec = archive.existingSpecPath();
+    if (!spec) {
       issues.push({ level: "error", check: "spec-exists", message: `规范文件缺失：${this.project.specFile}` });
+    } else if (pendingConflicts(readFileSync(spec, "utf8"))) {
+      issues.push({ level: "error", check: "spec-conflict", message: `规范仍有冲突标记，请人工裁决后保存并运行 twig sync：${this.project.specFile}` });
     }
 
     // 2. 索引存在
@@ -54,8 +58,10 @@ export class HandoffService {
       issues.push({ level: "error", check: "index-exists", message: `开发索引缺失：${this.project.archiveRoot}/开发索引.md` });
     }
 
-    // 3. 磁盘上每个功能目录六件套齐全
-    for (const key of archive.listFeatureKeysOnDisk()) {
+    // 3. 规范升级只存项目决策，不要求六件套或索引行。暂存与漂移仍检查整份档案。
+    const features = new Set(archive.listFeatureKeysOnDisk());
+    features.delete(SPEC_UPGRADE_FEATURE_KEY);
+    for (const key of features) {
       const status = archive.sixFileStatus(key);
       for (const name of SIX_FILES) {
         if (!status[name]) {
@@ -65,15 +71,16 @@ export class HandoffService {
     }
 
     // 4. 索引登记的功能目录存在
-    for (const key of archive.listFeatureKeysInIndex()) {
-      if (!existsSync(archive.featureDir(key))) {
-        issues.push({ level: "error", check: "index-consistency", message: `索引登记的功能目录不存在：features/${key}/` });
+    const indexed = new Set(archive.listFeatureKeysInIndex());
+    for (const key of indexed) {
+      if (key === SPEC_UPGRADE_FEATURE_KEY) continue;
+      if (!features.has(key)) {
+        issues.push({ level: "error", check: "index-consistency", message: `索引登记的功能目录不存在或不是普通目录：features/${key}/` });
       }
     }
 
     // 5. 磁盘目录均已在索引登记（防漏登记）
-    const indexed = new Set(archive.listFeatureKeysInIndex());
-    for (const key of archive.listFeatureKeysOnDisk()) {
+    for (const key of features) {
       if (!indexed.has(key)) {
         issues.push({ level: "error", check: "index-consistency", message: `目录未在开发索引登记：features/${key}/` });
       }
@@ -90,7 +97,7 @@ export class HandoffService {
     }
 
     // 7. 验收清单启发式：已勾选 [x] 的条目不应含明显否定/待办措辞
-    for (const key of archive.listFeatureKeysOnDisk()) {
+    for (const key of features) {
       const target = join(archive.featureDir(key), "验收清单.md");
       if (!existsSync(target)) continue;
       const lines = readFileSync(target, "utf8").split("\n");
@@ -156,7 +163,7 @@ export class HandoffService {
 
     // 10. 验收清单闭环：任务级别 M/L（功能契约）存在未勾验收项=warn（完成度是启发式判断，
     //     对齐 drift/checklist-heuristic 的 warn 惯例，不阻断交接）；S 级与未知级别维持现状
-    for (const key of archive.listFeatureKeysOnDisk()) {
+    for (const key of features) {
       const open = archive.checklistUnchecked(key).length;
       if (open === 0) continue;
       const level = archive.taskLevel(key);

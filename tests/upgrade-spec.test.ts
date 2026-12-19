@@ -14,6 +14,8 @@ import {
   summarizeSpecDiff,
 } from "../src/services/specService.js";
 import { FeatureService } from "../src/services/featureService.js";
+import { ArchiveService } from "../src/services/archiveService.js";
+import { HandoffService } from "../src/services/handoffService.js";
 import { SyncService } from "../src/services/syncService.js";
 
 let root: string;
@@ -289,6 +291,35 @@ describe("upgrade_spec 加固（M3 目录不存在 / M4 本地修改守卫 / L2 
 });
 
 describe("upgrade_spec 决策记录不建六件套（M5 伪功能治理）", () => {
+  it("升级后本机与 CI 均允许交接，保留目录中的决策记录仍须暂存", () => {
+    const p = project();
+    new ArchiveService(p).initFeature("api", "接口");
+    new SpecService(repos).upgrade(p, { template: updatedTemplate() });
+    expect(new HandoffService(repos, p).check().issues).toEqual([]);
+    expect(HandoffService.checkCheckout(root).issues).toEqual([]);
+    writeFileSync(decisionFile(), "\n人工补充\n", { flag: "a" });
+    expect(HandoffService.checkCheckout(root).issues.map(i => i.check)).toEqual(["git-staged"]);
+  });
+
+  it("规范冲突即使已经暂存也阻断交接，人工裁决后恢复", () => {
+    const p = project();
+    const archive = new ArchiveService(p);
+    archive.initFeature("api", "接口");
+    const content = readFileSync(specFile(), "utf8");
+    writeFileSync(specFile(), content.replace("## 1. 总则", "## 本地总则"));
+    const template = content.replace("## 1. 总则", "## 模板总则");
+    expect(new SpecService(repos).upgrade(p, { template }).conflictCount).toBe(1);
+    for (const report of [new HandoffService(repos, p).check(), HandoffService.checkCheckout(root)]) {
+      expect(report.ok).toBe(false);
+      expect(report.issues.map(i => i.check)).toEqual(["spec-conflict"]);
+    }
+    writeFileSync(specFile(), template);
+    archive.gitAdd([specFile()]);
+    new SyncService(repos, p).scan();
+    expect(new HandoffService(repos, p).check().ok).toBe(true);
+    expect(HandoffService.checkCheckout(root).ok).toBe(true);
+  });
+
   it("M5：升级只落盘 features/规范升级/决策记录.md 单文件，不建六件套/索引行", () => {
     const p = project();
     new SpecService(repos).upgrade(p, { template: updatedTemplate() });

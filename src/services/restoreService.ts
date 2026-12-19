@@ -6,7 +6,7 @@ import { Repositories } from "../storage/repositories.js";
 import { archiveBase, specFilePath } from "./archivePaths.js";
 import { decode, portableHistory, type Manifest } from "./backupFormat.js";
 import { checkManaged, collectFiles, dataFile, within } from "./backupService.js";
-import { checkedPath, pathKey, readText, snapshotRead } from "./dataPaths.js";
+import { checkedPath, configuredPath, pathKey, readText, snapshotRead } from "./dataPaths.js";
 import { StagedFiles } from "./stagedFiles.js";
 
 function prepare(data: Manifest, rootPath: string, repos?: Repositories) {
@@ -26,9 +26,14 @@ function prepare(data: Manifest, rootPath: string, repos?: Repositories) {
   const legacy = checkedPath(join(rootPath, ".devguard.json"));
   if (existsSync(legacy)) conflict(legacy);
   const target = checkedPath(join(rootPath, ".twig.json"));
+  let registration = project;
   if (existsSync(target)) {
     const existing = JSON.parse(readText(target));
-    if (!existing || Object.entries(config).some(([k, v]) => existing[k] !== v)) conflict(target);
+    if (!existing || existing.name !== name || existing.archiveLocation !== archiveLocation ||
+        configuredPath(existing.archiveRoot, "archiveRoot") !== archiveRoot ||
+        configuredPath(existing.specFile, "specFile") !== specFile) conflict(target);
+    // 保留克隆中的等价写法，使登记与配置逐字一致，包和同步基线仍用规范路径。
+    registration = { ...project, archiveRoot: existing.archiveRoot, specFile: existing.specFile };
   } else writes.set(target, JSON.stringify(config, null, 2) + "\n");
 
   const files = new Map(data.files.map(f => [f.path, f.content]));
@@ -40,7 +45,7 @@ function prepare(data: Manifest, rootPath: string, repos?: Repositories) {
     if (!existsSync(file)) writes.set(file, content);
     else if (readText(file) !== content) conflict(file);
   }
-  return { project, writes, base };
+  return { project: registration, writes, base };
 }
 
 export function restore(input: string, root: string, dryRun: boolean) {
@@ -74,7 +79,8 @@ export function restore(input: string, root: string, dryRun: boolean) {
   let committed = false;
   function apply(repos?: Repositories) {
     const current = prepare(data, rootPath, repos);
-    if (current.project.id !== project.id || JSON.stringify([...current.writes]) !== JSON.stringify([...writes])) {
+    if (current.project.id !== project.id || current.project.archiveRoot !== project.archiveRoot ||
+        current.project.specFile !== project.specFile || JSON.stringify([...current.writes]) !== JSON.stringify([...writes])) {
       throw new Error("目标项目或文件发生变化，请重新预检");
     }
     repos?.insertProject(project, data.records);

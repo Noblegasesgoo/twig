@@ -10,9 +10,10 @@ import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
 import { archiveRel, oldArchiveDirs, planArchiveMigration } from "./archivePaths.js";
 import { configuredProject, ProjectResolver, readProjectFile } from "./projectResolver.js";
-import { diffHunks, merge3 } from "./merge3.js";
+import { diffHunks, merge3, pendingConflicts } from "./merge3.js";
 
 export { SPEC_UPGRADE_FEATURE_KEY };
+export const INITIAL_SPEC_VERSION = "1.0.1-twig";
 
 /** 模板与打包后 dist 的位置解析：开发时取 ../templates，发布后取包根 templates。 */
 export function templatesDir(): string {
@@ -39,9 +40,6 @@ export function render(content: string, vars: Record<string, string>): string {
 }
 
 const normalize = (text: string) => text.replace(/\r\n/g, "\n");
-function pendingConflicts(text: string): number {
-  return Math.max(text.match(/^<<<<<<<(?: |$)/gm)?.length ?? 0, text.match(/^>>>>>>>(?: |$)/gm)?.length ?? 0);
-}
 
 // v5 及更早的快照可能包含冲突块。仅还原明确标为 twig 模板的一侧，绝不修改历史行。
 function legacyBase(snapshot: string, target: string): string {
@@ -68,21 +66,18 @@ export class SpecService {
     if (existing) return existing.version;
     const template = loadTemplate("spec/通用开发工作流规范.md");
     const content = render(template, { archive_root: project.archiveRoot });
-    const version = "1.0.1-twig";
+    const version = INITIAL_SPEC_VERSION;
     this.repos.saveSpec(project.id, version, content, content);
     return version;
   }
 
   getSpec(project: Project): { version: string; content: string } {
     const spec = this.repos.latestSpec(project.id);
-    if (spec) {
-      const path = new ArchiveService(project).specPath;
-      // 升级快照不可变。裁决后读取实际规范，避免继续下发旧标记。
-      const content = pendingConflicts(spec.content) && existsSync(path) ? readFileSync(path, "utf8") : spec.content;
-      return { version: spec.version, content };
-    }
-    // 未播种时只展示模板，读取不产生新版本。
-    return { version: "1.0.1-twig", content: render(loadTemplate("spec/通用开发工作流规范.md"), { archive_root: project.archiveRoot }) };
+    // 文件是实际生效的规范，历史快照和三方合并基线不随本地编辑而变。
+    const path = new ArchiveService(project).existingSpecPath();
+    const content = path ? readFileSync(path, "utf8")
+      : spec?.content ?? render(loadTemplate("spec/通用开发工作流规范.md"), { archive_root: project.archiveRoot });
+    return { version: spec?.version ?? INITIAL_SPEC_VERSION, content };
   }
 
   /** 把指定版本规范写回仓库 specFile（档案载体保持文件形态）。 */
@@ -119,7 +114,7 @@ export class SpecService {
     }
     const previous = this.repos.latestSpec(project.id);
     const seed = () => render(loadTemplate("spec/通用开发工作流规范.md"), { archive_root: project.archiveRoot });
-    const current = previous ?? { version: "1.0.1-twig", content: seed(), template: null };
+    const current = previous ?? { version: INITIAL_SPEC_VERSION, content: seed(), template: null };
     const rendered = render(opts.template ?? loadTemplate("spec/通用开发工作流规范.md"), {
       archive_root: project.archiveRoot,
     });

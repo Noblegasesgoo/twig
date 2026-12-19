@@ -27,7 +27,8 @@ const facts = obj({
 });
 const quality = obj({
   configured: z.boolean(), ok: z.boolean(), startedAt: text, finishedAt: text, evidence: evidence.optional(),
-  results: obj({ name: text, command: text, outputTail: text, exitCode: z.int().nullable(), timedOut: z.boolean(),
+  // 原始日志可能包含 NUL 分隔符，portableHistory 会在编码前清空日志。
+  results: obj({ name: text, command: text, outputTail: z.string(), exitCode: z.int().nullable(), timedOut: z.boolean(),
     durationMs: z.int(), fingerprint: obj({ config: hex, source: hex.optional(), problem: text.optional() }).optional() }).array(),
 });
 const report = obj({ project: text, checkedAt: text, ok: z.boolean(), errors: z.int(), warnings: z.int(),
@@ -99,7 +100,11 @@ export function validate(input: unknown) {
       throw new Error(`超出备份范围：${path}`);
     }
     const prefix = project.archiveRoot + "/features/";
-    if (path.startsWith(prefix)) assertFeatureKey(path.slice(prefix.length).split("/")[0]);
+    // features/README.md 等直属文件不是功能目录。
+    if (path.startsWith(prefix)) {
+      const [feature, child] = path.slice(prefix.length).split("/", 2);
+      if (child) assertFeatureKey(feature);
+    }
   };
   const paths = new Set<string>();
   for (const { path } of files) {
