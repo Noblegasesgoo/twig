@@ -14,7 +14,8 @@ const http = require("node:http");
 const TWIG_ROOT = join(dirname(__dirname)); // <repo>/desktop/main.cjs → 仓库根
 const CLI = join(TWIG_ROOT, "dist", "cli.js");
 
-let serverProcess = null;
+let serverProcess = null; // 仅记录桌面端启动、退出时需回收的子进程
+let readyUrl = null; // 复用 CLI 服务时也有地址，启动完成前不创建窗口
 let mainWindow = null;
 
 /** 等待服务可访问（最多 15 秒） */
@@ -93,13 +94,21 @@ function createWindow(url) {
   mainWindow.on("closed", () => (mainWindow = null));
 }
 
+function showMainWindow() {
+  if (!readyUrl) return;
+  if (!mainWindow) return createWindow(readyUrl);
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+}
+
 async function boot() {
   try {
     // 已有 twig 服务在跑（如 CLI 起的看板）则直接复用，避免端口冲突
     const reused = await waitForServer(8577, 800).then(() => true).catch(() => false);
     const port = reused ? 8577 : await startServer();
     await waitForServer(port);
-    createWindow(`http://127.0.0.1:${port}`);
+    readyUrl = `http://127.0.0.1:${port}`;
+    showMainWindow();
   } catch (e) {
     const { dialog } = require("electron");
     await dialog.showErrorBox("twig 启动失败", e.message);
@@ -107,29 +116,19 @@ async function boot() {
   }
 }
 
-// 单实例：二次启动聚焦已有窗口
+// 单实例：二次启动和 Dock 激活都恢复同一个看板
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
+  app.on("second-instance", showMainWindow);
+  app.on("activate", showMainWindow);
 
   app.whenReady().then(boot);
 
   app.on("window-all-closed", () => {
     // 保持 macOS 惯例：关窗口不退出；真正退出在 will-quit 回收子进程
     if (process.platform !== "darwin") app.quit();
-  });
-
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0 && serverProcess) {
-      createWindow("http://127.0.0.1:8577");
-    }
   });
 
   app.on("will-quit", () => {

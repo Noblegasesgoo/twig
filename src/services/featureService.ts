@@ -137,7 +137,17 @@ export class FeatureService {
 
   /** 获取主处理锁：同一功能同一时刻只允许一个 Session。持有者重入返回 acquired=true。 */
   acquireLock(key: string, sessionId: string) {
-    return this.repos.acquireLock(this.project.id, key, sessionId);
+    return this.repos.transaction(() => {
+      const id = this.project.id;
+      // 只限制新锁。依赖变化后，已有锁仍按原规则处理重入和冲突。
+      if (!this.repos.getLock(id, key)) {
+        const status = this.repos.getFeature(id, key)?.status ?? new ArchiveService(this.project).indexStatus(key);
+        if (status === "排队中" || new BranchService(this.repos, this.project).blockedBy(key).length) {
+          throw new Error("请核对依赖后重新开工");
+        }
+      }
+      return this.repos.acquireLock(id, key, sessionId);
+    });
   }
 
   releaseLock(key: string, sessionId: string) {
