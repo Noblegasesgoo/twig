@@ -335,3 +335,6 @@ pre, #problem { white-space: pre-wrap; font: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+#report { white-space: pre-wrap; }
+#report h3 { font-size: 15px; margin: 16px 0 4px; color: var(--blue); }
+#report summary { padding-left: 0; }

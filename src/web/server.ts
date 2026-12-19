@@ -7,7 +7,7 @@ import { openSnapshot, openDb, schemaVersion } from "../storage/db.js";
 import { doctor } from "../services/doctorService.js";
 import { traceDecisions } from "../services/decisionService.js";
 import { handoff, resume } from "../services/transferService.js";
-import { formatResume } from "../transferFormat.js";
+import { formatChanges, formatResume } from "../transferFormat.js";
 import { Repositories } from "../storage/repositories.js";
 import { QualityService } from "../services/qualityService.js";
 import { SpecService } from "../services/specService.js";
@@ -153,6 +153,7 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
       if (route.startsWith("GET /") && serveStatic(res, url.pathname)) return;
 
       if (!url.pathname.startsWith("/api/")) return json(res, 404, { error: "not found" });
+      if (!["GET", "POST", "PUT"].includes(req.method ?? "")) return json(res, 405, { error: "操作不支持" });
       const reading = req.method === "GET";
       if (!injected) db = reading ? openSnapshot(true) : openDb();
       const repos = injected ?? new Repositories(db!);
@@ -184,7 +185,11 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
             if (action === "doctor") return json(res, 200, doctor(p.rootPath));
             if (action === "spec") return json(res, 200, new SpecService(repos).getSpec(p));
             if (action === "preview") return json(res, 200, new SpecService(repos).upgradeRegistered(p, { dryRun: true }));
-            if (action === "resume") return json(res, 200, { text: formatResume(resume(p.rootPath, key, repos)) });
+            if (action === "resume") {
+              const result = resume(p.rootPath, key, repos);
+              return json(res, 200, { text: formatResume(result), changes: formatChanges(result.changes),
+                last: result.last, current: result.current, warnings: result.warnings });
+            }
             if (action === "decisions") return json(res, 200, traceDecisions(p.rootPath,
               { key: key || undefined, search: url.searchParams.get("search") ?? undefined }, repos));
           }
@@ -205,22 +210,13 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
               blockers: fieldStringOptional(body, "blockers", 2000) ?? "", next: fieldString(body, "next", 2000),
             }, revision));
           }
-          const result = repos.transaction(() => {
-            service.verify(key, session, revision, body.action !== "acquire" && body.action !== "status");
-            const features = new FeatureService(repos, p);
-            switch (body.action) {
-              case "scope": return service.declare(key, session, body.paths);
-              case "release": return { released: features.releaseLock(key, session) };
-              case "acquire": {
-                const state = features.getState(key);
-                if (state.blockedBy.length || state.status === "排队中") throw new Error("请核对依赖后重新开工");
-                return features.acquireLock(key, session);
-              }
-              case "status": return features.updateStatus(key, fieldString(body, "status", 20));
-              default: throw new Error("未知操作");
-            }
-          });
-          return json(res, 200, result);
+          switch (body.action) {
+            case "scope": return json(res, 200, service.declare(key, session, body.paths, revision));
+            case "release": return json(res, 200, { released: service.release(key, session, revision) });
+            case "acquire": return json(res, 200, service.acquire(key, session, revision));
+            case "status": return json(res, 200, service.transition(key, session, revision, fieldString(body, "status", 20)));
+            default: throw new Error("未知操作");
+          }
         } catch (e) {
           const error = e instanceof Error ? e.message : String(e);
           return json(res, /变化|持有|取锁/.test(error) ? 409 : 400, { error });

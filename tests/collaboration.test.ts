@@ -81,6 +81,14 @@ it("并发 CLI 只有一个持有者，stdio 声明后只读快照一致，排�
   expect(view.features[0].paths).toEqual(["src"]);
   expect(JSON.parse(cli(0,"collaboration","--json")).features[0].revision).toBe(view.features[0].revision);
   expect(readFileSync(db).equals(bytes)).toBe(true);
+  const stale = view.features[0].revision;
+  cli(0, "declare-scope", "--key", "api", "--session", session, "--clear");
+  for (const name of ["handoff", "release_lock"]) {
+    const result = mcp(name, { feature_key:"api", session_id:session, revision:stale, progress:"已对齐", next:"复核" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("变化");
+  }
+  expect(mcp("collaboration").structuredContent.features[0].lock.sessionId).toBe(session);
   const branches = git("branch");
   const index = readFileSync(join(dir,".git/index"));
   for (const deps of [["--depends-on","api"], []]) {

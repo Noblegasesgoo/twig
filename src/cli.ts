@@ -223,10 +223,11 @@ program
   .option("--blockers <text>", "仍需复核的阻塞")
   .requiredOption("--next <text>", "建议下一步")
   .option("--session <id>", "交接 Session")
+  .option("--revision <id>", "交接前复核协作快照与持锁会话")
   .option("--root <path>")
   .option("--json")
   .action(opts => {
-    const result = handoff(writable(), opts.root, opts.key, opts);
+    const result = handoff(writable(), opts.root, opts.key, opts, opts.revision);
     console.log(opts.json ? JSON.stringify(result) : formatHandoff(result));
     if (!result.ok) process.exitCode = 1;
   });
@@ -448,10 +449,7 @@ program
       process.exit(r.acquired ? 0 : 1);
     }
     if (opts.revision !== undefined) {
-      const released = repos.transaction(() => {
-        new Collaboration(repos, project).verify(opts.key, opts.session, opts.revision);
-        return svc.releaseLock(opts.key, opts.session);
-      });
+      const released = new Collaboration(repos, project).release(opts.key, opts.session, opts.revision);
       console.log(JSON.stringify({ released, forced: false }));
       process.exit(released ? 0 : 1);
     }

@@ -51,6 +51,8 @@ for (const [commit, schema, location] of releases) {
     assert.equal(view.quality.ok, true);
     const resume = () => JSON.parse(current("resume", "--key", "api", "--json"));
     assert.equal(resume().last?.note.progress, schema === 7 ? "历史交接" : undefined);
+    assert.match(current("decisions", "--key", "api"), /手改正文/);
+    assert.match(current("upgrade-spec", "--dry-run"), /待人工裁决/);
     assert.deepEqual(db(), before);
     const pack = join(dir, "legacy.json");
     if (version === "0.9.7") legacy("backup", "--output", pack);

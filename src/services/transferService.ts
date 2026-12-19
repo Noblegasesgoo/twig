@@ -76,6 +76,8 @@ export function handoff(repos: Repositories, root: string | undefined, key: stri
   let undo: (() => void) | undefined;
   try {
     return repos.transaction(() => {
+      const lock = repos.getLock(project.id, key);
+      if (session && lock && session !== lock.sessionId) throw new Error(`主处理锁被 ${lock.sessionId} 持有，请只读旁观`);
       if (revision !== undefined) new Collaboration(repos, project).verify(key, session ?? "", revision);
       const report = new HandoffService(repos, project, file.staleLockHours).check();
       const ordered = report.issues.slice().sort((a, b) => Number(a.level === "warn") - Number(b.level === "warn"));

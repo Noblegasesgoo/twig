@@ -37,7 +37,7 @@ export function plannedUpgrade(
     });
   }
   const results = active ? run(active) : withSnapshot((db, version) => {
-    if (version !== schemaVersion) throw new Error(`数据库版本 v${version} 不兼容，请运行 twig doctor`);
+    if (version < 6 || version > schemaVersion) throw new Error(`数据库版本 v${version} 不兼容，请运行 twig doctor`);
     return run(new Repositories(db));
   });
   const summary = {

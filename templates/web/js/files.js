@@ -156,8 +156,8 @@ export async function saveFile() {
     status.className = "saved";
     status.textContent = "已保存并暂存（同步基线已刷新）";
   } catch (e) {
-    status.className = "error";
     if (file !== currentFile) return;
+    status.className = "error";
     status.textContent = "保存失败：" + e.message;
   } finally {
     if (file === currentFile) btn.disabled = false;

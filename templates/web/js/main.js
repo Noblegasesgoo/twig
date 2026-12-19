@@ -26,7 +26,8 @@ async function load(name = project?.name, key = feature?.key, message = "") {
     if (token !== request) return;
     projects = data.projects;
     $("updated").textContent = "更新于 " + new Date(data.generatedAt).toLocaleTimeString("zh-CN");
-    choose(projects.find(p => p.name === name) ?? projects[0], key);
+    const selected = projects.find(p => p.name === name);
+    choose(selected ?? projects[0], selected ? key : undefined);
     notice.textContent = message;
   } catch (error) {
     if (token !== request) return;
@@ -209,7 +210,7 @@ function formFor(action, p, f) {
       }
       dialog.close();
       await load(p.name, data.key || f?.key, message);
-      $("key")?.focus();
+      $("key")?.focus({ preventScroll: true });
     } catch (error) {
       results.textContent = "";
       problem.textContent = error.message;
@@ -234,7 +235,7 @@ async function act(action) {
 twig restore --input /安全目录/新备份.json --root /目标项目 --dry-run</pre>
     <p>只恢复可信的同版包，不覆盖已有文件。预演通过并核对目标后移除 --dry-run。旧包先用原版本恢复，再升级。</p>`);
   if (["start","status","handoff","acquire","release","scope","decisions"].includes(action)) return formFor(action,p,f);
-  show(labels[action] + " · " + p.name, '<pre id="report" role="status">加载中…</pre>');
+  show(labels[action] + " · " + p.name, '<div id="report" role="status">加载中…</div>');
   const out = $("report");
   try {
     if (action === "check" || action === "sync") {
@@ -266,7 +267,18 @@ twig restore --input /安全目录/新备份.json --root /目标项目 --dry-run
         out.after(apply);
       }
     } else {
-      out.textContent = r.text ?? r.content ?? r.lines.join("\n");
+      if (action === "resume") {
+        const note = r.last?.note;
+        const tasks = r.current.open;
+        const section = (heading, body) => `<h3>${esc(heading)}</h3><div>${esc(body)}</div>`;
+        out.innerHTML = (note ? section("上次交接 · S-" + r.last.seq + " / " + (note.session || "未署名"),
+          ["进展　" + note.progress, "阻塞　" + (note.blockers || "未填写") + "（需复核）", "下一步　" + note.next].join("\n")) :
+          section("暂无交接基线", "请从当前档案核对进度。")) +
+          (r.changes.length ? section("期间变化", r.changes.join("\n")) : "") +
+          section("当前待办 · " + r.current.feature.status, tasks ?
+            tasks.items.map(i => "#" + i.line + "　" + i.text).join("\n") + (tasks.omitted ? "\n另有 " + tasks.omitted + " 项" : "") || "无未勾项" : "未知") +
+          lines(r.warnings) + `<details><summary>查看完整接续报告</summary>${esc(r.text)}</details>`;
+      } else out.textContent = r.content ?? r.lines.join("\n");
       if (action === "resume" && out.isConnected) {
         const again = document.createElement("button");
         again.textContent = "刷新接续";
@@ -280,6 +292,7 @@ twig restore --input /安全目录/新备份.json --root /目标项目 --dry-run
 }
 
 function switchView(view) {
+  const returning = location.hash === "#files";
   const files = view === "files";
   for (const id of ["board","files"]) {
     $("tab-"+id).classList.toggle("active",id===view);
@@ -292,7 +305,7 @@ function switchView(view) {
     ++request;
     notice.textContent = "";
     initFilesView(project?.name).catch(e => $("file-tree").textContent = e.message);
-  } else load($("file-project").value || project?.name);
+  } else load(returning ? $("file-project").value || project?.name : project?.name);
 }
 initTheme();
 bindFilesView();

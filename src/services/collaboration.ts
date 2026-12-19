@@ -53,11 +53,39 @@ export class Collaboration {
 
   verify(key: string, session: string, revision: string, requireHolder = true) {
     checkSession(key, session);
+    const live = this.repos.getProjectByRoot(this.project.rootPath);
+    if (!live || digest(live) !== digest(this.project)) throw new Error("项目登记已变化，请刷新");
     const lock = this.repos.scopedLocks(this.project.id).find(l => l.key === key);
     if (revision !== this.revision(key, lock)) throw new Error("功能或锁已变化，请刷新后复核");
     if (lock ? lock.session !== session : requireHolder) {
       throw new Error(lock ? `主处理锁被 ${lock.session} 持有，请只读旁观` : "请先显式取锁");
     }
+  }
+
+  acquire(key: string, session: string, revision: string) {
+    return this.repos.transaction(() => {
+      this.verify(key, session, revision, false);
+      const features = new FeatureService(this.repos, this.project);
+      const state = features.getState(key);
+      if (state.blockedBy.length || state.status === "排队中") throw new Error("请核对依赖后重新开工");
+      return features.acquireLock(key, session);
+    });
+  }
+
+  release(key: string, session: string, revision: string) {
+    return this.repos.transaction(() => {
+      this.verify(key, session, revision);
+      return this.repos.releaseLock(this.project.id, key, session);
+    });
+  }
+
+  transition(key: string, session: string, revision: string, status: string) {
+    return this.repos.transaction(() => {
+      this.verify(key, session, revision, false);
+      const features = new FeatureService(this.repos, this.project);
+      if (features.getState(key).blockedBy.length) throw new Error("依赖未就绪，请保持排队");
+      return features.updateStatus(key, status);
+    });
   }
 
   declare(key: string, session: string, values: unknown, revision?: string) {

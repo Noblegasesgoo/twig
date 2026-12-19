@@ -76,7 +76,7 @@ export function createMcpServer(active?: Repositories): Server {
           type: "object",
           properties: {
             root: { type: "string" }, feature_key: { type: "string" }, session_id: { type: "string" },
-            progress: { type: "string" }, blockers: { type: "string" }, next: { type: "string" },
+            revision: { type: "string" }, progress: { type: "string" }, blockers: { type: "string" }, next: { type: "string" },
           },
           required: ["feature_key", "progress", "next"],
         },
@@ -211,7 +211,7 @@ export function createMcpServer(active?: Repositories): Server {
       },
       {
         name: "release_lock",
-        description: "释放功能主处理锁（仅持有者可释放）。Session 结束/交接前调用；锁持有者失联时由后续 Session 在会话记录说明理由后 force_release。",
+        description: "释放功能主处理锁（仅持有者可释放）。交接成功并复核后显式释放。建议带最新 revision。仅确认失联并留痕后使用 force。",
         inputSchema: {
           type: "object",
           properties: {
@@ -306,7 +306,7 @@ export function createMcpServer(active?: Repositories): Server {
           ? resume(args.root, args.feature_key, active)
           : handoff(writable(), args.root, args.feature_key, {
               session: args.session_id, progress: args.progress, blockers: args.blockers, next: args.next,
-            });
+            }, args.revision);
         return { structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }],
           isError: "ok" in result && !result.ok };
       }
@@ -376,10 +376,8 @@ export function createMcpServer(active?: Repositories): Server {
           // inputSchema 声明 boolean，但宽容接受字符串 "true"（部分客户端序列化为字符串）
           const force = args.force === true || args.force === "true";
           if (args.revision !== undefined) {
-            result = repos.transaction(() => {
-              new Collaboration(repos, project()).verify(args.feature_key, args.session_id, args.revision);
-              return { released: features().releaseLock(args.feature_key, args.session_id), forced: false };
-            });
+            const released = new Collaboration(repos, project()).release(args.feature_key, args.session_id, args.revision);
+            result = { released, forced: false };
             break;
           }
           result = force

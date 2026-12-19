@@ -150,6 +150,7 @@ export class BranchService {
     // 3. 其他类型：复用当前分支
     const branch = this.currentBranch();
     const lock = this.repos.acquireLock(this.project.id, key, sessionId);
+    if (!lock.acquired) throw new Error(`主处理锁被 ${lock.holder} 持有，请先协调`);
     this.repos.upsertFeature(this.project.id, key, {
       title,
       taskType: type,
@@ -163,9 +164,7 @@ export class BranchService {
       branch,
       base: null,
       blockers: [],
-      message: lock.acquired
-        ? `复用当前分支 ${branch}，获得主处理锁（${sessionId}）`
-        : `复用当前分支 ${branch}，但主处理锁被 ${lock.holder} 持有，请先协调`,
+      message: `复用当前分支 ${branch}，获得主处理锁（${sessionId}）`,
     };
   }
 
