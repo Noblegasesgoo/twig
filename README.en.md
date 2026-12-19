@@ -34,10 +34,10 @@ Desktop app (non-developers / no Node needed — the CLI is built into the `.app
 
 | Architecture | Download |
 | --- | --- |
-| Apple Silicon (M-series) | [twig-1.0.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.0/twig-1.0.0-arm64-mac.zip) |
-| Intel | [twig-1.0.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.0/twig-1.0.0-x64-mac.zip) |
+| Apple Silicon (M-series) | [twig-1.0.1-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.1/twig-1.0.1-arm64-mac.zip) |
+| Intel | [twig-1.0.1-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.1/twig-1.0.1-x64-mac.zip) |
 
-Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.0), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
+Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.1), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
 
 > 📣 twig was formerly named **devguard**. Old commands / env vars / config files remain compatible during the transition (with deprecation notices); `twig init` migrates `.devguard.json` → `.twig.json` automatically.
 
@@ -119,8 +119,6 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Machine migration | Use `twig backup` and `twig restore --dry-run` with the same version for one project |
 
 ### Local collaboration
-
-**v1.0.1 development build** · The macOS downloads and checksums above are for the stable v1.0.0 release.
 
 - Like the dashboard, `twig lock acquire` and MCP `acquire_lock` block new locks on features with unmet dependencies or a queued status. When restarting work, omitting `--depends-on` or MCP’s `depends_on` preserves unmet dependencies. Once dependencies are ready, rerun `twig start-feature` or MCP `start_feature` only for features that are still queued.
 - The macOS app can reuse a local `twig web` server or start its own. After closing the window, click the Dock icon or launch the app again to reopen the dashboard on the same server. Quitting stops only the server the app started.
