@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -203,6 +203,19 @@ describe("僵尸锁提示（stale-lock warn）", () => {
 });
 
 describe("只读 CI 自检", () => {
+  it.each(["file", "link"])("已登记的功能目录变成 %s 时，即使已暂存也不能绕过自检", kind => {
+    const archive = new ArchiveService(project());
+    const { dir } = archive.initFeature("api", "接口");
+    rmSync(dir, { recursive: true });
+    if (kind === "file") writeFileSync(dir, "非目录");
+    else symlinkSync(root, dir, "dir");
+    archive.gitAdd([dir]);
+    for (const report of [new HandoffService(repos, project()).check(), HandoffService.checkCheckout(root)]) {
+      expect(report.ok).toBe(false);
+      expect(report.issues.some(i => i.check === "index-consistency" && i.message.includes("features/api/"))).toBe(true);
+    }
+  });
+
   it("不补缺失文件，不暂存本地修改，不创建配置", () => {
     const spec = join(root, project().specFile);
     const status = () => execFileSync("git", ["-C", root, "status", "--porcelain"], { encoding: "utf8" });

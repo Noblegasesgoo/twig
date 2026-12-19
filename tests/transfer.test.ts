@@ -115,6 +115,33 @@ it("CLI A → stdio / CLI B：只读，双写，项目 Git、验收、决策与�
   expect(read().changes.git.reason).toContain("历史被改写");
 }, 45000);
 
+it("子目录项目接续仅统计本项目提交，忽略兄弟项目与会话记录", () => {
+  git("init", "-q", "-b", "main");
+  root = join(root, "apps", "web");
+  mkdirSync(root, { recursive: true });
+  cli(0, "init", "--archive-root", "doc/notes[1]", "--no-agents-md");
+  append();
+  git("add", ".");
+  git("commit", "-qm", "base");
+  give();
+  git("add", ".");
+  git("commit", "-qm", "session");
+  save("../other.ts", "outside");
+  git("add", "../other.ts");
+  git("commit", "-qm", "other");
+  expect(read().changes).toMatchObject({ state: "unchanged", git: {
+    commits: { items: [], omitted: 0 }, committed: { items: [], omitted: 0 },
+  } });
+
+  save("api.ts", "inside");
+  git("add", "api.ts");
+  git("commit", "-qm", "change");
+  expect(read().changes).toMatchObject({ state: "changed", git: {
+    commits: { items: [git("rev-parse", "HEAD")], omitted: 0 },
+    committed: { items: [{ path: "api.ts", status: "A" }], omitted: 0 },
+  } });
+}, 20000);
+
 it("托管自定义路径，stdio 写入，普通会话与自检不替换基线，非 Git 与项目/功能隔离", () => {
   init("twig");
   append();

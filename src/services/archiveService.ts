@@ -1,7 +1,7 @@
 import { checkedPath } from "./dataPaths.js";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { SIX_FILES, type Project, type SixFile, assertFeatureKey } from "../domain/types.js";
 import { archiveBase, archiveDir, specFilePath } from "./archivePaths.js";
 import { loadTemplate, render } from "./specService.js";
@@ -36,6 +36,14 @@ export class ArchiveService {
 
   get specPath(): string {
     return specFilePath(this.project);
+  }
+
+  /** 规范可单独存放在 archiveRoot 外，但须属于本项目的档案载体。 */
+  existingSpecPath(): string | undefined {
+    const path = this.specPath;
+    const rel = relative(this.baseDir, path);
+    if (!rel || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) throw new Error("规范文件路径越界");
+    return statSync(checkedPath(path), { throwIfNoEntry: false })?.isFile() ? path : undefined;
   }
 
   featureDir(key: string): string {
@@ -85,12 +93,13 @@ export class ArchiveService {
     const out: string[] = [];
     const walk = (d: string) => {
       if (!existsSync(d)) return;
-      for (const name of readdirSync(d)) {
-        const p = join(d, name);
-        if (statSync(p).isDirectory()) walk(p);
-        else if (name.endsWith(".md")) out.push(relative(this.baseDir, p));
+      for (const entry of readdirSync(d, { withFileTypes: true })) {
+        const p = join(d, entry.name);
+        if (entry.isDirectory()) walk(p);
+        else if (entry.isFile() && entry.name.endsWith(".md")) out.push(relative(this.baseDir, p));
       }
     };
+    checkedPath(this.archiveDir);
     walk(this.archiveDir);
     return out.sort();
   }
@@ -187,7 +196,8 @@ export class ArchiveService {
       mkdirSync(this.featureDir(key), { recursive: true });
       writeFileSync(target, render(loadTemplate(`archive/${file}`), { feature_key: key, feature_name: key }));
     }
-    const text = markdown.startsWith("\n") || markdown.startsWith("#") ? markdown : `\n${markdown}`;
+    // 手改文件可能没有尾换行，标题也必须另起一行，不能并入上一条正文。
+    const text = markdown.startsWith("\n") ? markdown : `\n${markdown}`;
     appendFileSync(target, `${text.endsWith("\n") ? text : text + "\n"}`);
     this.gitAdd([target]);
     return target;
@@ -201,8 +211,9 @@ export class ArchiveService {
 
   listFeatureKeysOnDisk(): string[] {
     if (!existsSync(this.featuresDir)) return [];
-    return readdirSync(this.featuresDir)
-      .filter((d) => statSync(join(this.featuresDir, d)).isDirectory())
+    return readdirSync(checkedPath(this.featuresDir), { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => entry.name)
       .sort();
   }
 

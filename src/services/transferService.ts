@@ -6,12 +6,13 @@ import { assertFeatureKey, SPEC_UPGRADE_FEATURE_KEY, type HandoffFacts, type Han
 import { schemaVersion, withSnapshot } from "../storage/db.js";
 import { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
-import { FeatureService } from "./featureService.js";
+import { FeatureService, maxSession } from "./featureService.js";
 import { captureGit, compareGit, gitSummary, limited } from "./handoffGit.js";
 import { HandoffService } from "./handoffService.js";
 import { ProjectResolver, readProjectFile } from "./projectResolver.js";
 import { QualityService } from "./qualityService.js";
-import { checkedPath } from "./dataPaths.js";
+import { parseDecisions } from "./decisionService.js";
+import { checkedPath, readText } from "./dataPaths.js";
 import { SyncService } from "./syncService.js";
 
 function validate(key: string) {
@@ -21,15 +22,13 @@ function validate(key: string) {
 
 function decisions(path: string) {
   if (!existsSync(path)) return null;
-  return readFileSync(path, "utf8").split("\n").flatMap((line, index) => {
-    const m = line.match(/^##\s+D-(\d+)\s*[:：]\s*(.*)$/);
-    return m ? [{ seq: Number(m[1]), title: m[2].trim(), line: index + 1 }] : [];
-  });
+  return parseDecisions(readText(path)).map(({ seq, title, line }) => ({ seq, title, line }));
 }
 
 function capture(repos: Repositories, project: Project, key: string, hours?: number): HandoffFacts {
   const archive = new ArchiveService(project);
   const dir = archive.featureDir(key);
+  const specPath = archive.existingSpecPath();
   const state = new FeatureService(repos, project, hours).getState(key);
   const { status, branch, mainSession, dependsOn, blockedBy, onDisk, lock } = state;
   const quality = new QualityService(repos, project);
@@ -40,7 +39,7 @@ function capture(repos: Repositories, project: Project, key: string, hours?: num
   } catch { /* 配置错误与未配置分别显示 */ }
   return {
     spec: { version: repos.latestSpec(project.id)?.version ?? null, path: archive.specPath,
-      digest: existsSync(archive.specPath) ? createHash("sha256").update(readFileSync(archive.specPath)).digest("hex") : null },
+      digest: specPath ? createHash("sha256").update(readFileSync(specPath)).digest("hex") : null },
     feature: { key, status, branch, mainSession, dependsOn, blockedBy, onDisk,
       lock: lock && { sessionId: lock.sessionId, acquiredAt: lock.acquiredAt, stale: lock.stale } },
     git: captureGit(project),
@@ -93,7 +92,7 @@ export function handoff(repos: Repositories, root: string | undefined, key: stri
       const at = new Date().toISOString();
       const content = [`交接时间：${at}`, `Session：${session || "未填写"}`, `进展：${progress}`,
         `阻塞：${blockers || "未填写"}`, `下一步：${next}`].map(s => "> " + s.replace(/\r?\n/g, "\n> ")).join("\n\n");
-      const entry = repos.appendSession(project.id, key, "功能交接", content, at, at);
+      const entry = repos.appendSession(project.id, key, "功能交接", content, at, at, maxSession(path));
       repos.saveHandoff(entry.id, JSON.stringify(note), JSON.stringify(facts));
       const addition = Buffer.from(`\n## S-${entry.seq}：功能交接\n\n${content}\n`);
       // SQLite 提交失败时只撤回自己的尾部，保留已有历史和其他进程的追加。

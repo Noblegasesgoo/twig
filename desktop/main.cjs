@@ -18,18 +18,36 @@ let serverProcess = null; // 仅记录桌面端启动、退出时需回收的子
 let readyUrl = null; // 复用 CLI 服务时也有地址，启动完成前不创建窗口
 let mainWindow = null;
 
-/** 等待服务可访问（最多 15 秒） */
+/** 探测静态首页，避免每次启动都扫描所有项目。能连接但不是看板时直接报告端口冲突。 */
 function waitForServer(port, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     const tryOnce = () => {
-      const req = http.get({ host: "127.0.0.1", port, path: "/api/overview", timeout: 800 }, (res) => {
-        res.resume();
-        resolve();
+      const req = http.get({ host: "127.0.0.1", port, path: "/", timeout: 800 }, (res) => {
+        const conflict = new Error(`端口 ${port} 未返回 twig 看板，请检查占用该端口的服务。`);
+        res.on("error", reject);
+        if (res.statusCode !== 200) {
+          res.resume();
+          return reject(conflict);
+        }
+        let page = "";
+        res.on("data", chunk => {
+          page += chunk;
+          if (page.length > 65536) {
+            reject(conflict);
+            res.destroy();
+          }
+        });
+        res.on("end", () => {
+          // 兼容旧版看板，无需依赖特定版本号、标题文案或数据库状态。
+          if (page.includes('id="file-project"') && page.includes('id="editor-save"') && page.includes('src="/js/main.js"')) {
+            resolve(true);
+          } else reject(conflict);
+        });
       });
       req.on("timeout", () => req.destroy(new Error("timeout")));
       req.on("error", () => {
-        if (Date.now() > deadline) return reject(new Error("twig 服务启动超时"));
+        if (Date.now() >= deadline) return resolve(false);
         setTimeout(tryOnce, 250);
       });
     };
@@ -56,6 +74,12 @@ function startServer() {
     };
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
+    child.on("error", (error) => {
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
+    });
     child.on("exit", (code) => {
       if (!settled) {
         settled = true;
@@ -104,9 +128,9 @@ function showMainWindow() {
 async function boot() {
   try {
     // 已有 twig 服务在跑（如 CLI 起的看板）则直接复用，避免端口冲突
-    const reused = await waitForServer(8577, 800).then(() => true).catch(() => false);
+    const reused = await waitForServer(8577, 800);
     const port = reused ? 8577 : await startServer();
-    await waitForServer(port);
+    if (!reused && !(await waitForServer(port))) throw new Error("twig 服务启动超时");
     readyUrl = `http://127.0.0.1:${port}`;
     showMainWindow();
   } catch (e) {

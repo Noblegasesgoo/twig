@@ -7,6 +7,7 @@ import { archiveDir, oldArchiveDirs, planArchiveMigration } from "./archivePaths
 import { ArchiveService } from "./archiveService.js";
 import { lockTimestamp } from "./featureService.js";
 import { HookService } from "./hookService.js";
+import { pendingConflicts } from "./merge3.js";
 import { configuredProject, ProjectResolver, readProjectFile } from "./projectResolver.js";
 import { qualityConfig } from "./qualityService.js";
 
@@ -88,7 +89,8 @@ export function doctor(root: string) {
       for (const target of [archive.specPath, archive.indexFile]) {
         if (!statSync(target, { throwIfNoEntry: false })?.isFile()) fail(`缺失 ${target}，请从备份恢复或用 twig init 补齐`);
       }
-      if (existsSync(archive.specPath) && /^(<<<<<<<|>>>>>>>)/m.test(readFileSync(archive.specPath, "utf8"))) {
+      const spec = archive.existingSpecPath();
+      if (spec && pendingConflicts(readFileSync(spec, "utf8"))) {
         fail("规范仍有冲突标记，请人工裁决后保存并运行 twig sync");
       }
       const keys = new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex()]);

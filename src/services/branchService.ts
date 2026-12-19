@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import type { Project } from "../domain/types.js";
+import type { Feature, Project } from "../domain/types.js";
 import { assertTaskType, assertFeatureKey, checkSession } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 
@@ -22,6 +22,31 @@ export const FEATURE_BRANCH_SEPARATOR = "-";
 /** 临时分支名：<源分支><分隔符><功能名>，如 main-奖励配置、feature/财务工资报表开发-奖励配置 */
 export function featureBranchName(base: string, key: string): string {
   return `${base}${FEATURE_BRANCH_SEPARATOR}${key}`;
+}
+
+/** 只读可达依赖。未完成/缺失的节点沿反向边传播阻塞；两个 Set 遍历都会处理新增项，环中每个节点只处理一次。 */
+export function unreadyDependencies(keys: string[], lookup: (key: string) => Feature | undefined) {
+  const visit = new Set(keys);
+  const blocked = new Set<string>();
+  const dependents = new Map<string, string[]>();
+  for (const key of visit) {
+    const feature = lookup(key);
+    if (feature?.status !== "已完成") {
+      blocked.add(key);
+      continue;
+    }
+    for (const dep of feature.dependsOn) {
+      if (dep === key) continue;
+      visit.add(dep);
+      const parents = dependents.get(dep) ?? [];
+      parents.push(key);
+      dependents.set(dep, parents);
+    }
+  }
+  for (const key of blocked) {
+    for (const parent of dependents.get(key) ?? []) blocked.add(parent);
+  }
+  return blocked;
 }
 
 /**
@@ -71,25 +96,21 @@ export class BranchService {
     return this.repos.transaction(() => {
       const holder = this.repos.getLock(this.project.id, key);
       if (holder && holder.sessionId !== sessionId) throw new Error(`主处理锁被 ${holder.sessionId} 持有，无法开工，请先协调`);
-      const existing = this.repos.getFeature(this.project.id, key);
-      const deps = !dependsOn.length && existing && (existing.status === "排队中" || this.blockedBy(key).length)
-        ? existing.dependsOn : dependsOn;
+      const existing = dependsOn.length ? undefined : this.repos.getFeature(this.project.id, key);
+      const deps = existing?.dependsOn ?? dependsOn;
       for (const dep of deps) assertFeatureKey(dep);
-      return this.start(key, taskType, sessionId, title, deps, base);
+      const blockers = this.blockedBy(key, deps);
+      const retain = existing?.status === "排队中" || blockers.length > 0;
+      return this.start(key, taskType, sessionId, title, retain ? deps : dependsOn, blockers, base);
     });
   }
 
-  private start(key: string, taskType: string, sessionId: string, title: string | undefined, dependsOn: string[], base?: string): StartFeatureResult {
+  private start(key: string, taskType: string, sessionId: string, title: string | undefined, dependsOn: string[], blockers: string[], base?: string): StartFeatureResult {
     // 0. 入口枚举校验：错字/任意类型直接报错（首尾空白宽容剔除），防止静默落入"复用当前分支"
     const type = taskType.trim();
     assertTaskType(type);
     assertFeatureKey(key); // 防路径穿越：非新需求类型不拼分支名，原有 check-ref-format 覆盖不到
     // 1. 依赖排队检查：任一依赖未「已完成」→ 排队，不拉分支
-    const blockers = dependsOn.filter((d) => {
-      if (d === key) return false;
-      const dep = this.repos.getFeature(this.project.id, d);
-      return dep?.status !== "已完成";
-    });
     if (blockers.length > 0) {
       this.repos.upsertFeature(this.project.id, key, {
         title,
@@ -170,13 +191,9 @@ export class BranchService {
   }
 
   /** 依赖排队视图：某功能当前被哪些未完成依赖阻塞（供 list/get 状态展示）。 */
-  blockedBy(key: string): string[] {
-    const meta = this.repos.getFeature(this.project.id, key);
-    if (!meta) return [];
-    return meta.dependsOn.filter((d) => {
-      if (d === key) return false;
-      const dep = this.repos.getFeature(this.project.id, d);
-      return dep?.status !== "已完成";
-    });
+  blockedBy(key: string, deps = this.repos.getFeature(this.project.id, key)?.dependsOn ?? [], unready?: ReadonlySet<string>): string[] {
+    const direct = deps.filter(dep => dep !== key);
+    const blocked = unready ?? unreadyDependencies(direct, dep => this.repos.getFeature(this.project.id, dep));
+    return direct.filter(dep => blocked.has(dep));
   }
 }

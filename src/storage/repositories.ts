@@ -198,8 +198,8 @@ export class Repositories {
 
   // ---- sessions ----
 
-  /** 原子追加会话记录：seq 自分配（MAX+1），撞 UNIQUE 时换号重试，跨进程并发不再抛 SqliteError。 */
-  appendSession(projectId: number, featureKey: string, title: string, content: string, startedAt: string, endedAt: string | null): SessionEntry {
+  /** 原子追加会话记录：从库与档案的最大序号续写，撞 UNIQUE 时换号重试，跨进程并发不再抛 SqliteError。 */
+  appendSession(projectId: number, featureKey: string, title: string, content: string, startedAt: string, endedAt: string | null, diskMax = 0): SessionEntry {
     const insert = this.db.prepare(
       `INSERT INTO sessions (project_id, feature_key, seq, title, content, started_at, ended_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -209,10 +209,12 @@ export class Repositories {
       const { seq } = this.db
         .prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM sessions WHERE project_id = ? AND feature_key = ?`)
         .get(projectId, featureKey) as { seq: number };
-      if (insert.run(projectId, featureKey, seq, title, content, startedAt, endedAt).changes > 0) {
+      const next = Math.max(seq, diskMax + 1);
+      if (!Number.isSafeInteger(next)) throw new Error("会话序号超出范围");
+      if (insert.run(projectId, featureKey, next, title, content, startedAt, endedAt).changes > 0) {
         return this.db
           .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
-          .get(projectId, featureKey, seq) as unknown as SessionEntry;
+          .get(projectId, featureKey, next) as unknown as SessionEntry;
       }
     }
     throw new Error(`分配会话序号失败（${featureKey} 并发冲突过多）`);

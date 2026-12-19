@@ -10,7 +10,7 @@ import { handoff, resume } from "../services/transferService.js";
 import { formatChanges, formatResume } from "../transferFormat.js";
 import { Repositories } from "../storage/repositories.js";
 import { QualityService } from "../services/qualityService.js";
-import { SpecService } from "../services/specService.js";
+import { INITIAL_SPEC_VERSION, SpecService } from "../services/specService.js";
 import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
 import { SyncService } from "../services/syncService.js";
@@ -163,9 +163,10 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
       if (route === "GET /api/overview") {
         const projects = repos.listProjects().map(p => {
           try {
+            const versions = repos.listSpecVersions(p.id);
             return { ...new Collaboration(repos, p).overview(),
-              specVersion: new SpecService(repos).getSpec(p).version,
-              specVersionCount: repos.listSpecVersions(p.id).length };
+              specVersion: versions.at(-1)?.version ?? INITIAL_SPEC_VERSION,
+              specVersionCount: versions.length };
           } catch (error) {
             return { name: p.name, rootPath: p.rootPath, features: [], error: String(error) };
           }
@@ -381,12 +382,12 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
 
       const fileMatch = url.pathname.match(/^\/api\/file\/(.+)$/);
       if (fileMatch) {
-        const p = lookup(decodeURIComponent(fileMatch[1]));
-        if (!p) return json(res, 404, { error: "项目未找到" });
-        const archive = new ArchiveService(p);
-        const rel = url.searchParams.get("path") ?? "";
+        const name = decodeURIComponent(fileMatch[1]);
+        const rel = url.searchParams.get("path");
         if (req.method === "GET") {
-          const content = archive.readArchiveFile(rel);
+          const p = lookup(name);
+          if (!p) return json(res, 404, { error: "项目未找到" });
+          const content = new ArchiveService(p).readArchiveFile(rel ?? "");
           if (content === null) return json(res, 400, { error: "文件不存在或路径非法" });
           json(res, 200, { path: rel, content });
           return;
@@ -395,17 +396,26 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
           const body = await readBody(req);
           let payload: { path?: string; content?: string; previous?: string };
           try {
-            payload = JSON.parse(body) as { path?: string; content?: string };
+            payload = JSON.parse(body);
           } catch {
             return json(res, 400, { error: "请求体不是合法 JSON" });
           }
+          if (typeof payload?.content !== "string") return json(res, 400, { error: "档案正文必须为字符串" });
+          if (rel !== null && payload.path !== undefined && payload.path !== rel) {
+            return json(res, 400, { error: "档案路径不一致" });
+          }
+          const path = rel ?? payload.path;
+          if (!path || typeof path !== "string") return json(res, 400, { error: "缺少档案路径" });
+          const p = lookup(name);
+          if (!p) return json(res, 404, { error: "项目未找到" });
+          const archive = new ArchiveService(p);
           try {
-            if (payload.previous !== undefined && archive.readArchiveFile(payload.path ?? rel) !== payload.previous) {
+            if (payload.previous !== undefined && archive.readArchiveFile(path) !== payload.previous) {
               return json(res, 409, { error: "档案已变化，保留本次编辑，请先复制内容并重新核对" });
             }
-            const abs = archive.writeArchiveFile(payload.path ?? rel, payload.content ?? "");
+            const abs = archive.writeArchiveFile(path, payload.content);
             new SyncService(repos, p).recordFile(abs); // 经 twig 写入即刷新基线，不产生漂移
-            json(res, 200, { ok: true, path: payload.path ?? rel });
+            json(res, 200, { ok: true, path });
           } catch (e) {
             json(res, 400, { error: e instanceof Error ? e.message : String(e) });
           }

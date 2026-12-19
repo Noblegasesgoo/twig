@@ -4,6 +4,11 @@
  * （<<<<<<< / ======= / >>>>>>>，两侧内容并存），绝不静默取舍。
  */
 
+/** 升级、诊断与交接使用同一标准。仅剩单侧标记也不能视为已裁决。 */
+export function pendingConflicts(text: string): number {
+  return Math.max(text.match(/^<<<<<<<(?: |$)/gm)?.length ?? 0, text.match(/^>>>>>>>(?: |$)/gm)?.length ?? 0);
+}
+
 export interface MergeHunk {
   /** 基线中被替换的半开区间 [baseStart, baseEnd)（插入型 hunk 两者相等） */
   baseStart: number;

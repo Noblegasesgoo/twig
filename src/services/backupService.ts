@@ -6,7 +6,7 @@ import type { Repositories } from "../storage/repositories.js";
 import { packageVersion } from "../version.js";
 import { archiveBase, archiveDir, archiveSlug, specFilePath } from "./archivePaths.js";
 import { checkLayout, checksum, encode, validate, type Manifest } from "./backupFormat.js";
-import { checkedPath, maxBytes, pathKey, readText, relativeName, snapshotRead } from "./dataPaths.js";
+import { checkedPath, configuredPath, maxBytes, pathKey, readText, relativeName, sameFilePath, snapshotRead } from "./dataPaths.js";
 import { ProjectResolver, readProjectFile } from "./projectResolver.js";
 import { StagedFiles } from "./stagedFiles.js";
 
@@ -27,6 +27,7 @@ export function checkManaged(project: Project, creating: boolean) {
 export function collectFiles(project: Project) {
   checkLayout(project);
   const base = checkedPath(archiveBase(project));
+  const spec = checkedPath(specFilePath(project));
   const files: Manifest["files"] = [];
   let remaining = maxBytes;
   function add(path: string) {
@@ -41,14 +42,15 @@ export function collectFiles(project: Project) {
     for (const name of readdirSync(dir).sort()) {
       if (/^(?:\.git|\.cache|node_modules|\.env.*|\.DS_Store)$/i.test(name)) continue;
       const child = path + "/" + name;
-      const st = lstatSync(join(dir, name));
+      const file = join(dir, name);
+      const st = lstatSync(file);
       if (st.isSymbolicLink()) throw new Error(`拒绝链接：${child}`);
       if (st.isDirectory()) walk(child);
-      else if (child.endsWith(".md") && child !== project.specFile) add(relativeName(child));
+      else if (child.endsWith(".md") && !sameFilePath(file, spec)) add(relativeName(child));
     }
   }
   walk(project.archiveRoot);
-  if (existsSync(checkedPath(specFilePath(project)))) add(project.specFile);
+  if (existsSync(spec)) add(project.specFile);
   return files;
 }
 
@@ -64,14 +66,16 @@ export function dataFile() {
 
 function capture(repos: Repositories, root?: string) {
   repos.checkIntegrity();
-  const project = new ProjectResolver(repos).lookup(root);
-  const { name, archiveLocation, archiveRoot, specFile, createdAt } = project;
-  for (const path of [".twig.json", ".devguard.json"]) checkedPath(join(project.rootPath, path));
-  const config = readProjectFile(project);
-  if (config.name !== name || config.archiveRoot !== archiveRoot ||
-      config.archiveLocation !== archiveLocation || config.specFile !== specFile) {
+  const registered = new ProjectResolver(repos).lookup(root);
+  for (const path of [".twig.json", ".devguard.json"]) checkedPath(join(registered.rootPath, path));
+  const config = readProjectFile(registered);
+  if (config.name !== registered.name || config.archiveRoot !== registered.archiveRoot ||
+      config.archiveLocation !== registered.archiveLocation || config.specFile !== registered.specFile) {
     throw new Error("配置与登记不一致，请核对后再备份");
   }
+  const project = { ...registered, archiveRoot: configuredPath(registered.archiveRoot, "archiveRoot"),
+    specFile: configuredPath(registered.specFile, "specFile") };
+  const { name, archiveLocation, archiveRoot, specFile, createdAt } = project;
   if (archiveLocation === "twig") checkManaged(project, false);
   checkLayout(project);
   const dir = checkedPath(archiveDir(project));

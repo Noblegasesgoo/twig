@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { assertFeatureKey, type DecisionQuery } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { archiveBase } from "./archivePaths.js";
-import { checkedPath, readText, relativeName } from "./dataPaths.js";
+import { checkedPath, configuredPath, readText } from "./dataPaths.js";
 import { readLocal } from "./collaboration.js";
 import { ProjectResolver } from "./projectResolver.js";
 
@@ -48,7 +48,8 @@ export function traceDecisions(root: string | undefined, query: DecisionQuery, a
   const read = (repos: Repositories) => {
     const project = new ProjectResolver(repos).lookup(root);
     const base = archiveBase(project);
-    const dir = checkedPath(join(base, relativeName(project.archiveRoot), "features"));
+    const archiveRoot = configuredPath(project.archiveRoot, "archiveRoot");
+    const dir = checkedPath(join(base, archiveRoot, "features"));
     const rows = repos.projectDecisions(project.id);
     const disk = existsSync(dir) ? readdirSync(dir, { withFileTypes: true })
       .filter(d => d.isDirectory() || d.isSymbolicLink()).map(d => d.name) : [];
@@ -58,7 +59,7 @@ export function traceDecisions(root: string | undefined, query: DecisionQuery, a
     for (const feature of [...keys].sort()) {
       if (key && key !== feature) continue;
       assertFeatureKey(feature);
-      const path = `${project.archiveRoot}/features/${feature}/决策记录.md`;
+      const path = `${archiveRoot}/features/${feature}/决策记录.md`;
       // 大小写不敏感卷也只按目录原名关联，避免不同 key 复用原文。
       const source = checkedPath(join(base, path));
       const entries = disk.includes(feature) && existsSync(source) ? parseDecisions(readText(source)) : [];

@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
 import { FeatureService } from "../src/services/featureService.js";
+import { sha1 } from "../src/services/syncService.js";
 import { HandoffService } from "../src/services/handoffService.js";
 import { startWebServer, type WebServerHandle } from "../src/web/server.js";
 
@@ -84,6 +85,16 @@ describe("Web 看板 API", () => {
     // 防穿越：不存在的文件与目录跳出均 404
     expect((await fetch(`${base}/js/nope.js`)).status).toBe(404);
     expect((await fetch(`${base}/../secret.js`)).status).toBe(404);
+  });
+
+  it("概览只读规范版本，无法打开规范正文时仍显示功能列表", async () => {
+    const p = repos.getProjectByRoot(realRoot)!;
+    new FeatureService(repos, p).appendSession("api", "接口", "草稿", "now", null);
+    repos.saveSpec(p.id, "2.0.0", "snapshot");
+    symlinkSync("missing.md", join(realRoot, p.specFile));
+    const data = await (await fetch(base + "/api/overview")).json();
+    expect(data.projects[0]).toMatchObject({ specVersion: "2.0.0", specVersionCount: 1, features: [{ key: "api" }] });
+    expect((await fetch(base + "/api/spec/web-demo")).ok).toBe(false);
   });
 
   it("GET /api/overview 返回项目与功能状态（含队列字段）", async () => {
@@ -169,6 +180,32 @@ describe("Web 看板 API", () => {
     for (const bad of ["../outside.md", "package.json", "doc/development/../开发索引.md".replace("开发索引.md", "x.txt"), "/etc/passwd"]) {
       const res = await fetch(`${base}/api/file/${encodeURIComponent("web-demo")}?path=${encodeURIComponent(bad)}`);
       expect(res.status, `应拒绝 ${bad}`).toBe(400);
+    }
+  });
+
+  it("PUT 档案拒绝缺失正文或路径冲突，保留旧版单路径请求及显式清空", async () => {
+    const p = repos.getProjectByRoot(realRoot)!;
+    const a = "doc/development/a.md", b = "doc/development/b.md";
+    mkdirSync(join(root, p.archiveRoot), { recursive: true });
+    for (const file of [a, b]) {
+      writeFileSync(join(root, file), "原文");
+      repos.upsertFileHash(p.id, file, sha1("原文"));
+    }
+    const put = (body: unknown, query = "?path=" + a) =>
+      fetch(base + "/api/file/web-demo" + query, { method: "PUT", headers: jsonHeaders, body: JSON.stringify(body) });
+    for (const body of [{ path: a }, { content: null }, { path: b, previous: "原文", content: "错写" }]) {
+      expect((await put(body)).status).toBe(400);
+    }
+    expect((await put({ content: "过期编辑", previous: "旧文" })).status).toBe(409);
+    for (const file of [a, b]) {
+      expect(readFileSync(join(root, file), "utf8")).toBe("原文");
+      expect(repos.getFileHash(p.id, file)).toBe(sha1("原文"));
+    }
+    expect((await put({ content: "" })).status).toBe(200);
+    expect((await put({ path: b, content: "新文" }, "")).status).toBe(200);
+    for (const [file, content] of [[a, ""], [b, "新文"]]) {
+      expect(readFileSync(join(root, file), "utf8")).toBe(content);
+      expect(repos.getFileHash(p.id, file)).toBe(sha1(content));
     }
   });
 
