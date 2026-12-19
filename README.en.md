@@ -122,7 +122,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 
 **v1.0.1 development build** · The macOS downloads and checksums above are for the stable v1.0.0 release.
 
-- Like the dashboard, `twig lock acquire` and MCP `acquire_lock` block new locks on features with unmet dependencies or a queued status. Once dependencies are ready, rerun `twig start-feature` or MCP `start_feature` only for features that are still queued.
+- Like the dashboard, `twig lock acquire` and MCP `acquire_lock` block new locks on features with unmet dependencies or a queued status. When restarting work, omitting `--depends-on` or MCP’s `depends_on` preserves unmet dependencies. Once dependencies are ready, rerun `twig start-feature` or MCP `start_feature` only for features that are still queued.
 - The macOS app can reuse a local `twig web` server or start its own. After closing the window, click the Dock icon or launch the app again to reopen the dashboard on the same server. Quitting stops only the server the app started.
 
 Choose a registered project on the desktop or run `twig init` in the repository and refresh. Run the read-only diagnostic and select a feature to review its owner, dependencies, acceptance items, quality evidence and decision sources. Preview spec upgrades before applying them. Project commands, backups and restores use the CLI.

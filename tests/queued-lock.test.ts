@@ -70,5 +70,20 @@ it("CLI 和 stdio 只允许重新开工解除排队；依赖再次阻塞不影�
 
     cli(0, "lock", "release", "--key", "report", "--session", "A");
     expectBlocked(); // 本身仍是开发中，仅依赖未完成。
+
+    const retry = cli(2, "start-feature", "--key", "report", "--type", "延续", "--session", "B");
+    expect(JSON.parse(retry)).toMatchObject({ queued: true, branch: null, blockers: ["api"] });
+    const queued = snapshot();
+    expect(queued.features.find(f => f.key === "report")).toMatchObject({ status: "排队中", dependsOn: ["api"] });
+    expect(queued.locks).toEqual([]);
+    expect(queued.branches).toBe(held.branches);
+    expect(queued.index).toEqual(held.index);
+
+    cli(0, "update-status", "--key", "api", "--status", "已完成");
+    const resumed = mcp("start_feature", "B", { task_type: "延续" });
+    expect(JSON.parse(resumed.content[0].text)).toMatchObject({ queued: false, branch: "main-report" });
+    const active = snapshot();
+    expect(active.features.find(f => f.key === "report")).toMatchObject({ status: "开发中", dependsOn: ["api"] });
+    expect(active.locks).toMatchObject([{ key: "report", session: "B", paths: [] }]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 45000);

@@ -120,7 +120,7 @@ args = ["/path/to/twig/dist/index.js"]
 
 **v1.0.1 开发版**　上方 macOS 下载和校验仍对应正式版 v1.0.0。
 
-- `twig lock acquire` 和 MCP `acquire_lock` 与看板一样，会阻止为依赖未完成或仍在排队的功能新取锁。依赖就绪后，只有仍处于「排队中」的功能需要重跑 `twig start-feature` 或 MCP `start_feature`。
+- `twig lock acquire` 和 MCP `acquire_lock` 与看板一样，会阻止为依赖未完成或仍在排队的功能新取锁。重新开工时，省略 `--depends-on` 或 MCP 的 `depends_on` 会保留尚未满足的依赖。依赖就绪后，只有仍处于「排队中」的功能需要重跑 `twig start-feature` 或 MCP `start_feature`。
 - macOS 桌面端可复用本机已有的 `twig web` 服务，也可自行启动服务。关窗后点击 Dock 图标或再次启动应用，即可回到同一服务的看板。退出应用只会停止它自己启动的服务。
 
 在桌面端选择已登记项目，或在目标仓库运行 `twig init` 后刷新。点开功能可查看锁、依赖、验收余项、质量时效和决策原文。先用只读诊断核对项目，升级规范先预演。运行项目命令和备份恢复请按「接入与备份」中的 CLI 指引操作。

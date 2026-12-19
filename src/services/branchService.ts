@@ -72,7 +72,8 @@ export class BranchService {
       const holder = this.repos.getLock(this.project.id, key);
       if (holder && holder.sessionId !== sessionId) throw new Error(`主处理锁被 ${holder.sessionId} 持有，无法开工，请先协调`);
       const existing = this.repos.getFeature(this.project.id, key);
-      const deps = !dependsOn.length && existing?.status === "排队中" ? existing.dependsOn : dependsOn;
+      const deps = !dependsOn.length && existing && (existing.status === "排队中" || this.blockedBy(key).length)
+        ? existing.dependsOn : dependsOn;
       for (const dep of deps) assertFeatureKey(dep);
       return this.start(key, taskType, sessionId, title, deps, base);
     });
