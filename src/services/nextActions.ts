@@ -26,7 +26,7 @@ export function recommend(f: FeatureState, session?: string): { action: NextActi
     return { action: "continue", next: (f.lock.stale ? "锁已超时，请确认会话身份。" : "") + next };
   }
   if (f.status === "排队中") return { action: "restart", next: "依赖已就绪，核对原任务参数后重新开工，不能直接取锁" };
-  if (f.status === "已完成") return { action: "done", next: "已完成，可查阅交接和决策" };
+  if (f.status === "已完成") return { action: "done", next: "可查阅交接和决策" };
   if (f.status === "开发中" || f.status === "验证中") {
     return { action: "review", next: f.onDisk ? "先只读接续并核对变化，再显式取锁" : "先用 twig doctor 核对缺失的功能档案" };
   }

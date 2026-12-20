@@ -321,8 +321,10 @@ program.command("next")
     if (view.warning) console.log(view.warning);
     const reasons = { missing: "缺少登记", unfinished: "未完成", cycle: "循环依赖", limit: "达到追溯上限" };
     for (const f of view.items) {
-      const holder = f.holder ? ` · ${f.holder} 持锁${f.stale ? "（已超时）" : ""}` : "";
-      console.log(`[${actionLabels[f.action]}] ${f.key} ${f.title} · ${f.status}${holder} · ${f.next}`);
+      const label = actionLabels[f.action];
+      const title = f.title && f.title !== f.key ? ` ${f.title}` : "";
+      const holder = f.holder && f.action !== "continue" ? `${f.holder} 持锁${f.stale ? "（已超时）" : ""}` : "";
+      console.log([`[${label}] ${f.key}${title}`, f.status !== label && f.status, holder, f.next].filter(Boolean).join(" · "));
       for (const t of f.trace.paths) console.log(`  ${t.path.join(" → ")}（${t.status ?? reasons[t.kind]}）`);
       if (f.trace.omitted) console.log(`  另有 ${f.trace.omitted} 条已识别路径未显示`);
       if (f.waitingOnMe.length) console.log("  等待本功能", f.waitingOnMe.join("、"));

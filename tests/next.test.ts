@@ -179,10 +179,14 @@ it("CLI 和 stdio MCP 同一只读结果，不泄漏正文、修改活动库或�
 
 it("配置变化只告警，不迁移。没有数据库时 CLI 和 MCP 都不建库", () => {
   feature("api", "开发中", ["missing"]);
+  repos.upsertFeature(project.id, "closed", { title: "closed", status: "已完成" });
   writeFileSync(join(root, ".twig.json"), JSON.stringify({ name: "new", archiveLocation: "twig" }));
   const before = snapshot();
   const args = ["src/cli.ts", "next", "--root", root];
-  expect(run(args)).toMatch(/配置与登记不同[\s\S]*api → missing（缺少登记）/);
+  const output = run(args);
+  expect(output).toMatch(/配置与登记不同[\s\S]*api → missing（缺少登记）/);
+  expect(output).toContain("[受阻] api 任务 api · 排队中");
+  expect(output).toContain("[已完成] closed · 可查阅交接和决策");
   expect(run(["src/cli.ts", "next", "--root", ""], undefined, 1)).toContain("有效的项目路径");
   expect(mcp({ root: "" }).isError).toBe(true);
   expect(snapshot()).toEqual(before);
