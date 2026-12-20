@@ -118,6 +118,31 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Use `twig backup` and `twig restore --dry-run` with the same version for one project |
 
+### Taking over existing work (v1.0.2 development build, unreleased)
+
+Session A wants to pick up `api` in a registered project. Check the whole queue, then compare the files you plan to edit. On the v1.0.1 release, use the `collaboration` workflow below.
+
+Try the development build with a separate project copy and `TWIG_HOME`. To migrate a v1.0.1 backup, restore it into an empty directory using v1.0.1 before switching to the development build.
+
+```sh
+twig next --session A
+twig next --root . --session A --key api --path src/api --path tests/api.ts --json
+```
+
+The MCP equivalent is `next_actions({root?, session_id?, feature_key?, paths?})`. Each entry in `items` includes an `action` and a `revision`. Investigate `blocked` first, even if you hold the lock. `continue` means your session holds the lock. For `held`, coordinate with the holder. For unlocked work, review an active task (`review`), restart a queued task whose dependencies are ready (`restart`), clarify the requirements (`clarify`), or read the completion record (`done`). `twig status` lists the registered session and current lock holder separately. Use the lock holder to determine ownership.
+
+If `page → api → model` is blocked, follow the chain to a missing registration, unfinished feature or dependency cycle. You can also see which features are waiting directly on `api`. Search the dashboard by feature key, title, branch or session, filter by action or risk, and click dependencies to open them.
+
+Repeat `--path` with project-relative paths to compare your plans with lock holders’ declared scopes. Coordinate when a scope is unknown. The read-only `next` command never declares scope, acquires locks, restarts work or edits files.
+
+If `api` shows `review` and its archive is present, run `twig resume --key api` and check what changed. When ready to take over, set `REV` to the `revision` from the `api` item you reviewed, then explicitly acquire the lock.
+
+```sh
+twig lock acquire --key api --session A --revision "$REV"
+```
+
+Both the CLI and MCP `acquire_lock` accept an optional `revision`. If the snapshot is stale, refresh and review it again. The lock covers the feature. Check the working tree and other sessions’ scopes separately.
+
 ### Local collaboration
 
 - Like the dashboard, `twig lock acquire` and MCP `acquire_lock` block new locks on features with unmet dependencies or a queued status. When restarting work, omitting `--depends-on` or MCP’s `depends_on` preserves unmet dependencies. Once dependencies are ready, rerun `twig start-feature` or MCP `start_feature` only for features that are still queued.

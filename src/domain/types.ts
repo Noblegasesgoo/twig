@@ -37,6 +37,15 @@ export interface Project {
   createdAt: string;
 }
 
+/** 从当前功能到阻塞原因的依赖链。达到展示上限时显式标记。 */
+export interface DependencyPath {
+  kind: "missing" | "unfinished" | "cycle" | "limit";
+  path: string[];
+  status?: string;
+}
+
+export type NextAction = "continue" | "review" | "restart" | "clarify" | "blocked" | "held" | "done";
+
 export interface Feature {
   id: number;
   projectId: number;
@@ -310,6 +319,10 @@ export type DecisionQuery = { key?: string; id?: string; search?: string };
 
 export function checkSession(key: string, session: string) {
   assertFeatureKey(key);
+  assertSessionId(session);
+}
+
+export function assertSessionId(session: string) {
   if (typeof session !== "string" || !session || session !== session.trim() || /[\x00-\x1f\x7f]/.test(session)) {
     throw new Error("请填写有效会话 ID，不能含首尾空格或控制字符");
   }

@@ -77,6 +77,46 @@ node $DG get-spec              # 必读：当前生效的开发工作流规范�
 node $DG status                # 看全部功能状态/分支/锁（= 全局广播队列）
 ```
 
+**选择已有工作（v1.0.2 开发版，尚未发布）**
+
+使用 v1.0.1 正式版时，跳到下方「本机协作与升级」的 `collaboration` 流程。开发版的 `status` 分列登记主 Session 与当前持锁者，判断能否接手时以当前锁为准。
+
+建议在单独的项目副本和 `TWIG_HOME` 中试用。备份只能用创建它的确切版本恢复。即使数据库版本同为 v8，也要先用 v1.0.1 将 v1.0.1 的备份恢复到空目录，再切换到 v1.0.2。
+
+```text
+twig next [--root <path>] [--session <id>] [--key <key>] [--path <relative>]... [--json]
+```
+
+先以本会话查看整个项目，再限定一个功能。以下用 A 代表你与其他 Agent 约定的唯一会话 ID。
+
+```bash
+node "$DG" next --root . --session A
+node "$DG" next --root . --session A --key api --path src/api --path tests/api.ts --json
+```
+
+MCP 工具 `next_actions` 的四项参数都可省略。
+
+```json
+{"name":"next_actions","arguments":{"root":"/work/app","session_id":"A","feature_key":"api","paths":["src/api","tests/api.ts"]}}
+```
+
+`counts` 汇总当前查询命中的建议。逐项看 `action`、`next` 和 `holder`。即使本会话持锁，遇到阻塞也要先处理。省略 `--session` 时，已有锁按旁观者视角展示。若功能档案缺失，先运行 `node "$DG" doctor --root .` 核对。
+
+| `items[].action` | 如何处理 |
+| --- | --- |
+| `continue` | 本会话持锁。按建议核对分支、变动和范围。已完成时核对交接并显式释放锁。 |
+| `review` | 开发中或验证中的功能当前无锁。先只读接续，确认接手后显式取锁。 |
+| `restart` | 依赖已就绪，功能仍在排队。核对任务类型和源分支后重跑 `start-feature`。 |
+| `clarify` | 先核对需求、档案与当前阶段。 |
+| `blocked` | 查看阻塞原因，协调上游或核实手工标记的阻塞。已有锁保留。 |
+| `held` | 联系持锁者，等待交接和显式释放。即使超时也不能自动接管。 |
+| `done` | 查阅交接、验收与决策记录。 |
+
+- 每项的 `trace.paths` 列出未登记、未完成或循环依赖。多条路径可能汇合到同一原因。每个功能最多展示 8 条路径，追溯深度上限为 16 跳，最多检查 512 条依赖边。`limit` 表示追溯截断，`trace.omitted` 表示已识别但未显示的条目数。`waitingOnMe` 列出直接等待本功能的下游。看板支持搜索、按下一步或风险筛选、点击依赖跳转。
+- 重复传 `--path` 可把拟修改的相对路径与已有锁的范围声明对照。`scope.conflicts` 列出交叠，`scope.unknown` 列出未声明范围的锁。仅当功能和会话同时匹配时才排除自己的锁。交叠或未知时先协调，即使没有命中也要核实实际工作区。`next` 和 `next_actions` 只读，不会声明范围、取锁、重开或改文件。
+- 若 `api` 的建议为 `review`，先运行 `node "$DG" resume --root . --key api`。确认接手后，将刚复核的 `api` 条目的 `revision` 赋给 `REV`，执行 `node "$DG" lock acquire --root . --key api --session A --revision "$REV"`。MCP `acquire_lock` 也接受可选的 `revision`。快照失效就刷新并复核，勿去掉版本重试。成功取锁后再声明实际范围。
+- `revision` 用于复核目标功能当前的登记、锁、依赖状态和最新会话标识。它不跟踪所有中间操作、Git 工作区改动或其他功能的范围变化。修改前请再次核对相关路径。
+
 **新需求开工（规则：先确认源分支，再拉临时分支写代码）**：
 
 开工前必须先询问开发者：本次从哪个源分支拉出临时分支。然后：

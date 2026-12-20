@@ -6,10 +6,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { plannedUpgrade } from "../services/upgradeService.js";
 import { Collaboration, readLocal } from "../services/collaboration.js";
+import { acquireProjectLock } from "../services/lockService.js";
 import { openDb } from "../storage/db.js";
 import { Repositories } from "../storage/repositories.js";
 import { packageVersion } from "../version.js";
-import { checkSession, FEATURE_STATUSES, TASK_TYPES, type Project, type ProjectFile } from "../domain/types.js";
+import { FEATURE_STATUSES, TASK_TYPES, type Project, type ProjectFile } from "../domain/types.js";
 import { SpecService } from "../services/specService.js";
 import { FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
@@ -34,6 +35,15 @@ export function createMcpServer(active?: Repositories): Server {
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
+      {
+        name: "next_actions",
+        description: "只读查看会话行动清单、阻塞路径与下游。传入计划路径可预查持锁范围交叠。未声明范围时交集未知，取锁前请复核 revision。",
+        annotations: { readOnlyHint: true },
+        inputSchema: { type: "object", additionalProperties: false, properties: {
+          root: { type: "string" }, session_id: { type: "string" }, feature_key: { type: "string" },
+          paths: { type: "array", maxItems: 64, items: { type: "string", maxLength: 512 } },
+        } },
+      },
       {
         name: "collaboration",
         description: "只读查看登记项目的主锁、依赖、计划范围交叠与质量证据。未声明范围时交集未知。",
@@ -198,13 +208,14 @@ export function createMcpServer(active?: Repositories): Server {
       },
       {
         name: "acquire_lock",
-        description: "获取功能主处理锁：同一功能同一时刻只允许一个 Session。持有者重入幂等；被他人持有时返回 acquired=false 及持有者标识。Session 开始开发前调用。",
+        description: "获取功能主处理锁。建议传入 next_actions 或 collaboration 中该功能的最新 revision，快照失效或他人持锁时拒绝。省略 revision 时，他人持锁返回 acquired=false 及持有者标识。持有者可凭当前快照或省略版本重入。",
         inputSchema: {
           type: "object",
           properties: {
             root: { type: "string" },
             feature_key: { type: "string" },
             session_id: { type: "string", description: "Session 标识，如 S-2026-12-08-01" },
+            revision: { type: "string", minLength: 1, description: "next_actions 或 collaboration 返回的该功能最新 revision" },
           },
           required: ["feature_key", "session_id"],
         },
@@ -281,6 +292,15 @@ export function createMcpServer(active?: Repositories): Server {
     const args = (req.params.arguments ?? {}) as Record<string, any>;
     try {
       const tool = req.params.name;
+      if (tool === "next_actions") {
+        if (args.root !== undefined && (typeof args.root !== "string" || !args.root.trim())) throw new Error("请提供有效的项目路径");
+        if (Object.keys(args).some(k => !["root", "session_id", "feature_key", "paths"].includes(k))) {
+          throw new Error("next_actions 仅支持 root、session_id、feature_key 和 paths");
+        }
+        const result = readLocal(repos => new Collaboration(repos, new ProjectResolver(repos).lookup(args.root))
+          .nextActions({ session: args.session_id, key: args.feature_key, paths: args.paths }), active);
+        return { structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }] };
+      }
       if (["get_spec", "list_features", "get_feature_state", "diff_spec", "collaboration"].includes(tool)) {
         const result = readLocal(repos => {
           const project = new ProjectResolver(repos).lookup(args.root);
@@ -369,8 +389,7 @@ export function createMcpServer(active?: Repositories): Server {
           result = new Collaboration(repos, resolver.lookup(args.root)).declare(args.feature_key, args.session_id, args.paths, args.revision);
           break;
         case "acquire_lock":
-          checkSession(args.feature_key, args.session_id);
-          result = features().acquireLock(args.feature_key, args.session_id ?? "");
+          result = acquireProjectLock(repos, args.root, args.feature_key, args.session_id, args.revision);
           break;
         case "release_lock": {
           // inputSchema 声明 boolean，但宽容接受字符串 "true"（部分客户端序列化为字符串）
