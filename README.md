@@ -34,10 +34,10 @@ npm install && npm run build
 
 | 架构 | 下载 |
 | --- | --- |
-| Apple Silicon（M 系列） | [twig-1.0.1-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.1/twig-1.0.1-arm64-mac.zip) |
-| Intel | [twig-1.0.1-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.1/twig-1.0.1-x64-mac.zip) |
+| Apple Silicon（M 系列） | [twig-1.0.2-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.2/twig-1.0.2-arm64-mac.zip) |
+| Intel | [twig-1.0.2-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.2/twig-1.0.2-x64-mac.zip) |
 
-核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.1)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
+核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.2)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
 
 > 📣 本框架原名 **devguard**，旧命令 / 环境变量 / 配置文件在过渡期内全部兼容（打弃用提示），`twig init` 会自动迁移 `.devguard.json` → `.twig.json`。
 
@@ -116,11 +116,9 @@ args = ["/path/to/twig/dist/index.js"]
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
 | 换机迁移 | 同版本使用 `twig backup` 和 `twig restore --dry-run` 核对单项目备份 |
 
-### 接手已有功能（v1.0.2 开发版，尚未发布）
+### 接手已有功能（v1.0.2）
 
-在已登记的项目里，会话 A 想接手 `api`。先看项目队列，再核对计划修改的文件。使用 v1.0.1 正式版时，请用下方的 `collaboration` 流程。
-
-试用开发版时请使用独立的项目副本和 `TWIG_HOME`。如需迁移 v1.0.1 备份，先用 v1.0.1 在空目录恢复，再切换到开发版。
+在已登记的项目里，会话 A 想接手 `api`。先看项目队列，再核对计划修改的文件。
 
 ```sh
 twig next --session A
@@ -165,7 +163,9 @@ twig lock acquire --key api --session B
 
 交接时建议同时传入持锁会话的 `--session` 和协作视图中该功能最新的 `--revision`。未传 `revision` 的旧式 `handoff` 仍可省略会话 ID。
 
-**旧版升级**　停用旧进程，单独备份本地数据目录、项目与档案。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8，勿让旧进程继续写入。备份仅可用创建它的确切版本预演和恢复，不能覆盖已有文件。v0.9.7 和 v1.0.0 的明文包须分别用原版在独立目录恢复，再升级到 v1.0.1。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
+**旧版升级**　停用旧进程，分别备份本地数据目录、项目与档案。v1.0.2 可直接沿用 v1.0.0 和 v1.0.1 的数据库（库 8）。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
+
+**恢复旧版备份**　预演和恢复都必须使用创建备份的确切版本。对于 v0.9.7、v1.0.0 或 v1.0.1 的明文包，请设置独立的 `TWIG_HOME`，用对应版本将备份恢复到空项目目录，再停用旧版并升级到 v1.0.2。恢复前不要运行 `twig init`，恢复不会覆盖已有文件。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
 
 ### v0.9.7 · 单项目迁移与决策追溯
 
