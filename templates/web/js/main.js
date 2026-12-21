@@ -1,6 +1,7 @@
 import { fetchOverview, inspect, operate, runHandoff, runSync, startFeature } from "./api.js";
 import { loadHistory, runUpgradeSpecAction } from "./board.js";
 import { bindFilesView, initFilesView, saveFile, selectedFileProject } from "./files.js";
+import { dependencyDetails, featureAction, featureList, featureRow } from "./featureList.js";
 import { initTheme } from "./theme.js";
 import { cssId, esc, formatAge, icon, STATUS_ORDER, TASK_TYPES, statusCell } from "./ui.js";
 
@@ -13,7 +14,8 @@ const options = (list, current) => list.map(x =>
 const lines = list => list.map(esc).join("<br>");
 let projects = [], project, feature, request = 0, saving = false;
 // 概览返回前，已选项目可能与上一次渲染的 project 不同。
-let boardName, currentView;
+let boardName, currentView, expanded = false;
+let query = "", filter = "all";
 const guide = `<h2>接入本地项目</h2><p>在目标仓库根目录执行 <code>twig init</code>，再刷新看板。
 档案默认随项目保存。需要本机集中管理时，首次接入使用 <code>twig init --archive-location twig</code>。</p>
 <p>Agent 和桌面须使用同一用户与 TWIG_HOME。执行 <code>twig doctor</code> 核对登记和路径。</p>`;
@@ -32,7 +34,7 @@ async function load(name = boardName, key = name === project?.name ? feature?.ke
     projects = data.projects;
     $("updated").textContent = "更新于 " + new Date(data.generatedAt).toLocaleTimeString("zh-CN");
     const selected = projects.find(p => p.name === name);
-    choose(selected ?? projects[0], selected ? key : undefined);
+    choose(selected ?? projects[0], selected ? key : undefined, !!message);
     notice.textContent = message;
   } catch (error) {
     if (token !== request) return;
@@ -46,7 +48,12 @@ async function load(name = boardName, key = name === project?.name ? feature?.ke
   }
 }
 
-function choose(p, key) {
+function choose(p, key, afterWrite = false) {
+  if (p?.name !== project?.name) {
+    query = "";
+    filter = "all";
+    expanded = false;
+  }
   boardName = p?.name;
   project = p;
   feature = undefined;
@@ -73,14 +80,18 @@ function choose(p, key) {
     <div id="issues-${id}" class="issues" role="status" hidden></div>
     <div class="workspace">
       <nav aria-label="功能列表" id="features">
-        <h2>功能 <small>${p.features.length}</small></h2>
-        ${p.features.map((f,i) => `<button data-index="${i}">
-          <span class="row-title"><strong>${esc(f.key)}</strong><span>${statusCell(f.status)}</span></span>
-          <span>${f.lock ? icon("lock") + " " + esc(f.lock.sessionId) + (f.lock.stale ? " · 超时" : "") : "无锁"}
-          ${f.blockedBy.length ? " · 等待 " + esc(f.blockedBy.join("、")) : ""}</span>
-          ${f.conflicts.length ? `<b>交叠 · ${esc([...new Set(f.conflicts.map(c => c.key))].join("、"))}</b>` :
-            f.lock && !f.paths.length ? "<span>范围未知</span>" : ""}
-        </button>`).join("") || '<p class="empty">暂无功能，点击开工登记。</p>'}
+        <div class="feature-tools">
+          <div class="row-title">
+            <h2>功能 <small id="feature-count" role="status"></small></h2>
+            <button type="button" id="feature-reset" hidden>清除筛选</button>
+          </div>
+          <label class="search">
+            <span aria-hidden="true">${icon("search")}</span>
+            <input id="feature-search" type="search" aria-label="搜索功能 key、标题、分支或会话" placeholder="功能、标题、分支或会话">
+          </label>
+          <select id="feature-filter" aria-label="按下一步或风险筛选功能"></select>
+        </div>
+        <div id="feature-results"></div>
       </nav>
       <article id="detail"></article>
     </div>
@@ -89,29 +100,65 @@ function choose(p, key) {
     </details>
   </section>`;
   loadHistory(p.name);
-  const selected = p.features.find(f => f.key === key);
-  detail(selected ?? p.features[0], !!selected);
+  renderFeatures(key, afterWrite || expanded, afterWrite);
 }
 
-function detail(f, expanded) {
+function renderFeatures(key = feature?.key, open = false, reveal = false) {
+  const features = project.features;
+  let list = featureList(features, query, filter);
+  // 跳转到筛选范围之外的依赖、或操作后功能移出当前分类时，显式显示目标。
+  if (reveal && !list.rows.some(({ f }) => f.key === key) && features.some(f => f.key === key)) {
+    query = "";
+    filter = "all";
+    list = featureList(features, query, filter);
+  }
+  $("feature-search").value = query;
+  $("feature-filter").innerHTML = list.options;
+  $("feature-reset").hidden = !query && filter === "all";
+  $("feature-count").textContent = list.rows.length + " / " + features.length;
+  $("feature-results").innerHTML = list.rows.map(featureRow).join("") ||
+    `<p class="empty">${features.length ? "没有匹配的功能，请清除筛选或更换关键词。" : "暂无功能，点击开工登记。"}</p>`;
+  const selected = list.rows.find(({ f }) => f.key === key);
+  const next = (selected ?? list.rows[0])?.f;
+  if (next && next === feature && expanded === open) markCurrent();
+  else detail(next, open && !!selected);
+}
+
+function markCurrent() {
+  const list = $("feature-results");
+  for (const b of list.querySelectorAll("button")) {
+    const selected = project.features[b.dataset.index] === feature;
+    b.setAttribute("aria-current", String(selected));
+    if (selected && list.scrollHeight > list.clientHeight) {
+      if (b.offsetTop < list.scrollTop) list.scrollTop = b.offsetTop;
+      else if (b.offsetTop + b.offsetHeight > list.scrollTop + list.clientHeight) {
+        list.scrollTop = b.offsetTop + b.offsetHeight - list.clientHeight;
+      }
+    }
+  }
+}
+
+function detail(f, open) {
+  expanded = open;
   feature = f;
   const pane = $("detail");
   pane.parentElement.classList.toggle("expanded", expanded);
   if (!f) {
-    pane.innerHTML = guide;
+    pane.innerHTML = project.features.length ? '<p class="secondary">调整左侧筛选条件后查看功能详情。</p>' : guide;
     return;
   }
-  for (const b of $("features").querySelectorAll("button")) {
-    b.setAttribute("aria-current", String(project.features[b.dataset.index] === f));
-  }
+  markCurrent();
   const q = project.quality;
   const lock = f.lock;
+  const acquire = button("acquire", "获取主锁");
+  const unlocked = f.status === "排队中" || f.blockedBy.length ? "" :
+    featureAction(f) === "review" ? acquire : `<details><summary>更多操作</summary>${acquire}</details>`;
   pane.innerHTML = `<div class="back">${button("back","返回功能列表")}</div>
     <div class="row-title"><h2 tabindex="-1" id="key">${esc(f.key)} <small>${esc(f.title)}</small></h2>${button("status", "流转状态")}</div>
     <p class="secondary">${statusCell(f.status)}　${icon("branch")} ${esc(f.branch || "未登记分支")}　登记会话 ${esc(f.mainSession || "无")}</p>
     <dl>
       <dt>主处理锁</dt><dd>${lock ? `<strong>${esc(lock.sessionId)}</strong>　持有 ${formatAge(lock.heldMs)}${lock.stale ? " · 已超时" : ""}（阈值 ${project.staleLockHours} 小时）` : "当前无锁"}</dd>
-      <dt>依赖</dt><dd>${f.blockedBy.length ? "等待 " + esc(f.blockedBy.join("、")) : f.dependsOn.length ? "已就绪 · " + esc(f.dependsOn.join("、")) : "无"}</dd>
+      ${dependencyDetails(f, project.features)}
       <dt>计划范围</dt><dd>${lines(f.paths) || "未声明，交集未知"}</dd>
     </dl>
     ${f.conflicts.length ? `<div class="risk"><strong>范围交叠，请协调后修改</strong>
@@ -119,8 +166,7 @@ function detail(f, expanded) {
     ${f.unknown.length ? `<p>对方范围未知 · ${esc(f.unknown.map(u => u.key + " / " + u.session).join("、"))}</p>` : ""}
     <p class="next">${esc(f.next)}</p>
     <div class="actions">${button("resume","只读接续",true)}
-      ${lock ? button("scope","声明范围") + button("handoff","填写交接") + button("release","释放锁") :
-        f.status !== "排队中" ? button("acquire","获取主锁") : ""}</div>
+      ${lock ? button("scope","声明范围") + button("handoff","填写交接") + button("release","释放锁") : unlocked}</div>
     <h3>验收余项 · ${f.openChecklistItems.length}</h3>
     ${f.openChecklistItems.length ? `<ul>${f.openChecklistItems.map(t => `<li>${esc(t.replace(/^- \[ \] /,""))}</li>`).join("")}</ul>` :
       f.onDisk ? "请对照验收清单核实" : "尚未建档。在目标仓库使用 twig append-session 建立六件套后再交接。"}
@@ -232,6 +278,7 @@ async function act(action) {
   const p = project, f = feature;
   if (action === "close") return dialog.close();
   if (action === "back") {
+    expanded = false;
     $("detail").parentElement.classList.remove("expanded");
     return $("features").querySelector('[aria-current="true"]').focus();
   }
@@ -327,7 +374,17 @@ document.querySelector('[data-role="refresh"]').onclick = () => {
   if (currentView === "files") initFilesView();
   else load();
 };
+main.oninput = e => {
+  if (e.target.id === "feature-search") {
+    query = e.target.value;
+    renderFeatures();
+  }
+};
 main.onchange = e => {
+  if (e.target.id === "feature-filter") {
+    filter = e.target.value;
+    renderFeatures();
+  }
   if (e.target.id === "picker") {
     choose(projects.find(p=>p.name===e.target.value));
     $("picker").focus();
@@ -335,6 +392,16 @@ main.onchange = e => {
 };
 document.addEventListener("click", e => {
   const b = e.target.closest("button");
+  if (b?.id === "feature-reset") {
+    query = "";
+    filter = "all";
+    renderFeatures();
+    $("feature-search").focus();
+  }
+  if (b?.dataset.dependency !== undefined) {
+    renderFeatures(b.dataset.dependency, true, true);
+    $("key")?.focus();
+  }
   if (b?.dataset.index !== undefined) {
     detail(project.features[b.dataset.index], true);
     if (matchMedia("(max-width: 760px)").matches) $("key").focus();

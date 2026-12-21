@@ -226,6 +226,12 @@ export class Repositories {
       .all(projectId, featureKey) as unknown as SessionEntry[];
   }
 
+  latestSessionId(projectId: number, featureKey: string): number | undefined {
+    return this.db
+      .prepare(`SELECT id FROM sessions WHERE project_id = ? AND feature_key = ? ORDER BY seq DESC LIMIT 1`)
+      .pluck().get(projectId, featureKey) as number | undefined;
+  }
+
   latestSession(projectId: number, featureKey: string): SessionEntry | undefined {
     return this.db
       .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? ORDER BY seq DESC LIMIT 1`)

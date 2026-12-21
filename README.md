@@ -116,6 +116,31 @@ args = ["/path/to/twig/dist/index.js"]
 | 看板操作（开工登记 / 状态流转 / 档案编辑） | [架构](#how-it-works) 章节的 Web 看板 |
 | 换机迁移 | 同版本使用 `twig backup` 和 `twig restore --dry-run` 核对单项目备份 |
 
+### 接手已有功能（v1.0.2 开发版，尚未发布）
+
+在已登记的项目里，会话 A 想接手 `api`。先看项目队列，再核对计划修改的文件。使用 v1.0.1 正式版时，请用下方的 `collaboration` 流程。
+
+试用开发版时请使用独立的项目副本和 `TWIG_HOME`。如需迁移 v1.0.1 备份，先用 v1.0.1 在空目录恢复，再切换到开发版。
+
+```sh
+twig next --session A
+twig next --root . --session A --key api --path src/api --path tests/api.ts --json
+```
+
+MCP 对应 `next_actions({root?, session_id?, feature_key?, paths?})`。`items` 数组的每一项都有 `action` 和 `revision`。若显示 `blocked`，即使持锁也要先排查阻塞。`continue` 表示自己持锁，`held` 提醒先联系持锁者。无锁时，活跃任务先复核（`review`），依赖就绪但仍排队的任务要重新开工（`restart`），其余任务先核实需求（`clarify`）或查阅完成记录（`done`）。`twig status` 分列登记会话与当前持锁者，以持锁者为准。
+
+若 `页面 → api → 模型` 受阻，可沿链查看缺少登记、未完成或循环依赖的原因，也能看到哪些下游功能正直接等待 `api`。看板支持按功能、标题、分支或会话搜索，按建议或风险筛选，点击依赖跳转。
+
+可重复传 `--path`，用项目相对路径对比持锁者声明的范围。范围未知时仍需协调。`next` 只读，不会声明范围、取锁、重开任务或修改文件。
+
+若 `api` 的建议是 `review` 且档案齐全，先运行 `twig resume --key api` 并核对变化。确认接手后，把刚复核的 `api` 条目中的 `revision` 赋给 `REV`，再显式取锁。
+
+```sh
+twig lock acquire --key api --session A --revision "$REV"
+```
+
+CLI 取锁和 MCP `acquire_lock` 都可传 `revision`。快照失效时重新查询和复核。取锁不会锁定文件，仍要核实工作区与他人的修改范围。
+
 ### 本机多会话协作
 
 - `twig lock acquire` 和 MCP `acquire_lock` 与看板一样，会阻止为依赖未完成或仍在排队的功能新取锁。重新开工时，省略 `--depends-on` 或 MCP 的 `depends_on` 会保留尚未满足的依赖。依赖就绪后，只有仍处于「排队中」的功能需要重跑 `twig start-feature` 或 MCP `start_feature`。

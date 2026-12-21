@@ -25,7 +25,7 @@ export function featureBranchName(base: string, key: string): string {
 }
 
 /** 只读可达依赖。未完成/缺失的节点沿反向边传播阻塞；两个 Set 遍历都会处理新增项，环中每个节点只处理一次。 */
-export function unreadyDependencies(keys: string[], lookup: (key: string) => Feature | undefined) {
+export function unreadyDependencies(keys: string[], lookup: (key: string) => Pick<Feature, "status" | "dependsOn"> | undefined) {
   const visit = new Set(keys);
   const blocked = new Set<string>();
   const dependents = new Map<string, string[]>();

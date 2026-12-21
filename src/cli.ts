@@ -11,6 +11,8 @@ import { handoff, resume } from "./services/transferService.js";
 import { formatHandoff, formatResume } from "./transferFormat.js";
 import { plannedUpgrade } from "./services/upgradeService.js";
 import { Collaboration, readLocal } from "./services/collaboration.js";
+import { actionLabels } from "./services/nextActions.js";
+import { acquireProjectLock } from "./services/lockService.js";
 import { openDb } from "./storage/db.js";
 import { Repositories } from "./storage/repositories.js";
 import { ProjectResolver, readProjectFile } from "./services/projectResolver.js";
@@ -304,6 +306,41 @@ program
     console.log(`已更新：${r.path}（勾选/取消 ${r.updated} 项，追加 ${r.appended} 项，共 ${r.items.length} 项）`);
   });
 
+program.command("next")
+  .description("只读查看当前会话的行动清单、依赖链和计划路径交叠")
+  .option("--root <path>").option("--session <id>", "按实际持锁者识别自己的工作")
+  .option("--key <key>", "仅查看一个功能，显示取锁复核所需的 revision")
+  .option("--path <file>", "预查项目相对路径，可重复", collect, [])
+  .option("--json")
+  .action(opts => {
+    if (opts.root !== undefined && !opts.root.trim()) throw new Error("请提供有效的项目路径");
+    const view = readLocal(r => new Collaboration(r, new ProjectResolver(r).lookup(opts.root))
+      .nextActions({ session: opts.session, key: opts.key, paths: opts.path }));
+    if (opts.json) return void console.log(JSON.stringify(view));
+    console.log(`${view.project} · ${view.session ?? "旁观"} · ${view.items.length} 项（只读）`);
+    if (view.warning) console.log(view.warning);
+    const reasons = { missing: "缺少登记", unfinished: "未完成", cycle: "循环依赖", limit: "达到追溯上限" };
+    for (const f of view.items) {
+      const label = actionLabels[f.action];
+      const title = f.title && f.title !== f.key ? ` ${f.title}` : "";
+      const holder = f.holder && f.action !== "continue" ? `${f.holder} 持锁${f.stale ? "（已超时）" : ""}` : "";
+      console.log([`[${label}] ${f.key}${title}`, f.status !== label && f.status, holder, f.next].filter(Boolean).join(" · "));
+      for (const t of f.trace.paths) console.log(`  ${t.path.join(" → ")}（${t.status ?? reasons[t.kind]}）`);
+      if (f.trace.omitted) console.log(`  另有 ${f.trace.omitted} 条已识别路径未显示`);
+      if (f.waitingOnMe.length) console.log("  等待本功能", f.waitingOnMe.join("、"));
+      if (opts.key) {
+        console.log("  登记分支", f.branch || "无", "· 任务类型", f.taskType || "未登记", "· 依赖", f.dependsOn.join("、") || "无");
+        console.log("  revision", f.revision);
+      }
+    }
+    if (view.scope) {
+      console.log("计划路径", view.scope.paths.join("、"), "（仅比较持锁声明，仍需人工核对）");
+      for (const c of view.scope.conflicts) console.log(`  交叠 ${c.path} ↔ ${c.key} / ${c.session} / ${c.other}`);
+      for (const u of view.scope.unknown) console.log(`  ${u.key} / ${u.session} 范围未知`);
+      if (!view.scope.conflicts.length) console.log("  已声明范围内未发现交叠");
+    }
+  });
+
 program.command("collaboration")
   .description("只读查看本项目的主锁、依赖、范围交集与质量证据")
   .option("--root <path>").option("--json")
@@ -334,7 +371,7 @@ program.command("declare-scope")
 
 program
   .command("status")
-  .description("查看全部已登记项目与功能状态（僵尸锁以 ⚠ 标注）")
+  .description("查看全部已登记项目的功能状态、登记分支、当前持锁者和依赖（僵尸锁以 ⚠ 标注）")
   .action(() => readLocal(repos => {
     for (const project of repos.listProjects()) {
       let staleLockHours;
@@ -345,7 +382,9 @@ program
       if (features.length === 0) console.log("  （无功能档案）");
       for (const f of features) {
         const stale = f.lock?.stale ? ` ⚠锁疑似僵尸（${f.lock.sessionId} 已持有 ${formatHeldAge(f.lock.heldMs)}，确认失联后 lock release --force）` : "";
-        console.log(`  - ${f.key} [${f.status}] 主Session=${f.mainSession || "无"} 未勾验收项=${f.openChecklistItems.length}${stale}`);
+        console.log(`  - ${f.key} [${f.status}] 登记分支=${f.branch || "无"} 持锁者=${f.lock?.sessionId ?? "无"}${stale}` +
+          ` 登记主Session=${f.mainSession || "无"} 依赖=${f.dependsOn.join("、") || "无"} 等待=${f.blockedBy.join("、") || "无"}` +
+          ` 未勾验收项=${f.openChecklistItems.length}`);
       }
     }
   }));
@@ -431,7 +470,7 @@ program
   .argument("<action>", "acquire 或 release")
   .requiredOption("--key <key>")
   .requiredOption("--session <id>")
-  .option("--revision <id>", "按协作快照复核后释放")
+  .option("--revision <id>", "按 next 或 collaboration 中对应功能的最新快照复核后取锁或释放")
   .option("--force", "持有者失联时强制释放")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((action, opts) => {
@@ -440,14 +479,14 @@ program
       console.error(`错误：未知动作 "${action}"，仅支持 acquire / release`);
       process.exit(1);
     }
-    const { project } = new ProjectResolver(repos).resolve(opts.root);
-    const svc = new FeatureService(repos, project);
-    checkSession(opts.key, opts.session);
     if (action === "acquire") {
-      const r = svc.acquireLock(opts.key, opts.session);
+      const r = acquireProjectLock(repos, opts.root, opts.key, opts.session, opts.revision);
       console.log(JSON.stringify(r));
       process.exit(r.acquired ? 0 : 1);
     }
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const svc = new FeatureService(repos, project);
+    checkSession(opts.key, opts.session);
     if (opts.revision !== undefined) {
       const released = new Collaboration(repos, project).release(opts.key, opts.session, opts.revision);
       console.log(JSON.stringify({ released, forced: false }));

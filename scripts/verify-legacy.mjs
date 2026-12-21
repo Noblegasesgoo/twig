@@ -1,6 +1,6 @@
 // 在完整克隆运行 node scripts/verify-legacy.mjs。历史源码和新旧库只使用临时目录。
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
@@ -11,7 +11,16 @@ const releases = [
   ["6099a4a71d6b533a886b2ad8b95a8c6fdd6220ad", 7, "twig"],
   ["c4c7847fce71755371c1d591fb9146ee6602084f", 7, "project"],
   ["9ed29eeaae39753f3321cd9b7e9840dc2eef07fe", 8, "project"],
+  ["52744f691b425a140ce86da216d9a71f6b43f26c", 8, "twig"],
 ];
+
+// 包括项目配置、档案、SQLite 主文件及可能存在的 WAL/SHM。
+function snapshot(path) {
+  return readdirSync(path, { recursive: true }).sort().map(name => {
+    const file = join(path, name);
+    return [name, statSync(file).isDirectory() ? null : readFileSync(file)];
+  });
+}
 
 for (const [commit, schema, location] of releases) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "twig-upgrade-")));
@@ -22,7 +31,7 @@ for (const [commit, schema, location] of releases) {
     execFileSync("tar", ["-x", "-C", old], { input });
     symlinkSync(resolve("node_modules"), join(old, "node_modules"), "dir");
     const version = JSON.parse(readFileSync(join(old, "package.json"))).version;
-    const hasBackup = version === "0.9.7" || version === "1.0.0";
+    const hasBackup = ["0.9.7", "1.0.0", "1.0.1"].includes(version);
     const scope = "src/private-v100-scope";
     let root = join(dir, "repo"), home = join(dir, "home");
     const call = (source, args, code = 0) => {
@@ -55,6 +64,13 @@ for (const [commit, schema, location] of releases) {
     if (schema === 8) assert.deepEqual(view.features[0].paths, [scope]);
     assert.equal(view.features[0].lock.sessionId, "A");
     assert.equal(view.quality.ok, true);
+    const files = [snapshot(root), snapshot(home)];
+    const { items } = JSON.parse(current("next", "--json"));
+    assert.deepEqual(items.map(item => item.key), ["api"]);
+    assert.match(items[0].action, /\S/);
+    assert.match(items[0].revision, /\S/);
+    assert.equal(items[0].revision, view.features[0].revision);
+    assert.deepEqual([snapshot(root), snapshot(home)], files);
     const resume = () => JSON.parse(current("resume", "--key", "api", "--json"));
     assert.equal(resume().last?.note.progress, schema >= 7 ? "历史交接" : undefined);
     assert.match(current("decisions", "--key", "api"), /手改正文/);
@@ -66,7 +82,7 @@ for (const [commit, schema, location] of releases) {
       if (schema === 8) {
         const raw = readFileSync(pack, "utf8");
         const { manifest } = JSON.parse(raw);
-        assert.equal(manifest.version, "1.0.0");
+        assert.equal(manifest.version, version);
         assert.equal(manifest.schema, 8);
         // 保留交接时的锁快照，排除当前声明的工作范围。
         assert.equal(JSON.parse(manifest.records.handoffs[0].facts).feature.lock.sessionId, "A");

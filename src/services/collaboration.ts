@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
-import { checkSession, resolveStaleLockHours, type Project } from "../domain/types.js";
+import { assertFeatureKey, assertSessionId, checkSession, resolveStaleLockHours, type NextAction, type Project } from "../domain/types.js";
 import { Repositories } from "../storage/repositories.js";
 import { schemaVersion, withSnapshot } from "../storage/db.js";
+import { ArchiveService } from "./archiveService.js";
 import { BranchService } from "./branchService.js";
+import { dependencyTrace } from "./dependencyTrace.js";
 import { FeatureService } from "./featureService.js";
+import { actionLabels, recommend } from "./nextActions.js";
 import { readProjectFile } from "./projectResolver.js";
 import { QualityService } from "./qualityService.js";
 
@@ -38,6 +41,13 @@ function overlaps(a: string, b: string) {
   return left === right || left.startsWith(right + "/") || right.startsWith(left + "/");
 }
 
+function compareScope(paths: string[], peers: ReturnType<Repositories["scopedLocks"]>) {
+  const unknown = peers.filter(l => !l.paths.length).map(({ key, session }) => ({ key, session }));
+  const conflicts = peers.flatMap(l => paths.flatMap(path =>
+    l.paths.filter(other => overlaps(path, other)).map(other => ({ path, other, key: l.key, session: l.session }))));
+  return { paths, conflicts, unknown };
+}
+
 function digest(data: unknown) {
   return createHash("sha256").update(JSON.stringify(data)).digest("hex");
 }
@@ -48,8 +58,9 @@ export class Collaboration {
   private revision(key: string, lock: ReturnType<Repositories["scopedLocks"]>[number] | undefined, blockedBy?: string[]) {
     const id = this.project.id;
     const feature = this.repos.getFeature(id, key);
-    return digest([this.project, key, lock, feature, feature?.dependsOn.map(d => this.repos.getFeature(id, d)?.status),
-      blockedBy ?? new BranchService(this.repos, this.project).blockedBy(key, feature?.dependsOn ?? []), this.repos.latestSession(id, key)?.id]);
+    const registration = feature ?? new ArchiveService(this.project).indexRow(key);
+    return digest([this.project, key, lock, registration, feature?.dependsOn.map(d => this.repos.getFeature(id, d)?.status),
+      blockedBy ?? new BranchService(this.repos, this.project).blockedBy(key, feature?.dependsOn ?? []), this.repos.latestSessionId(id, key)]);
   }
 
   verify(key: string, session: string, revision: string, requireHolder = true) {
@@ -96,29 +107,65 @@ export class Collaboration {
     });
   }
 
-  overview() {
+  private snapshot() {
     const p = this.project;
     const file = readProjectFile(p);
     const staleLockHours = resolveStaleLockHours(file.staleLockHours);
     const locks = this.repos.scopedLocks(p.id);
+    const byKey = new Map(locks.map(l => [l.key, l]));
+    const rows = this.repos.listFeatures(p.id);
+    const trace = dependencyTrace(rows);
+    const service = new FeatureService(this.repos, p, staleLockHours);
+    const states = service.listSummaries(rows);
+    const waiting = new Map<string, string[]>();
+    for (const f of states) {
+      for (const dep of new Set(f.blockedBy)) {
+        if (!waiting.has(dep)) waiting.set(dep, []);
+        waiting.get(dep)!.push(f.key);
+      }
+    }
+    const details = (f: typeof states[number], session?: string) => ({
+      ...recommend(f, session), waitingOnMe: waiting.get(f.key) ?? [], trace: trace(f.key, f.blockedBy),
+      revision: this.revision(f.key, byKey.get(f.key), f.blockedBy),
+    });
+    const warning = file.name !== p.name || file.archiveRoot !== p.archiveRoot || file.specFile !== p.specFile ||
+      file.archiveLocation !== p.archiveLocation ? "配置与登记不同，按登记读取。请先运行 twig doctor 核对后再初始化" : undefined;
+    return { service, locks, byKey, states, details, staleLockHours, warning };
+  }
+
+  nextActions(opts: { session?: string; key?: string; paths?: unknown } = {}) {
+    const { key, session } = opts;
+    if (session !== undefined) assertSessionId(session);
+    if (key !== undefined) assertFeatureKey(key);
+    const paths = opts.paths === undefined ? [] : normalizeScope(opts.paths);
+    const { states, details, locks, warning } = this.snapshot();
+    const selected = key === undefined ? states : states.filter(f => f.key === key);
+    if (key !== undefined && !selected.length) throw new Error(`找不到功能 ${key}，请核对项目和功能 key`);
+
+    // 只投影行动所需的字段，避免向 Agent 发送交接正文、清单内容和锁内部标识。
+    const order = Object.keys(actionLabels) as NextAction[];
+    const counts = Object.fromEntries(order.map(action => [action, 0])) as Record<NextAction, number>;
+    const items = selected.map(f => {
+      const info = details(f, session);
+      counts[info.action]++;
+      return { key: f.key, title: f.title, status: f.status, branch: f.branch, onDisk: f.onDisk,
+        holder: f.lock?.sessionId ?? null, stale: f.lock?.stale ?? false, blockedBy: f.blockedBy,
+        taskType: f.taskType, dependsOn: f.dependsOn, ...info };
+    }).sort((a, b) => order.indexOf(a.action) - order.indexOf(b.action));
+    // 只有目标功能且会话匹配时才排除自身。即使是同一会话，其他功能的声明仍需考虑。
+    const scope = paths.length ? compareScope(paths, locks.filter(l => l.key !== key || l.session !== session)) : undefined;
+    return { project: this.project.name, session: session ?? null, warning, counts, items, scope };
+  }
+
+  overview() {
+    const p = this.project;
+    const { service, states, details, byKey, locks, staleLockHours, warning } = this.snapshot();
     const quality = new QualityService(this.repos, p);
     const latest = quality.latestRun();
-    const features = new FeatureService(this.repos, p, staleLockHours).listFeatures().map(f => {
-      const mine = locks.find(l => l.key === f.key);
-      const paths = mine?.paths ?? [];
-      const peers = locks.filter(l => l.key !== f.key);
-      const unknown = peers.filter(l => !l.paths.length).map(({ key, session }) => ({ key, session }));
-      const conflicts = peers.flatMap(l => paths.flatMap(path =>
-        l.paths.filter(other => overlaps(path, other)).map(other => ({ path, other, key: l.key, session: l.session }))));
-      const next = f.blockedBy.length ? `等待 ${f.blockedBy.join("、")} 完成后重新开工`
-        : f.lock ? (f.lock.stale ? "已超时，请联系持锁者，禁止自动接管" : "旁观者只读接续，等待持锁者交接并显式释放")
-        : f.status === "排队中" ? "依赖已就绪，请重新开工"
-        : f.status === "已完成" ? "已完成，可查阅交接和决策" : "先只读接续并核对变化，再显式取锁";
-      return { ...f, paths, unknown, conflicts, next, revision: this.revision(f.key, mine, f.blockedBy) };
-    });
+    const features = states.map(f => ({ ...service.withDetails(f), ...details(f),
+      ...compareScope(byKey.get(f.key)?.paths ?? [], locks.filter(l => l.key !== f.key)) }));
     return { name: p.name, rootPath: p.rootPath, archiveRoot: p.archiveRoot, archiveLocation: p.archiveLocation,
       staleLockHours, features, quality: latest && { ok: latest.ok, at: latest.createdAt, evidence: quality.evidence(latest.summary) },
-      warning: file.name !== p.name || file.archiveRoot !== p.archiveRoot || file.specFile !== p.specFile ||
-        file.archiveLocation !== p.archiveLocation ? "配置与登记不同，按登记读取。请先运行 twig doctor 核对后再初始化" : undefined };
+      warning };
   }
 }

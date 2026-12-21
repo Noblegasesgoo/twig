@@ -2,7 +2,7 @@ import { readText } from "./dataPaths.js";
 import { maxDecision } from "./decisionService.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Project } from "../domain/types.js";
+import type { Feature, Project } from "../domain/types.js";
 import { assertFeatureStatus, FEATURE_STATUSES, resolveStaleLockHours, SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
@@ -75,16 +75,22 @@ export class FeatureService {
   }
 
   listFeatures() {
+    return this.listSummaries().map(state => this.withDetails(state));
+  }
+
+  /** 列队时只读状态，不加载会话、决策或验收清单正文。每个项目只扫描一次功能目录。 */
+  listSummaries(rows = this.repos.listFeatures(this.project.id)) {
     const archive = new ArchiveService(this.project);
-    const rows = this.repos.listFeatures(this.project.id);
+    const onDisk = new Set(archive.listFeatureKeysOnDisk());
+    const locks = new Map(this.repos.listLocks(this.project.id).map(l => [l.featureKey, l]));
     const features = new Map(rows.map(f => [f.key, f]));
     const unready = unreadyDependencies(rows.flatMap(f => f.dependsOn), key => features.get(key));
     const keys = [
-      ...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex(), ...features.keys(), ...this.repos.listLocks(this.project.id).map(l => l.featureKey)]),
+      ...new Set([...onDisk, ...archive.listFeatureKeysInIndex(), ...features.keys(), ...locks.keys()]),
     ]
       .filter((key) => key !== SPEC_UPGRADE_FEATURE_KEY) // 保留 key：规范升级决策记录载体，不是真实功能
       .sort();
-    return keys.map((key) => this.getState(key, unready));
+    return keys.map(key => this.summary(key, features.get(key), onDisk.has(key), locks.get(key), archive, unready));
   }
 
   getState(key: string, unready?: ReadonlySet<string>) {
@@ -92,13 +98,19 @@ export class FeatureService {
     const meta = this.repos.getFeature(this.project.id, key);
     const onDisk = archive.listFeatureKeysOnDisk().includes(key);
     const lock = this.repos.getLock(this.project.id, key);
+    return this.withDetails(this.summary(key, meta, onDisk, lock, archive, unready));
+  }
+
+  private summary(key: string, meta: Feature | undefined, onDisk: boolean, lock: ReturnType<Repositories["getLock"]>,
+    archive: ArchiveService, unready?: ReadonlySet<string>) {
     const blockedBy = new BranchService(this.repos, this.project).blockedBy(key, meta?.dependsOn ?? [], unready);
-    const indexStatus = archive.indexStatus(key);
+    const fallback = meta ? undefined : archive.indexRow(key);
+    const heldMs = lock ? lockHeldMs(lock.acquiredAt) : 0;
     const status =
-      blockedBy.length > 0 ? "排队中" : (meta?.status ?? indexStatus ?? (onDisk ? "待澄清" : "未建档"));
+      blockedBy.length > 0 ? "排队中" : (meta?.status ?? fallback?.status ?? (onDisk ? "待澄清" : "未建档"));
     return {
       key,
-      title: meta?.title ?? "",
+      title: meta?.title ?? fallback?.title ?? "",
       status,
       taskType: meta?.taskType ?? "",
       branch: meta?.branch ?? "",
@@ -110,15 +122,23 @@ export class FeatureService {
         ? {
             sessionId: lock.sessionId,
             acquiredAt: lock.acquiredAt,
-            heldMs: lockHeldMs(lock.acquiredAt),
-            stale: lockHeldMs(lock.acquiredAt) / 3_600_000 > this.staleLockHours,
+            heldMs,
+            stale: heldMs / 3_600_000 > this.staleLockHours,
           }
         : null,
+      updatedAt: meta?.updatedAt ?? null,
+    };
+  }
+
+  withDetails(state: ReturnType<FeatureService["listSummaries"]>[number]) {
+    const { key, onDisk } = state;
+    const archive = new ArchiveService(this.project);
+    return {
+      ...state,
       sixFiles: onDisk ? archive.sixFileStatus(key) : null,
       openChecklistItems: onDisk ? archive.checklistUnchecked(key) : [],
       latestSession: this.repos.latestSession(this.project.id, key) ?? null,
       decisionCount: this.repos.listDecisions(this.project.id, key).length,
-      updatedAt: meta?.updatedAt ?? null,
     };
   }
 
