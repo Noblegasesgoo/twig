@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, openSync, readSync, readlinkSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import type { DirtyFile, GitSnapshot, Project } from "../domain/types.js";
 import { twigHomePath } from "../storage/db.js";
 
@@ -24,6 +24,20 @@ function include(project: Project, name: string) {
   if (home.startsWith(project.rootPath + sep) && path.startsWith(home + sep)) return false;
   const features = resolve(project.rootPath, project.archiveRoot, "features");
   return project.archiveLocation !== "project" || !path.startsWith(features + sep) || !path.endsWith(sep + "会话记录.md");
+}
+
+// 提交与净变化使用相同的项目范围。档案目录名中的通配符按字面量处理。
+function historyPaths(project: Project) {
+  const paths = ["--", "."];
+  const root = project.rootPath;
+  const local = (path: string) => relative(root, path).split(sep).join("/");
+  const home = resolve(twigHomePath());
+  if (home.startsWith(root + sep)) paths.push(":(exclude,literal)" + local(home));
+  if (project.archiveLocation === "project") {
+    const features = local(resolve(root, project.archiveRoot, "features")).replace(/[\\*?[]/g, "\\$&");
+    paths.push(":(exclude,glob)" + features + "/**/会话记录.md");
+  }
+  return paths;
 }
 
 function fingerprint(path: string, metadata: string) {
@@ -100,11 +114,12 @@ export function compareGit(project: Project, before: GitSnapshot, now: GitSnapsh
     try {
       git(project, "merge-base", "--is-ancestor", before.head, now.head);
       const range = before.head + ".." + now.head;
-      const count = Number(git(project, "rev-list", "--count", range));
-      const items = git(project, "rev-list", "-12", range).trim().split("\n");
+      const paths = historyPaths(project);
+      const count = Number(git(project, "rev-list", "--count", range, ...paths));
+      const items = git(project, "rev-list", "-12", range, ...paths).split("\n").filter(Boolean);
       commits = { items, omitted: count - items.length };
       const fields = git(project, "diff", "--no-ext-diff", "--no-textconv", "--relative", "--no-renames",
-        "--name-status", "-z", before.head, now.head, "--", ".").split("\0");
+        "--name-status", "-z", before.head, now.head, ...paths).split("\0");
       for (let i = 0; i + 1 < fields.length; i += 2) {
         if (include(project, fields[i + 1])) committed.push({ path: fields[i + 1], status: fields[i] });
       }

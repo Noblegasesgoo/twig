@@ -7,6 +7,15 @@ export function pathKey(path: string) {
   return path.normalize("NFC").toLowerCase();
 }
 
+/** 仅对大小写或 Unicode 等价的拼写核对文件身份，避免合并区分大小写卷上的独立文件。 */
+export function sameFilePath(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (pathKey(a) !== pathKey(b)) return false;
+  const left = lstatSync(a, { bigint: true, throwIfNoEntry: false });
+  const right = lstatSync(b, { bigint: true, throwIfNoEntry: false });
+  return !!left?.isFile() && !!right?.isFile() && left.dev === right.dev && left.ino === right.ino;
+}
+
 export function relativeName(name: string) {
   const parts = name.split("/");
   if (parts.length > 64 || parts.some(p => !p || /[\\:\x00-\x1f]|[. ]$/.test(p) ||
@@ -14,6 +23,14 @@ export function relativeName(name: string) {
     throw new Error(`非法档案路径：${name}`);
   }
   return name;
+}
+
+/** 仅归一化项目配置的相对路径写法。保留 .. 交给严格校验，包内路径不允许别名。 */
+export function configuredPath(name: string, field: "archiveRoot" | "specFile") {
+  if (typeof name !== "string" || name.startsWith("/") || (field === "specFile" && !name.endsWith(".md"))) {
+    throw new Error(`非法档案路径：${name}`);
+  }
+  return relativeName(name.split("/").filter(part => part && part !== ".").join("/"));
 }
 
 /** 拒绝每一级链接（包括悬空链接）。macOS 的系统临时目录别名先归一化。 */

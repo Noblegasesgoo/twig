@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
 import { BranchService, featureBranchName } from "../src/services/branchService.js";
+import { Collaboration } from "../src/services/collaboration.js";
 import { FeatureService } from "../src/services/featureService.js";
 import { FEATURE_STATUSES, TASK_TYPES } from "../src/domain/types.js";
 
@@ -169,6 +170,49 @@ describe("BranchService 新需求临时分支规则", () => {
     const a = new FeatureService(repos, project()).getState("feat-a");
     expect(a.branch).toBe(`${devBranch()}-feat-a`);
     expect(a.lock?.sessionId).toBe("S-1");
+  });
+
+  it("上游重开时按直接依赖的实际排队状态阻止开工和新锁，已有锁可重入", () => {
+    const p = project();
+    const branch = new BranchService(repos, p);
+    const features = new FeatureService(repos, p);
+    const collab = new Collaboration(repos, p);
+    features.updateStatus("a", "已完成");
+    repos.upsertFeature(p.id, "b", { status: "已完成", dependsOn: ["a"] });
+    branch.startFeature("c", "延续", "owner", undefined, ["b"]);
+    const old = collab.overview().features.find(f => f.key === "c")!;
+    const lock = repos.getLock(p.id, "c");
+    features.updateStatus("a", "开发中");
+    expect(features.getState("b").status).toBe("排队中");
+    expect(features.getState("c")).toMatchObject({ status: "排队中", blockedBy: ["b"] });
+    expect(collab.overview().features.find(f => f.key === "c")?.blockedBy).toEqual(["b"]);
+    expect(() => collab.release("c", "owner", old.revision)).toThrow(/变化/);
+    expect(features.acquireLock("c", "owner").acquired).toBe(true);
+    expect(repos.getLock(p.id, "c")).toEqual(lock);
+    features.releaseLock("c", "owner");
+    expect(() => features.acquireLock("c", "new")).toThrow(/重新开工/);
+    const before = currentBranch();
+    expect(branch.startFeature("c", "新需求", "new")).toMatchObject({ queued: true, blockers: ["b"] });
+    expect(currentBranch()).toBe(before);
+    expect(repos.getLock(p.id, "c")).toBeUndefined();
+    features.updateStatus("a", "已完成");
+    expect(features.getState("c")).toMatchObject({ status: "排队中", blockedBy: [] });
+    expect(() => features.acquireLock("c", "new")).toThrow(/重新开工/);
+    expect(branch.startFeature("c", "延续", "new").queued).toBe(false);
+    expect(features.getState("c")).toMatchObject({ status: "开发中", dependsOn: ["b"] });
+  });
+
+  it("已完成的依赖环可终止遍历，环外未登记依赖照常阻塞，自依赖仍忽略", () => {
+    const p = project();
+    const branch = new BranchService(repos, p);
+    repos.upsertFeature(p.id, "a", { status: "已完成", dependsOn: ["b", "missing"] });
+    repos.upsertFeature(p.id, "b", { status: "已完成", dependsOn: ["a"] });
+    const result = branch.startFeature("c", "延续", "owner", undefined, ["a", "b", "c"]);
+    expect(result.blockers).toEqual(["a", "b"]);
+    expect(branch.blockedBy("c")).toEqual(["a", "b"]);
+    repos.upsertFeature(p.id, "missing", { status: "已完成" });
+    expect(branch.blockedBy("c")).toEqual([]);
+    expect(branch.startFeature("c", "延续", "owner").queued).toBe(false);
   });
 
   it("startFeature 全程不产生 commit（提交权归开发者）", () => {

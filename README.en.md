@@ -121,7 +121,8 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 ### Local collaboration
 
 - Like the dashboard, `twig lock acquire` and MCP `acquire_lock` block new locks on features with unmet dependencies or a queued status. When restarting work, omitting `--depends-on` or MCP’s `depends_on` preserves unmet dependencies. Once dependencies are ready, rerun `twig start-feature` or MCP `start_feature` only for features that are still queued.
-- The macOS app can reuse a local `twig web` server or start its own. After closing the window, click the Dock icon or launch the app again to reopen the dashboard on the same server. Quitting stops only the server the app started.
+- Checks follow the full dependency chain. If a frontend depends on an API that depends on a data model, reopening the model puts the API back in the queue and blocks new frontend locks. Existing locks stay in place.
+- The macOS app can reuse a local `twig web` server or start its own. It reports a port conflict if another app occupies port 8577. After closing the window, click the Dock icon or launch the app again to reopen the dashboard on the same server. Quitting stops only the server the app started.
 
 Choose a registered project on the desktop or run `twig init` in the repository and refresh. Run the read-only diagnostic and select a feature to review its owner, dependencies, acceptance items, quality evidence and decision sources. Preview spec upgrades before applying them. Project commands, backups and restores use the CLI.
 
@@ -192,6 +193,8 @@ twig upgrade-spec --all --plan <token>    # keep the same options and recheck be
 ```
 
 Previews support `--root`, `--to` and `--force` and show target versions, changes, overwrites, conflicts and reasons for skipping projects. For MCP `upgrade_spec`, pass `dry_run: true`, then replace it with the returned `plan` to apply. Projects with changed inputs are skipped. Preview them again. If registration or archive migration is pending, inspect with `twig doctor` first. Plain `twig upgrade-spec` still upgrades from current inputs. Using `--force` can overwrite local edits or restore a deleted spec. Resolve outstanding conflicts manually first.
+
+`twig get-spec` and MCP `get_spec` read the on-disk spec when available. Unresolved conflict markers block `twig check`, handoff and CI. After resolving them, run `twig sync` to refresh the baseline. If the archive lives in the repository, explicitly stage the changes. The upgrade log at `features/规范升级/决策记录.md` needs no feature files or index entry.
 
 <a name="development"></a>
 ## 🛠️ Development

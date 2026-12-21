@@ -1,6 +1,6 @@
 import { fetchOverview, inspect, operate, runHandoff, runSync, startFeature } from "./api.js";
 import { loadHistory, runUpgradeSpecAction } from "./board.js";
-import { bindFilesView, initFilesView, saveFile } from "./files.js";
+import { bindFilesView, initFilesView, saveFile, selectedFileProject } from "./files.js";
 import { initTheme } from "./theme.js";
 import { cssId, esc, formatAge, icon, STATUS_ORDER, TASK_TYPES, statusCell } from "./ui.js";
 
@@ -9,14 +9,17 @@ const main = $("main"), dialog = $("dialog"), notice = $("notice");
 const button = (action, label, primary = false) =>
   `<button type="button" class="btn${primary ? " primary" : ""}" data-action="${action}">${label}</button>`;
 const options = (list, current) => list.map(x =>
-  `<option${x === current ? " selected" : ""}>${esc(x)}</option>`).join("");
+  `<option value="${esc(x)}"${x === current ? " selected" : ""}>${esc(x)}</option>`).join("");
 const lines = list => list.map(esc).join("<br>");
 let projects = [], project, feature, request = 0, saving = false;
+// 概览返回前，已选项目可能与上一次渲染的 project 不同。
+let boardName, currentView;
 const guide = `<h2>接入本地项目</h2><p>在目标仓库根目录执行 <code>twig init</code>，再刷新看板。
 档案默认随项目保存。需要本机集中管理时，首次接入使用 <code>twig init --archive-location twig</code>。</p>
 <p>Agent 和桌面须使用同一用户与 TWIG_HOME。执行 <code>twig doctor</code> 核对登记和路径。</p>`;
 
-async function load(name = project?.name, key = feature?.key, message = "") {
+async function load(name = boardName, key = name === project?.name ? feature?.key : undefined, message = "") {
+  boardName = name;
   const token = ++request;
   // 从档案视图切换到另一项目时，不能在请求期间显示旧项目详情。
   if (name !== project?.name) main.textContent = "正在切换项目…";
@@ -44,6 +47,7 @@ async function load(name = project?.name, key = feature?.key, message = "") {
 }
 
 function choose(p, key) {
+  boardName = p?.name;
   project = p;
   feature = undefined;
   notice.textContent = "";
@@ -294,7 +298,9 @@ twig restore --input /安全目录/新备份.json --root /目标项目 --dry-run
 }
 
 function switchView(view) {
-  const returning = location.hash === "#files";
+  if (currentView === view) return;
+  const returning = currentView === "files";
+  currentView = view;
   const files = view === "files";
   for (const id of ["board","files"]) {
     $("tab-"+id).classList.toggle("active",id===view);
@@ -308,8 +314,8 @@ function switchView(view) {
     main.inert = false;
     main.removeAttribute("aria-busy");
     notice.textContent = "";
-    initFilesView(project?.name).catch(e => $("file-tree").textContent = e.message);
-  } else load(returning ? $("file-project").value || project?.name : project?.name);
+    initFilesView(boardName);
+  } else load(returning ? selectedFileProject() ?? boardName : boardName);
 }
 initTheme();
 bindFilesView();
@@ -318,7 +324,7 @@ $("editor-save").onclick = saveFile;
 $("tab-board").onclick = () => switchView("board");
 $("tab-files").onclick = () => switchView("files");
 document.querySelector('[data-role="refresh"]').onclick = () => {
-  if (location.hash === "#files") initFilesView().catch(e => notice.textContent=e.message);
+  if (currentView === "files") initFilesView();
   else load();
 };
 main.onchange = e => {

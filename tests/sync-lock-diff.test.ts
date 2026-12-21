@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
 import { SyncService } from "../src/services/syncService.js";
+import { backup, collectFiles } from "../src/services/backupService.js";
+import { ArchiveService } from "../src/services/archiveService.js";
 import { FeatureService, lockHeldMs } from "../src/services/featureService.js";
 import { HandoffService } from "../src/services/handoffService.js";
 import { SpecService, diffLines } from "../src/services/specService.js";
@@ -32,6 +34,63 @@ function project() {
 }
 
 describe("SyncService 漂移检测", () => {
+  it.each([["Guide.md", "guide.md"], ["Cafe\u0301.md", "Café.md"]])(
+    "同步与备份按实际文件区分规范别名 %s 和 %s，优先配置拼写", (disk, configured) => {
+      const p = repos.upsertProject("demo", root, "notes", "notes/" + configured);
+      const spec = join(root, p.specFile);
+      mkdirSync(join(root, "notes"));
+      writeFileSync(join(root, "notes", disk), "原文");
+      // 不依赖平台名称：在大小写或规范化敏感的卷上，创建两个独立文件。
+      const alias = existsSync(spec);
+      if (!alias) writeFileSync(spec, "独立规范", { flag: "wx" });
+      const sync = new SyncService(repos, p);
+      expect.soft(sync.scan().scanned).toBe(alias ? 1 : 2);
+      expect.soft(repos.getFileHash(p.id, p.specFile)).toBeTruthy();
+      expect.soft(Boolean(repos.getFileHash(p.id, "notes/" + disk))).toBe(!alias);
+      expect.soft(collectFiles(p)).toEqual(alias ? [{ path: p.specFile, content: "原文" }] : [
+        { path: "notes/" + disk, content: "原文" }, { path: p.specFile, content: "独立规范" },
+      ]);
+      writeFileSync(spec, "规范变更");
+      expect.soft(sync.findDrift()).toEqual([p.specFile]);
+      if (alias) expect(backup(root, undefined, repos).files).toBe(1);
+      else expect(() => backup(root, undefined, repos)).toThrow("重复路径");
+    },
+  );
+
+  it("独立规范的外部编辑可检测、同步，读取实际内容且不改写模板历史", () => {
+    const p = repos.upsertProject("demo", root, "doc/development", "./guide.md");
+    const spec = new SpecService(repos);
+    spec.seedFor(p);
+    const version = repos.latestSpec(p.id)!;
+    const path = join(root, "guide.md");
+    writeFileSync(path, version.content);
+    const sync = new SyncService(repos, p);
+    sync.scan();
+    const local = version.content + "\n本地约定\n";
+    writeFileSync(path, local);
+    expect(sync.findDrift()).toEqual(["guide.md"]);
+    expect(sync.scan()).toEqual({ scanned: 2, changed: 1, unchanged: 1 });
+    expect(sync.findDrift()).toEqual([]);
+    expect(spec.getSpec(p).content).toBe(local);
+    expect(repos.latestSpec(p.id)).toEqual(version);
+  });
+
+  it("档案列表与同步跳过链接目录、链接文件及失效链接，不误建基线", () => {
+    const p = project();
+    const dir = join(root, p.archiveRoot);
+    const elsewhere = join(root, "external");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, "other.md"), "other");
+    symlinkSync(elsewhere, join(dir, "linked"), "dir");
+    symlinkSync(join(elsewhere, "other.md"), join(dir, "alias.md"));
+    symlinkSync(join(root, "missing"), join(dir, "gone.md"));
+    expect(new ArchiveService(p).listArchiveFiles()).toEqual([p.specFile]);
+    const sync = new SyncService(repos, p);
+    expect(sync.scan()).toEqual({ scanned: 1, changed: 1, unchanged: 0 });
+    expect(sync.findDrift()).toEqual([]);
+    expect(repos.getFileHash(p.id, join(p.archiveRoot, "alias.md"))).toBeUndefined();
+  });
+
   it("写入穿透的文件不漂移；外部修改漂移；sync 后恢复基线", () => {
     const features = new FeatureService(repos, project());
     const { path } = features.appendSession("feat-a", "会话一", "内容", "2026-12-08T10:00:00+08:00", null);
