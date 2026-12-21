@@ -34,10 +34,10 @@ Desktop app (non-developers / no Node needed — the CLI is built into the `.app
 
 | Architecture | Download |
 | --- | --- |
-| Apple Silicon (M-series) | [twig-1.0.1-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.1/twig-1.0.1-arm64-mac.zip) |
-| Intel | [twig-1.0.1-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.1/twig-1.0.1-x64-mac.zip) |
+| Apple Silicon (M-series) | [twig-1.0.2-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.2/twig-1.0.2-arm64-mac.zip) |
+| Intel | [twig-1.0.2-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.2/twig-1.0.2-x64-mac.zip) |
 
-Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.1), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
+Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.2), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
 
 > 📣 twig was formerly named **devguard**. Old commands / env vars / config files remain compatible during the transition (with deprecation notices); `twig init` migrates `.devguard.json` → `.twig.json` automatically.
 
@@ -118,11 +118,9 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Use `twig backup` and `twig restore --dry-run` with the same version for one project |
 
-### Taking over existing work (v1.0.2 development build, unreleased)
+### Taking over existing work (v1.0.2)
 
-Session A wants to pick up `api` in a registered project. Check the whole queue, then compare the files you plan to edit. On the v1.0.1 release, use the `collaboration` workflow below.
-
-Try the development build with a separate project copy and `TWIG_HOME`. To migrate a v1.0.1 backup, restore it into an empty directory using v1.0.1 before switching to the development build.
+Session A wants to pick up `api` in a registered project. Check the whole queue, then compare the files you plan to edit.
 
 ```sh
 twig next --session A
@@ -167,7 +165,9 @@ The desktop, CLI and MCP `collaboration` tool share one registered project in on
 
 For handoffs, pass the lock holder’s `--session` and the feature’s latest `--revision` from the collaboration view. Legacy `handoff` calls without a revision can still omit the session ID.
 
-**Upgrade** Stop older clients and back up the project, archives and data directory. Use `collaboration` and `resume` to inspect v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7) without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep old writers disconnected. Backup previews and restores require the exact version that created the backup. Restores refuse overwrites. For a v0.9.7 or v1.0.0 plaintext backup, use that version to restore it in a separate location before upgrading to v1.0.1.
+**Upgrade** Stop older clients and back up the data directory, project and archives separately. v1.0.2 can use a v1.0.0 or v1.0.1 database directly (schema 8). For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
+
+**Restore an older backup** Previews and restores both require the exact version that created the backup. For a v0.9.7, v1.0.0 or v1.0.1 plaintext backup, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading to v1.0.2.
 
 ### Project migration and decision history in v0.9.7
 
