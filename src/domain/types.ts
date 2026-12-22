@@ -369,6 +369,30 @@ export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
   createdAt: string;
 }
 
+/** Reserved record types. Only reviewed knowledge and effective policy reach readers. */
+export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate";
+export type TeamStoredRecord = Omit<TeamRecord, "kind"> & { kind: TeamKind | TeamLibraryKind };
+export interface TeamKnowledge {
+  kind: "stack" | "rule" | "archive" | "api" | "table" | "impact";
+  repo: string;
+  source: string;
+  title: string;
+  summary: string;
+}
+export interface TeamPolicy {
+  revision: number;
+  requireScope: boolean;
+  requireReview: boolean;
+  repositories: string[];
+  standard: string;
+  overrides: { repo: string; standard: string }[];
+}
+export interface TeamKnowledgePage {
+  items: (TeamKnowledge & Pick<TeamRecord, "key" | "revision" | "createdAt">)[];
+  nextOffset: number | null;
+  policy: TeamPolicy;
+}
+
 export interface TeamPage {
   items: TeamRecord[];
   nextOffset: number | null;
@@ -436,11 +460,38 @@ export interface TeamTaskWriteInput {
   expectedRevision: number;
   title?: string;
   dependsOn?: string[];
+  scope?: string[];
   session?: string;
   lease?: string;
   ttlSeconds?: number;
   progress?: string;
   to?: string;
+}
+
+export interface TeamTaskCheckInput {
+  project: string;
+  key: string;
+  scope?: string[];
+}
+
+export interface TeamScopeConflict {
+  key: string;
+  owner: string;
+  expiresAt: string;
+  path: string;
+}
+
+export interface TeamTaskCheck {
+  key: string;
+  revision: number;
+  state: TeamTask["state"];
+  scope: string[];
+  blockedBy: string[];
+  conflicts: TeamScopeConflict[];
+  hasMoreConflicts: boolean;
+  scopeAllowed?: boolean;
+  review?: "pending" | "approved" | "rejected" | "stale";
+  canClaim: boolean;
 }
 
 export interface TeamTaskListInput {
@@ -469,8 +520,10 @@ export interface TeamTask {
   author: string;
   createdAt: string;
   owner?: string;
+  scope?: string[];
   session?: string;
   expiresAt?: string;
+  progressRevision?: number;
   progress?: string;
   to?: string;
 }
@@ -533,7 +586,7 @@ export interface TeamChangesInput {
 export type TeamChange = Pick<TeamRecord, "key" | "author" | "revision" | "createdAt"> & {
   cursor: string;
 } & (
-  | { type: "record"; kind: TeamKind }
+  | { type: "record"; kind: TeamKind | TeamLibraryKind }
   | { type: "memory"; scope: "project" | "feature"; feature?: string; action: "write" | "invalidate"; expiresAt?: string }
   | { type: "task"; action: TeamTaskAction; taskCursor: number; to?: string; unblocked: string[] }
 );
@@ -545,6 +598,7 @@ export interface TeamChanges {
 }
 
 export interface TeamStart extends TeamProject {
+  knowledge: TeamKnowledgePage;
   member: string;
   role: TeamRole;
   asOf: string;
@@ -562,6 +616,7 @@ export interface TeamStart extends TeamProject {
 
 export type TeamAuditAction = "admin.rotate" | "admin.revoke" | "project.add" | "member.add" | "member.rotate"
   | "member.revoke" | "grant" | "ungrant" | "invite.create" | "invite.revoke" | "invite.redeem"
+  | "knowledge.import" | "knowledge.retire" | "policy.update" | "spec.propose" | "spec.approve" | "spec.reject" | "gate.review"
   | "record.publish" | "memory.write" | "memory.invalidate" | `task.${TeamTaskAction}`
   | `${"source" | "secret"}.${"create" | "rotate" | "revoke"}`
   | "source.authorize" | "source.catalog" | "source.read";
@@ -593,7 +648,7 @@ export interface TeamAdminProject extends TeamProject {
 }
 
 export type TeamAdminTask = Pick<TeamTask,
-  "key" | "title" | "revision" | "state" | "owner" | "to" | "blockedBy" | "progress" | "author" | "createdAt">;
+  "key" | "title" | "revision" | "state" | "owner" | "scope" | "expiresAt" | "progressRevision" | "to" | "blockedBy" | "progress" | "author" | "createdAt">;
 
 export interface TeamAdminOverview extends Omit<TeamAccess, "projects"> {
   asOf: string;

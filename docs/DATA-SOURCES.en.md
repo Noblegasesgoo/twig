@@ -2,6 +2,8 @@
 
 [中文](DATA-SOURCES.md) · [README](../README.en.md) · [Stable v1.7.0 deployment](TEAM.en.md#deploy)
 
+> **On the v2 development branch**, read the [migration guide](TEAM-V2.md#部署与迁移) first. Stop the service and back up before upgrading. Team SQLite upgrades to 7 on first open. For existing MySQL or PostgreSQL team databases, run `team db upgrade` from this branch to move from 1 to 2. The stable release instructions below apply to v1.7.0.
+
 Choose the features you need. Each works independently. Both business connections and platform secrets require a master key. Personal workflows still use `~/.twig/twig.db`.
 
 | Goal | Where data lives | Setup |
@@ -100,7 +102,7 @@ Run the following once for a new, empty SQL database only. The equivalent npm co
 node dist/cli.js team db init
 ```
 
-Startup checks for required tables and `team_meta.schema_version=1`. A DBA can instead run the [PostgreSQL schema](../scripts/sql/postgresql-schema.sql) or [MySQL schema](../scripts/sql/mysql-schema.sql) after verifying the database is empty, stopping at the first error. Manual scripts bypass the CLI empty database check. Interrupted MySQL DDL can leave partial tables. Isolate the failed database and investigate before using a fresh one.
+Startup checks the tables and `team_meta.schema_version` (1 for v1.7.0, 2 for v2). Use schema scripts from the exact version you deploy. A DBA can instead run the [PostgreSQL schema](../scripts/sql/postgresql-schema.sql) or [MySQL schema](../scripts/sql/mysql-schema.sql) after verifying the database is empty, stopping at the first error. Manual scripts bypass the CLI empty database check. Interrupted MySQL DDL can leave partial tables. Isolate the failed database and investigate before using a fresh one.
 
 Switch the connection file to runtime credentials and start the server. Check health using the [deployment guide](TEAM.en.md#deploy) and open `http://127.0.0.1:8578/admin` on the host. Use the same service account, directory and database settings for admin commands in another shell. Omitting the database settings opens SQLite.
 

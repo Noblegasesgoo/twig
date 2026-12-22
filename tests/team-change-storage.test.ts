@@ -69,12 +69,32 @@ it("从库 5 升级保留原记录、任务游标与授权，不为旧事件推�
   expect(repo.nextTaskCursor(project)).toBe(2);
 });
 
+it.each([
+  [6, "DROP TRIGGER team_record_change"],
+  [6, "DROP TABLE team_task_dependencies"],
+  [7, "DROP TABLE team_integrations"],
+] as const)("拒绝残缺的团队库 v%i，保留版本、已发布记录及原表结构（%s）", (version, drop) => {
+  init();
+  const saved = service.publish(alice, record);
+  service.close();
+  const db = new Database(file);
+  try {
+    if (version === 6) db.exec("DROP TABLE team_integrations; PRAGMA user_version=6");
+    db.exec(drop);
+    expect(() => new TeamRepositories(file)).toThrow("团队数据库结构不完整");
+    expect(db.pragma("user_version", { simple: true })).toBe(version);
+    expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='team_integrations'").get()).toBeUndefined();
+    expect(db.prepare("SELECT content FROM team_records").pluck().all()).toEqual([saved.content]);
+    expect(archives("records")).toEqual([saved]);
+  } finally { db.close(); }
+});
+
 it("拒绝打开未知的新版本，不降级", () => {
   const db = new Database(file);
   try {
-    db.pragma("user_version = 7");
+    db.pragma("user_version = 8");
     expect(() => new TeamRepositories(file)).toThrow("团队数据库版本不兼容");
-    expect(db.pragma("user_version", { simple: true })).toBe(7);
+    expect(db.pragma("user_version", { simple: true })).toBe(8);
   } finally { db.close(); }
 });
 

@@ -54,12 +54,13 @@ async function adminRequest(req: IncomingMessage, res: ServerResponse, service: 
     res.setHeader("Connection", "close");
     return json(res, 401, { code: "unauthorized" });
   }
-  const input = await body(req, req.url === "/admin/integrations" ? 128 * 1024 : 8192);
+  const input = await body(req, req.url === "/admin/library" ? 256 * 1024 : req.url === "/admin/integrations" ? 128 * 1024 : 8192);
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     res.setHeader("Connection", "close");
     return json(res, 400, { code: "invalid" });
   }
   try {
+    if (req.url === "/admin/library") return json(res, 200, service.adminLibrary(token, input));
     if (req.url === "/admin/data") return json(res, 200, service.adminOverview(token, input));
     if (req.url === "/admin/integrations") return json(res, 200, await service.adminIntegration(token, input));
     const result = service.adminAction(token, input);
@@ -70,7 +71,7 @@ async function adminRequest(req: IncomingMessage, res: ServerResponse, service: 
     return json(res, 200, { ok: true });
   } catch (e) {
     const code = e instanceof TeamError ? e.code : "internal";
-    const status = { invalid: 400, unauthorized: 401, forbidden: 403, conflict: 409, locked: 423, unavailable: 502, internal: 500 };
+    const status = { upgrade_required: 409, review_required: 409, scope_required: 409, invalid: 400, unauthorized: 401, forbidden: 403, conflict: 409, locked: 423, unavailable: 502, internal: 500 };
     return json(res, status[code], { code });
   }
 }
@@ -85,7 +86,7 @@ export async function handleTeamPage(req: IncomingMessage, res: ServerResponse, 
   if (path === "/admin" || path.startsWith("/admin/") || path === "/join" || path.startsWith("/join/")) {
     const origin = pageOrigin(req, external);
     if (!origin) return json(res, 403, { code: "forbidden" });
-    if (req.method === "POST" && (path === "/admin/data" || path === "/admin/action" || path === "/admin/integrations")) {
+    if (req.method === "POST" && (path === "/admin/library" || path === "/admin/data" || path === "/admin/action" || path === "/admin/integrations")) {
       return adminRequest(req, res, service, origin);
     }
   }

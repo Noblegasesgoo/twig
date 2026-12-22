@@ -2,6 +2,8 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
+> **Version scope** — The commands, tool list and upgrade notes below target stable v1.7.0. For the development branch, see the [four-person example](../README.en.md#team-v2) and [v2.0 guide in Chinese](TEAM-V2.md). Use a separate instance and test data for the preview. Keep older writers away from that database.
+
 This guide covers the stable release of [twig v1.7.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.7.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)

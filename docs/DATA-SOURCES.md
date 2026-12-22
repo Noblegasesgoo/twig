@@ -2,6 +2,8 @@
 
 [English](DATA-SOURCES.en.md) · [README](../README.md) · [稳定版 v1.7.0 部署](TEAM.md#deploy)
 
+> **使用 v2 开发分支时**，请先读[部署与迁移](TEAM-V2.md#部署与迁移)。停服并备份后，团队 SQLite 首次打开升级到 7。已有 MySQL 或 PostgreSQL 团队库用同一分支的 `team db upgrade` 从 1 升至 2。下文的稳定版版本号只适用于 v1.7.0。
+
 先按目标选配置。三项可独立启用，业务库和平台密钥都需要主密钥。个人工作流仍使用 `~/.twig/twig.db`。
 
 | 目标 | 数据去向 | 配置 |
@@ -100,7 +102,7 @@ export TWIG_TEAM_SOURCE_ALLOW=pg.example.com:5432,mysql.example.com:3306
 node dist/cli.js team db init
 ```
 
-启动时检查表和 `team_meta.schema_version=1`。如需 DBA 手工建表，可在确认空库后用 [PostgreSQL 脚本](../scripts/sql/postgresql-schema.sql) 或 [MySQL 脚本](../scripts/sql/mysql-schema.sql) 代替初始化命令，遇错停止。手工脚本跳过 CLI 空库检查。MySQL 建表中断可能留下部分表，请隔离失败库，核对后另用新空库。
+启动时检查表和 `team_meta.schema_version`（v1.7.0 为 1，v2 为 2）。建表脚本须取自所部署的同一版本。如需 DBA 手工建表，可在确认空库后用 [PostgreSQL 脚本](../scripts/sql/postgresql-schema.sql) 或 [MySQL 脚本](../scripts/sql/mysql-schema.sql) 代替初始化命令，遇错停止。手工脚本跳过 CLI 空库检查。MySQL 建表中断可能留下部分表，请隔离失败库，核对后另用新空库。
 
 切换为运行账号的连接文件，再启动服务。按[部署指南](TEAM.md#deploy)检查健康接口，在主机上打开 `http://127.0.0.1:8578/admin`。另开终端执行管理命令时保持同一服务账号、目录和数据库配置，漏掉数据库配置会打开 SQLite。
 

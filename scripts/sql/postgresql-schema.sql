@@ -162,4 +162,4 @@ CREATE TABLE team_integrations (
 );
 
 -- Only mark the schema usable after all tables and indexes exist.
-INSERT INTO team_meta(id,schema_version) VALUES (1,1);
+INSERT INTO team_meta(id,schema_version) VALUES (1,2);

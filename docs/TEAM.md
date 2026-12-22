@@ -2,6 +2,8 @@
 
 [English](TEAM.en.md) · [返回 README](../README.md)
 
+> **版本范围**　下文命令、工具清单与升级说明适用于稳定版 v1.7.0。开发分支请查阅[四人协作示例](../README.md#team-v2)和 [v2.0 开发指南](TEAM-V2.md)。请用独立实例和测试数据试用，避免旧版本同时写入该库。
+
 本文以稳定版 [twig v1.7.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.7.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接、[项目变更](#changes)与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。本地档案、源码、聊天与锁不会自动同步。
 
 [部署](#deploy) → [建项目与邀请](#invite) → [成员接入](#connect) · [接续项目变更](#changes) · [权限与审计](#audit) · [升级与恢复](#upgrade)
