@@ -23,9 +23,21 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 <a name="team"></a>
 ## 🤝 自托管团队服务
 
-[已发布的 v1.1.0 源码](https://github.com/Noblegasesgoo/twig/tree/a65a484d591072aecba5803550a8d15a9d8943f8)支持共享规范、决策、进度和交接。**v1.5.0 开发版**尚未发布，包含管理页面、操作审计、一次性邀请、带出处的记忆和跨机器任务交接。升级前先停服并备份整个团队数据目录。
+**部署一次，每位成员都能用自己的 Agent 接手工作。** 管理员在服务器上创建项目并发出一次性邀请。成员加入后，把接入语句发给自己的 Agent，就能按权限读取团队规范、决策、进度和有出处的记忆。
 
-1. 管理员按[部署指南](docs/TEAM.md)从当前源码部署并配置 HTTPS。用指南中的 `twig_admin admin rotate` 在服务主机生成专用令牌，打开 `http://127.0.0.1:8578/admin` 建项目、发邀请。只把每位新成员的邀请链接私下发给本人。
+### 🎬 从邀请到交接
+
+ming 把退款通知的去重任务交给 ling。ling 的 Agent 读取项目约定，接手任务并写下去重规则。ming 随后就能查到这条记忆和完成记录。
+
+[![twig v1.5.0 实录，邀请成员、接入 Agent、交接退款任务并核对审计记录](docs/images/twig-1.5.0-team-zh.gif)](docs/images/twig-1.5.0-team-zh.gif)
+
+[查看原图](docs/images/twig-1.5.0-team-zh.gif) · [部署与升级](docs/TEAM.md) · [成员接入](docs/TEAM.md#connect)
+
+演示使用测试项目。管理页与邀请页为浏览器实录，Agent 画面展示 MCP SDK 的实际返回摘要。
+
+### 接入你的项目
+
+1. 管理员按[部署指南](docs/TEAM.md)部署 v1.5.0 并配置 HTTPS。升级前先[停服并备份整个团队数据目录](docs/TEAM.md#upgrade)。用指南中的 `twig_admin admin rotate` 在服务主机生成专用令牌，打开 `http://127.0.0.1:8578/admin` 建项目、发邀请。只把每位新成员的邀请链接私下发给本人。
 2. 成员在浏览器核对域名、项目、身份和权限，确认后把令牌保存到密码管理器，以 `TWIG_TEAM_TOKEN` 注入客户端。无需本地 `twig init`。
 3. **只把页面上的接入语句交给 Agent。邀请链接和令牌都要保密。** 按客户端要求确认配置、授权或重启。以下示例需替换域名和项目。
 
@@ -44,28 +56,32 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 <a name="install"></a>
 ## 🌱 安装
 
-从源码构建需要 Node.js 22 或更高版本。
+### 从源码安装
+
+需要 Node.js 22 或更高版本。以下命令检出 v1.5.0。
 
 ```bash
-git clone https://github.com/Noblegasesgoo/twig ~/projects/twig && cd ~/projects/twig
-npm install && npm run build
+git clone --branch v1.5.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+  cd ~/projects/twig && npm ci && npm run build && node dist/cli.js --version
 ```
 
-桌面端下载为已发布的 v1.0.2，内置本地 CLI。运行团队服务请使用上方的源码版。
+### macOS 桌面端
+
+v1.5.0 内置 CLI，无需另装 Node.js。在本机打开应用可使用个人看板。要给团队部署共享服务，请参阅[服务器部署指南](docs/TEAM.md#deploy)。
 
 | 架构 | 下载 |
 | --- | --- |
-| Apple Silicon（M 系列） | [twig-1.0.2-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.2/twig-1.0.2-arm64-mac.zip) |
-| Intel | [twig-1.0.2-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.2/twig-1.0.2-x64-mac.zip) |
+| Apple Silicon（M 系列） | [twig-1.5.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.5.0/twig-1.5.0-arm64-mac.zip) |
+| Intel | [twig-1.5.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.5.0/twig-1.5.0-x64-mac.zip) |
 
-核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.2)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
+核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v1.5.0)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
 
 > 📣 本框架原名 **devguard**，旧命令 / 环境变量 / 配置文件在过渡期内全部兼容（打弃用提示），`twig init` 会自动迁移 `.devguard.json` → `.twig.json`。
 
 <a name="quick-start"></a>
 ## 🚀 快速上手
 
-最小闭环五步（接入一个项目后，每个 Agent 会话自动遵守）：
+以下示例在项目根目录执行。若命令不在 `PATH` 中，请将 `twig` 替换为 `/Applications/twig.app/Contents/Resources/twig-cli` 或 `node ~/projects/twig/dist/cli.js`。
 
 ```bash
 # 1. 接入项目（仓库根目录，幂等，一次即可）——登记项目、写 .twig.json、播种规范与档案目录
@@ -83,7 +99,7 @@ twig append-session --key my-feature --title "首轮开发" --content "<交接�
 twig check --root .
 ```
 
-Agent 客户端注册（MCP，任选其一）：
+要注册本地 MCP 服务，任选以下一种配置，将示例路径替换为源码构建后 `dist/index.js` 的绝对路径。连接团队服务器请使用[远程接入指南](docs/TEAM.md#connect)。
 
 ```toml
 # Kimi Code（~/.kimi-code/config.toml 或项目配置）
@@ -93,8 +109,9 @@ command = "node"
 args = ["/path/to/twig/dist/index.js"]
 ```
 
+Claude Code 使用项目的 `.mcp.json` 文件。
+
 ```json
-// Claude Code（.mcp.json）
 { "mcpServers": { "twig": { "command": "node", "args": ["/path/to/twig/dist/index.js"] } } }
 ```
 
@@ -186,7 +203,7 @@ twig lock acquire --key api --session B
 
 交接时建议同时传入持锁会话的 `--session` 和协作视图中该功能最新的 `--revision`。未传 `revision` 的旧式 `handoff` 仍可省略会话 ID。
 
-**本地数据库升级**　停用旧进程，分别备份本地数据目录、项目与档案。v1.5.0 开发版可直接沿用 v1.0.0 至 v1.1.0 的本地数据库（库 8）。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
+**本地数据库升级**　停用旧进程，分别备份本地数据目录、项目与档案。v1.5.0 可直接沿用 v1.0.0 至 v1.1.0 的本地数据库（库 8）。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
 
 **恢复旧版备份**　预演和恢复都必须使用创建备份的确切版本。对于 v0.9.7 或 v1.0.0 至 v1.1.0 的明文包，请设置独立的 `TWIG_HOME`，用对应版本将备份恢复到空项目目录，停用旧版后再升级。恢复前不要运行 `twig init`，恢复不会覆盖已有文件。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
 
@@ -262,6 +279,7 @@ npm run dev -- status   # tsx 直跑 CLI
 ## 🗺️ 路线图
 
 - [x] 自托管团队服务（Docker、成员认证、项目权限、远程 MCP）
+- [x] 团队记忆与任务交接（一次性邀请、按功能接续、租约、管理看板与审计）
 - [x] 反向同步与漂移哈希校验（人工改档案后 `twig sync` 重建基线）
 - [x] 多 Session 并发主处理锁（acquire / release / force，僵尸锁超阈值告警）
 - [x] 规范版本行级 diff（`twig diff-spec`）

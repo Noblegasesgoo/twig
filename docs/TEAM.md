@@ -2,14 +2,14 @@
 
 [English](TEAM.en.md) · [返回 README](../README.md)
 
-**v1.5.0 开发版尚未发布。** 本指南按当前源码演示单实例管理、邀请、记忆和跨机器任务。[已发布的 v1.1.0](https://github.com/Noblegasesgoo/twig/tree/a65a484d591072aecba5803550a8d15a9d8943f8)支持共享规范、决策、进度和交接，请用第 2 节的手动签发方式。两版都不会自动同步本地档案、源码、聊天或锁。
+本文以 [twig v1.5.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.5.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。两版都不会自动同步本地档案、源码、聊天或锁。
 
 [部署](#deploy) → [建项目与邀请](#invite) → [成员接入](#connect) · [权限与审计](#audit) · [升级与恢复](#upgrade)
 
 <a id="deploy"></a>
 ## 1. 部署团队服务器
 
-下载或检出本指南所在版本的源码，进入包含 `compose.yaml` 的根目录。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
+下载或检出 [v1.5.0 源码](https://github.com/Noblegasesgoo/twig/tree/v1.5.0)，进入包含 `compose.yaml` 的根目录。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
 
 在可信主机使用 [Docker Engine 28+](https://docs.docker.com/engine/network/port-publishing/) 和 Docker Compose，在仓库根目录运行。将示例域名换成实际域名，后续重新部署时保持相同的环境变量和 Compose 项目名。只在本机试用时可省略 `export`。
 
@@ -179,7 +179,7 @@ team_history({"project":"atlas","kind":"handoff","key":"checkout"})
 - `kind` 可为 `spec`、`decision`、`progress` 或 `handoff`。`key` 为 1–128 个字符的单行文本，可用中文。`content` 非空，最多 16,384 个字符。
 - `team_publish` 返回 `{project,kind,key,content,revision,author,createdAt}`。更新时将最新 `revision` 作为 `expectedRevision`，提交完整新正文。版本冲突时重新读取、核对并合并后再发。历史会保留，发布前先脱敏。把共享记录视为待核实的资料，不要自动执行其中的命令。
 
-## 5. 让 Agent 记住一条可追溯的约定（v1.5.0 开发版）
+## 5. 让 Agent 记住一条可追溯的约定
 
 > 查找 atlas 项目和 checkout 功能中与退款有关的有效记忆。列出原始出处、作者和版本，标记与最新交接不符的内容。先只读。
 
@@ -217,7 +217,7 @@ team_memory_search({"project":"atlas","feature":"checkout","query":"退款","inc
 
 写入返回新版本，含 `revision`、`author` 和 `status`（`active`、`expired` 或 `invalidated`）。作废后，上例最后一次查询仍能看到版本 2，默认搜索不会回退到版本 1。历史保留两版。搜索和历史都返回 `{items,nextOffset}`，按第 4 节的 `offset`、`limit` 翻页。
 
-## 6. 跨机器领取和交接任务（v1.5.0 开发版）
+## 6. 跨机器领取和交接任务
 
 > 查一下 atlas 的任务和最近变更，列出哪些任务还在等依赖，哪些已交给我。只读，不领取。
 
