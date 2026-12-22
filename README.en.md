@@ -20,7 +20,7 @@ twig helps developers and AI agents pick up work from project records. Work offl
 
 **[Team setup](#team) · [Install](#install) · [Linux server](#linux)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
 
-**Choose a version.** Use stable v1.6.0 below for production deployments and macOS downloads. To try v1.7.0 in development, build a separate checkout and follow the [team database, business data and platform secrets guide](docs/DATA-SOURCES.en.md).
+**Stable v1.7.0** · [Download the macOS app](#macos) or [deploy from source](#install). Team storage defaults to SQLite. New instances can use MySQL or PostgreSQL. See [team storage, read-only previews and platform secrets](docs/DATA-SOURCES.en.md).
 
 <a name="team"></a>
 ## 🤝 Self-hosted team server
@@ -39,7 +39,7 @@ This demo was recorded on v1.5.0 using a test project. The browser recording sho
 
 ### Connect to your project
 
-1. Administrators follow the [deployment guide](docs/TEAM.en.md) to deploy v1.6.0 and configure HTTPS. Before upgrading, [stop the service and back up the entire team data directory](docs/TEAM.en.md#upgrade). On the host, run the guide’s `twig_admin admin rotate` for a dedicated token and open `http://127.0.0.1:8578/admin` to create a project and invitations. Send each link privately to its recipient.
+1. Administrators follow the [deployment guide](docs/TEAM.en.md) to deploy v1.7.0 and configure HTTPS. Before upgrading, [stop the service and take a full backup](docs/TEAM.en.md#upgrade). When first enabling web administration, run the guide’s `twig_admin admin rotate` on the host for a dedicated token. Open `http://127.0.0.1:8578/admin` to create a project and invitations. Send each link privately to its recipient.
 2. Members open the link in a browser, verify the domain, project, identity and role, then accept. Save the token in a password manager and inject it into the client as `TWIG_TEAM_TOKEN`. No local `twig init` is needed.
 3. **Give the agent only the setup prompt from the page. Keep the invitation link and token private.** Approve setup, authorize or restart the client as needed. Replace the domain and project in this example.
 
@@ -53,27 +53,32 @@ This demo was recorded on v1.5.0 using a test project. The browser recording sho
 | Specs, decisions, progress and handoff notes | `team_context`, `team_history` | `team_publish` |
 | Memories and sources | `team_memory_search`, `team_memory_history` | `team_memory_write` |
 | Tasks, dependencies and task events | `team_task_list`, `team_task_events` | `team_task_write` |
+| [Business data grants and read-only previews](docs/DATA-SOURCES.en.md#agent) | `team_sources`, `team_source_preview` | — |
 
 Personal memories live on the server. Only their authors can access them through MCP. Clients poll for task changes. Keep the `lease` returned by a claim private. After a handoff, the recipient claims a new lease. Local locks, Git worktrees and chats stay on each machine.
 
-**Resume work on v1.6.0.** Check `myTasks` in `team_start` for your active claims and incoming handoffs. To refresh the list, call `team_task_list({"project":"atlas","mine":true})`. Pass `nextBefore` as `before` for the next page. Use `team_changes` to catch up on shared records, memories and tasks across the project. See [how to save and reuse a cursor](docs/TEAM.en.md#changes).
+Admins grant access to business tables and columns by project. All project `reader` and `editor` members can preview up to 20 rows at a time. There are no row-level grants or arbitrary SQL queries. Only admins manage platform secrets. Members cannot retrieve them through MCP.
+
+**Resume work.** Check `myTasks` in `team_start` for your active claims and incoming handoffs. To refresh the list, call `team_task_list({"project":"atlas","mine":true})`. Pass `nextBefore` as `before` for the next page. Use `team_changes` to catch up on shared records, memories and tasks across the project. See [how to save and reuse a cursor](docs/TEAM.en.md#changes).
 
 <a name="install"></a>
 ## 🌱 Install
 
 ### Get the source
 
-Check out the stable v1.6.0 release. Run the Linux server or local CLI commands below from the repository root containing `compose.yaml`.
+Check out the stable v1.7.0 release. Run the Linux server or local CLI commands below from the repository root containing `compose.yaml`.
 
 ```sh
-git clone --branch v1.6.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v1.7.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
 <a name="linux"></a>
 ### Linux team server
 
-Choose one method to start a single instance from the repository root. Replace the example domain with your HTTPS domain. For local testing only, omit the `export` line. If upgrading, [stop the service and back up the entire volume or directory](docs/TEAM.en.md#upgrade) first. This release has no Linux desktop package.
+The commands below start a single instance with SQLite. Before upgrading, [stop the service and back up the entire volume or directory](docs/TEAM.en.md#upgrade). For an external team database or vault, follow the [configuration guide](docs/DATA-SOURCES.en.md#build). Switching backends does not migrate data or grants.
+
+Choose one method and run it from the repository root. Replace the example domain with your HTTPS domain. For local testing only, omit the `export` line. This release has no Linux desktop package.
 
 **Docker Compose** requires Docker Engine 28+ and Compose. The host does not need Node.js. Keep the same Compose project name across deployments to reuse the `team-data` volume.
 
@@ -108,16 +113,17 @@ Build the CLI from the repository root with Node.js 22 or later.
 npm ci && npm run build && node dist/cli.js --version
 ```
 
+<a name="macos"></a>
 ### macOS desktop
 
-The v1.6.0 desktop app includes the CLI and runs without a separate Node.js installation. Open the app for your local dashboard. To host a shared team service, follow the [server deployment guide](docs/TEAM.en.md#deploy).
+The v1.7.0 desktop app includes the CLI and runs without a separate Node.js installation. Open the app for your local dashboard. To host a shared team service, follow the [server deployment guide](docs/TEAM.en.md#deploy).
 
 | Architecture | Download |
 | --- | --- |
-| Apple Silicon (M-series) | [twig-1.6.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.6.0/twig-1.6.0-arm64-mac.zip) |
-| Intel | [twig-1.6.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.6.0/twig-1.6.0-x64-mac.zip) |
+| Apple Silicon (M-series) | [twig-1.7.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.7.0/twig-1.7.0-arm64-mac.zip) |
+| Intel | [twig-1.7.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.7.0/twig-1.7.0-x64-mac.zip) |
 
-Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v1.6.0), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
+Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v1.7.0), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
 
 > 📣 twig was formerly named **devguard**. Old commands / env vars / config files remain compatible during the transition (with deprecation notices); `twig init` migrates `.devguard.json` → `.twig.json` automatically.
 
@@ -167,7 +173,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 ## 🌳 How it works
 
 - **Four local entry points**: CLI (the default `serve` is the stdio MCP server), MCP Server (register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
-- **Local SQLite storage** in `~/.twig/twig.db` holds the project registry, indexes, spec versions, sync baselines, locks and self-check history. Each repository configures paths and archive location in `.twig.json`. The stable team server uses a separate `team.db`.
+- **Local SQLite storage** in `~/.twig/twig.db` holds the project registry, indexes, spec versions, sync baselines, locks and self-check history. Each repository configures paths and archive location in `.twig.json`. The team server uses a separate `team.db` by default.
 - **Each feature has six files** covering its contract, current progress, requirements and design, decision log, session log and acceptance checklist. Session and decision entries are appended to Markdown and recorded in SQLite. Progress and checklists can be updated. Files are authoritative. Keep them in Git or run `twig init --archive-location twig` to store them under `~/.twig/archives/` on this machine. If both copies have changed when switching locations, twig preserves both for a manual merge.
 - **Templates first**: spec and archive wording comes from `templates/`; spec upgrades are materialized in batch via `twig upgrade-spec --all` — never hand-edit generated artifacts.
 
@@ -181,6 +187,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 ## 🔒 Security
 
 - **Separate local and team data.** The local dashboard listens on `127.0.0.1` by default. Use `twig team serve` for the separate team service and HTTPS for remote connections. Keep tokens in the client’s credential store and out of prompts and source control.
+- **Protect credentials.** Business connections and platform secrets require a [master key](docs/DATA-SOURCES.en.md#key). Store it separately from data backups. Allow only trusted business database endpoints and use a dedicated read-only account.
 - **Same-origin check on writes**: every dashboard POST/PUT validates that Origin/Referer points at the service itself (loopback host + matching port); malicious origins get a 403, while non-browser clients (curl, no Origin) are allowed.
 - **Local input validation** limits local feature keys to Chinese characters, Latin letters, digits, hyphens and underscores. The archive file API serves only `.md` files within the archive root.
 - **Before starting**, confirm the base branch. Developers handle commits, pushes and merges.
@@ -191,7 +198,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Goal | Entry point |
 | --- | --- |
 | Deploy a team server and connect members | [Deployment, access, invitations and onboarding](docs/TEAM.en.md) |
-| v1.7.0 in development | [MySQL and PostgreSQL, read-only previews and platform secrets](docs/DATA-SOURCES.en.md) |
+| Team storage and credentials | [MySQL and PostgreSQL, read-only previews and platform secrets](docs/DATA-SOURCES.en.md) |
 | Operate the team server | [Access and audit history](docs/TEAM.en.md#audit) · [Upgrades and recovery](docs/TEAM.en.md#upgrade) |
 | Start a new feature (branch rules / dependency queue / handoff self-check) | [Quick start](#quick-start) + [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) |
 | Batch-upgrade the spec across projects | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
@@ -250,9 +257,9 @@ The desktop, CLI and MCP `collaboration` tool share one registered project in on
 
 For handoffs, pass the lock holder’s `--session` and the feature’s latest `--revision` from the collaboration view. Legacy `handoff` calls without a revision can still omit the session ID.
 
-**Local database upgrade** Stop older clients and back up the data directory, project and archives separately. v1.6.0 still uses local schema 8 and can open local databases from v1.0.x, v1.1.0 and v1.5.0 directly. For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
+**Local database upgrade** Stop older clients and back up the data directory, project and archives separately. v1.7.0 still uses local schema 8 and can open local databases from v1.0.x, v1.1.0, v1.5.0 and v1.6.0 directly. For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
 
-**Restore an older backup** Previews and restores both require the exact version that created the backup. For a plaintext backup from v0.9.7, v1.0.0–v1.1.0 or v1.5.0, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading.
+**Restore an older backup** Previews and restores both require the exact version that created the backup. For a plaintext backup from v0.9.7, v1.0.0–v1.1.0, v1.5.0 or v1.6.0, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading.
 
 ### Project migration and decision history in v0.9.7
 
@@ -321,14 +328,14 @@ npm run dev -- status   # run the CLI via tsx
 
 After building, run `node scripts/verify-team.mjs` to test administration, auditing, invitations, initial reads, personal task lists, project changes across pages, cross-process handoff, memory visibility, task leases, restart and revocation with temporary data. With Docker running and port 8578 free, run `node scripts/verify-team.mjs --docker` to check that the records survive container replacement. The script creates and removes its own test volume.
 
-For v1.7.0 development, see [live database tests](docs/DATA-SOURCES.en.md#tests). Use dedicated, disposable databases that start empty. Tests write data and rotate admin tokens.
+For MySQL or PostgreSQL, see [live database tests](docs/DATA-SOURCES.en.md#tests). Use dedicated, disposable databases that start empty. Tests write data and rotate admin tokens.
 
 Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives in `services/`, data access lives in `storage/`, and shared types live in `domain/` — see [AGENTS.md](AGENTS.md).
 
 <a name="roadmap"></a>
 ## 🗺️ Roadmap
 
-### Released through v1.6.0
+### Released through v1.7.0
 
 | Version | Local workflow |
 | --- | --- |
@@ -343,13 +350,9 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 | v1.1.0 | Single-instance deployment, member tokens, project roles and remote MCP access to shared specs, decisions, progress and handoff notes |
 | v1.5.0 | Memories with sources and visibility scopes, task dependencies and lease-based handoffs, single-use invitations, `team_start`, administration and auditing |
 | v1.6.0 | [My tasks and project changes](docs/TEAM.en.md#changes), with `myTasks` in `team_start` and cursor-based polling via `team_changes` |
+| v1.7.0 | [Team storage and credential management](docs/DATA-SOURCES.en.md), with optional MySQL or PostgreSQL storage, project grants for read-only business data previews, and platform secret storage and rotation |
 
 v1.2.0–v1.4.0 were development milestones for memories, tasks and invitation-based onboarding. They shipped together in v1.5.0.
-
-### In development · v1.7.0
-
-- Team storage defaults to SQLite. New instances can use a dedicated MySQL or PostgreSQL database.
-- Admins can store and rotate platform secrets and grant projects read access to selected business columns. Members can list grants with `team_sources` and sample data with `team_source_preview`. [Try it from source](docs/DATA-SOURCES.en.md#build)
 
 **Unscheduled ideas** include feature subscriptions and change alerts, plus team backup and recovery drills.
 

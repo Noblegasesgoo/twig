@@ -2,21 +2,21 @@
 
 [English](TEAM.en.md) · [返回 README](../README.md)
 
-本文以稳定版 [twig v1.6.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.6.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接、[项目变更](#changes)与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。本地档案、源码、聊天与锁不会自动同步。
+本文以稳定版 [twig v1.7.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.7.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接、[项目变更](#changes)与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。本地档案、源码、聊天与锁不会自动同步。
 
 [部署](#deploy) → [建项目与邀请](#invite) → [成员接入](#connect) · [接续项目变更](#changes) · [权限与审计](#audit) · [升级与恢复](#upgrade)
 
 **从 v1.5.0 升级后**，变更索引只记录新写入的内容。先用 `team_start` 读取已有数据，再用 `team_changes` 补读后续变更。
 
-**试用开发中的 v1.7.0**　[团队存储、业务库和平台密钥](DATA-SOURCES.md)单独说明了如何构建开发工作树、初始化专用 SQL 空库、挂载凭据和授权只读预览。下方 v1.6.0 不含这些功能。
+**选择存储。** 下方示例使用默认 SQLite。新实例可选专用的 MySQL 或 PostgreSQL 空库。切换后端不会自动迁移数据或授权。外部团队库、业务库只读预览和平台密钥请按[配置指南](DATA-SOURCES.md)部署。
 
 <a id="deploy"></a>
 ## 1. 在 Linux 服务器部署团队服务
 
-下载 [v1.6.0 源码](https://github.com/Noblegasesgoo/twig/tree/v1.6.0) 或用下列命令检出。部署和管理命令都在含 `compose.yaml` 的仓库根目录执行。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
+下载 [v1.7.0 源码](https://github.com/Noblegasesgoo/twig/tree/v1.7.0) 或用下列命令检出。部署和管理命令都在含 `compose.yaml` 的仓库根目录执行。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
 
 ```sh
-git clone --branch v1.6.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v1.7.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -69,7 +69,7 @@ twig.example.com {
 <a id="invite"></a>
 ## 2. 建项目并邀请成员
 
-在主机私有终端选择与部署方式相符的命令，沿用服务的系统账户和团队目录。避开录屏、共享终端和 CI 日志。
+在主机私有终端选择与部署方式相符的命令。沿用服务的系统账户、团队目录和数据库配置。遗漏外部库配置会打开 SQLite。使用 [Compose 叠加配置](DATA-SOURCES.md#start)时，保留项目名，将下方的 `docker compose` 换成 `twig_team_compose`。避开录屏、共享终端和 CI 日志。
 
 ```sh
 # Docker Compose
@@ -297,7 +297,7 @@ team_task_events({"project":"atlas","after":0,"limit":10})
 查全部任务事件从 0 开始，只看快照后任务事件可从 `team_start` 的 `cursor` 开始。按顺序处理 `items`，每页处理完按项目保存 `nextCursor`，作为下一次的 `after`。`hasMore` 为真时继续翻页，否则等下次触发。`limit` 默认 10，最大 20。本例 `complete` 事件的 `unblocked` 包含 `release`。要确认租约是否仍有效，请重查任务列表。
 
 <a id="changes"></a>
-### 本人任务与项目变更（v1.6.0）
+### 本人任务与项目变更（自 v1.6.0 起）
 
 在新会话里，可以先让 Agent 只读回答「哪些任务在等我？上次离开后，项目有哪些变化？」以下示例的第三条调用从第一条已索引的变更读起。
 
@@ -349,22 +349,22 @@ team_task_list({"project":"atlas","mine":true,"before":42})
 | 成员与邀请 | 创建或撤销待领邀请、授权或改变角色、移除某项目授权、撤销成员在所有项目的令牌。确认前核对作用范围。恢复成员令牌须在主机上执行 `twig_admin member rotate <成员ID>`。 |
 | 审计记录 | 按项目或操作者精确查询，从新到旧每页 25 条。查全局操作时选择全部项目。 |
 
-管理页通过 `POST /admin/data` 读取、`POST /admin/action` 提交变更。两者都需要管理员 Bearer 令牌和 JSON 请求体。收到 401 时检查管理员令牌是否已轮换或撤销。
+管理页通过 `POST /admin/data` 读取、`POST /admin/action` 提交变更。存储、业务库与平台密钥使用 `POST /admin/integrations`。三个接口都需要管理员 Bearer 令牌和 JSON 请求体。收到 401 时检查管理员令牌是否已轮换或撤销。
 
 审计从 v1.5.0 开始记录成功的管理操作和业务写入，不补录旧版历史。主机命令记为 `@host`，网页操作记为 `@admin`。网页共用一个管理员凭据，不能区分各位管理员。成员操作和领取邀请记成员 ID。审计不会记录正文、个人记忆键、邀请码、租约、令牌或凭据摘要。
 
-开发版的「团队存储」显示实际后端。「业务库」按项目授权，「平台密钥」管理实例级凭据。两种项目角色均可读取已授权的列。详见[操作与审计范围](DATA-SOURCES.md#admin)。
+「团队存储」显示实际后端。「平台密钥」管理实例级凭据。成员无法通过 MCP 取值。「业务库」按项目授权，项目内的 `reader` 和 `editor` 均可用 `team_sources` 查授权，用 `team_source_preview` 预览授权列。详见[操作与审计范围](DATA-SOURCES.md#admin)。
 
 <a id="upgrade"></a>
 ## 8. 备份、升级与恢复
 
+**先核对后端。** 下列步骤适用于 SQLite。外部 SQL 需在同一停写窗口[备份数据库、整个团队目录或卷及部署配置](DATA-SOURCES.md#recovery)。无论使用哪种后端，主密钥和数据库凭据都须与数据备份分开保管。
+
 Compose 的 [`team-data` 命名卷](https://docs.docker.com/engine/storage/volumes/) 挂载到 `/data`。直接运行 Node 时备份整个团队目录。两者都包含 `team.db` 和追加写入的 JSON 目录 `records/`、`memories/`、`tasks/`、`invitations/`、`audit/`（有相应事件时）。仅复制 JSON 无法恢复权限或项目变更索引。个人版 `twig backup` 不覆盖团队库。只运行一个实例，勿执行 `docker compose down -v`。
 
 1. **备份。** 暂停管理操作，执行 `docker compose stop twig-team` 或停止 Node 服务，快照整个卷或目录，包含 SQLite 日志文件。备份含明文记录、授权和凭据摘要，请限制访问并加密保存。常规备份成功后执行 `docker compose start twig-team`。升级时保持停服。
-2. **升级。** 按第 1 节重建，沿用目标数据目录或 Compose 项目名。新版服务或管理命令首次打开 `team.db` 时自动迁移。个人库 `twig.db` 不受影响。核对健康状态、`twig_admin access` 和已有记录。首次启用管理页按第 2 节签发专用令牌。
-   - **v1.6.0** 可将团队库版本 1–5 直接升至 6，保留原有数据和接口。适用于 v1.1.0、v1.2.0–v1.4.0 开发版和 v1.5.0（库 5）。
+2. **升级。** 在 v1.7.0 源码目录按第 1 节重建，沿用原数据目录或 Compose 项目名及原有配置。新版服务或管理命令首次打开 `team.db` 时自动迁移。个人库 `twig.db` 不受影响。核对健康状态、`twig_admin access` 和已有记录。首次启用管理页按第 2 节签发专用令牌。
+   - **v1.7.0** 将 SQLite 团队库版本 1–5 升至 6，涵盖 v1.1.0、v1.2.0–v1.4.0 开发版和 v1.5.0。v1.6.0 已使用库 6，原库升级保留成员授权与项目变更游标。首次打开时会补建 `team_integrations` 表，库版本仍为 6。
    - 项目变更索引只记录启用后的写入，历史记录和任务事件仍可通过原工具查询。请勿用旧版打开已升级的库。
 3. **恢复或回退。** 停服并隔离网络，把可信快照恢复到空卷或空目录，确保运行账户可读写，用快照对应版本核验。回退用升级前快照，不含后续写入。异常关机后先比对数据库与记录文件，再判断残留文件是否已提交。
-4. **重新开放前。** 旧快照可能恢复已撤销的管理员或成员令牌、授权、未过期的邀请或租约。核对 `twig_admin invite list`、权限与任务状态，按需轮换或撤销。恢复后客户端应重查任务列表，用 `team_task_events` 从 `after: 0` 重新同步任务事件。v1.6.0 客户端还应丢弃恢复前的项目变更游标，按[首次接入](#changes)重建基线。
-
-**v1.7.0 开发版**　使用外部团队数据库时，还要[同时备份数据库和团队目录，分开保管主密钥](DATA-SOURCES.md#recovery)。
+4. **重新开放前。** 旧快照可能恢复已撤销的管理员或成员令牌、授权、未过期的邀请或租约。核对 `twig_admin invite list`、权限与任务状态，按需轮换或撤销。恢复后客户端应重查任务列表，用 `team_task_events` 从 `after: 0` 重新同步任务事件。支持 `team_changes` 的客户端还应丢弃恢复前的项目变更游标，按[首次接入](#changes)重建基线。
