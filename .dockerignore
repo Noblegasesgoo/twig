@@ -4,6 +4,8 @@
 !package-lock.json
 !tsconfig.json
 !src/**/*.ts
+!scripts/sql/*.sql
+!scripts/team-keygen.mjs
 !templates/team/join.html
 !templates/team/team.css
 !templates/team/join.js

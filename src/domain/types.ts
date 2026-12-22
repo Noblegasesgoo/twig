@@ -562,7 +562,9 @@ export interface TeamStart extends TeamProject {
 
 export type TeamAuditAction = "admin.rotate" | "admin.revoke" | "project.add" | "member.add" | "member.rotate"
   | "member.revoke" | "grant" | "ungrant" | "invite.create" | "invite.revoke" | "invite.redeem"
-  | "record.publish" | "memory.write" | "memory.invalidate" | `task.${TeamTaskAction}`;
+  | "record.publish" | "memory.write" | "memory.invalidate" | `task.${TeamTaskAction}`
+  | `${"source" | "secret"}.${"create" | "rotate" | "revoke"}`
+  | "source.authorize" | "source.catalog" | "source.read";
 
 export interface TeamAuditEntry {
   id: number;

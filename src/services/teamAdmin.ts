@@ -14,6 +14,8 @@ const messages = {
   unauthorized: "团队令牌无效或已撤销",
   forbidden: "没有该项目的操作权限",
   conflict: "项目或成员已存在，或记录版本冲突，请刷新后重试",
+  locked: "密钥库不可用，请联系管理员检查主密钥",
+  unavailable: "数据源不可用，请管理员核对连接与授权",
   internal: "团队服务存储异常",
 };
 
@@ -138,7 +140,7 @@ export abstract class TeamAdmin {
     });
   }
 
-  private requireAdmin(token: string) {
+  protected requireAdmin(token: string) {
     if (!secretFormat.safeParse(token).success || !this.repos.matchesAdmin(digest(token))) throw new TeamError("unauthorized");
   }
 

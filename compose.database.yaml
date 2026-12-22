@@ -1,0 +1,11 @@
+# Optional overlay for a dedicated MySQL or PostgreSQL team database.
+services:
+  twig-team:
+    secrets:
+      - team_database_url
+    environment:
+      TWIG_TEAM_DATABASE_URL_FILE: /run/secrets/team_database_url
+
+secrets:
+  team_database_url:
+    file: ${TWIG_TEAM_DATABASE_URL_FILE:?Set a path to a file containing the database URL}

@@ -7,6 +7,9 @@ import Database from "better-sqlite3";
 import { tsImport } from "tsx/esm/api";
 import assert from "node:assert/strict";
 
+// Never exercise migrations against an operator's configured team store.
+for (const key of Object.keys(process.env)) if (key.startsWith("TWIG_TEAM_")) delete process.env[key];
+
 const releases = [
   ["47ea37cd96a2b3532151d3f66d3ee27f7dbd440f", 6, "project"],
   ["6099a4a71d6b533a886b2ad8b95a8c6fdd6220ad", 7, "twig"],
@@ -16,6 +19,7 @@ const releases = [
   ["a82929f817afb743a9c706b76b6646448357b2af", 8, "project"],
   ["a65a484d591072aecba5803550a8d15a9d8943f8", 8, "twig"],
   ["c7cf4217c076968e07fb7eea7314ae037cb5dbaf", 8, "project"],
+  ["b33180f7ca88b19b1aba48f8f95ecd087d3f9509", 8, "twig"],
 ];
 
 // 包括项目配置、档案、SQLite 主文件及可能存在的 WAL/SHM。
@@ -43,7 +47,7 @@ async function verifyTeamUpgrade(old, data, version) {
     legacy.grant("atlas", "alice", "editor");
     legacy.grant("atlas", "bob", "reader");
     entry = legacy.publish(alice, { ...key, expectedRevision: 0, content: "v1 契约" });
-    if (version === "1.5.0") {
+    if (version === "1.5.0" || version === "1.6.0") {
       legacy.taskWrite(alice, { ...task, action: "create", title: "接续旧任务", expectedRevision: 0 });
       active = legacy.taskWrite(alice, { ...task, action: "claim", session: "A", expectedRevision: 1 });
       legacy.memoryWrite(alice, { ...project, scope: "personal", key: "仅自己可见", content: "旧笔记",
@@ -57,8 +61,10 @@ async function verifyTeamUpgrade(old, data, version) {
   try {
     assert.deepEqual(current.context(bob, key).items, [entry]);
     const initial = current.start(bob, project);
-    assert.equal(initial.changeCursor, null);
-    assert.deepEqual(current.changes(bob, project), { items: [], nextCursor: null, hasMore: false });
+    const after = previous?.changeCursor ?? null;
+    if (version === "1.6.0") assert.ok(after);
+    assert.equal(initial.changeCursor, after);
+    assert.deepEqual(current.changes(bob, { ...project, after }), { items: [], nextCursor: after, hasMore: false });
     if (previous) {
       assert.equal(initial.cursor, previous.cursor);
       assert.deepEqual(initial.tasks, previous.tasks);
@@ -75,16 +81,21 @@ async function verifyTeamUpgrade(old, data, version) {
     assert.equal(current.memorySearch(bob, { project: "atlas" }).items[0].content, memory.content);
   } finally { current.close(); }
   assert.deepEqual(snapshot(records), before);
-  assert.throws(() => new Old(data), { code: "internal" });
+  if (version === "1.6.0") {
+    const compatible = new Old(data);
+    try { assert.deepEqual(compatible.context(bob, key).items, [entry]); }
+    finally { compatible.close(); }
+  } else assert.throws(() => new Old(data), { code: "internal" });
   const reopened = new Current(data);
   try {
     assert.deepEqual(reopened.history(bob, key).items, [entry]);
-    const changes = reopened.changes(bob, project);
+    const changes = reopened.changes(bob, { ...project, after: previous?.changeCursor ?? null });
     assert.deepEqual(changes.items.map(event => event.action), previous ? ["complete", "write"] : ["write"]);
     assert.equal(changes.nextCursor, reopened.start(bob, project).changeCursor);
   }
   finally { reopened.close(); }
-  console.log(`team v${version} upgrade, grant preservation and downgrade refusal OK`);
+  console.log(version === "1.6.0" ? "team v1.6.0 cursor and grant preservation OK" :
+    `team v${version} upgrade, grant preservation and downgrade refusal OK`);
 }
 
 for (const [commit, schema, location] of releases) {
@@ -96,8 +107,8 @@ for (const [commit, schema, location] of releases) {
     execFileSync("tar", ["-x", "-C", old], { input });
     symlinkSync(resolve("node_modules"), join(old, "node_modules"), "dir");
     const version = JSON.parse(readFileSync(join(old, "package.json"))).version;
-    if (["1.1.0", "1.5.0"].includes(version)) await verifyTeamUpgrade(old, join(dir, "team"), version);
-    const hasBackup = ["0.9.7", "1.0.0", "1.0.1", "1.0.2", "1.1.0", "1.5.0"].includes(version);
+    if (["1.1.0", "1.5.0", "1.6.0"].includes(version)) await verifyTeamUpgrade(old, join(dir, "team"), version);
+    const hasBackup = ["0.9.7", "1.0.0", "1.0.1", "1.0.2", "1.1.0", "1.5.0", "1.6.0"].includes(version);
     const scope = "src/private-v100-scope";
     let root = join(dir, "repo"), home = join(dir, "home");
     const call = (source, args, code = 0) => {

@@ -9,6 +9,7 @@ services:
       - no-new-privileges:true
     environment:
       - TWIG_TEAM_PUBLIC_URL
+      - TWIG_TEAM_SOURCE_ALLOW
     ports:
       - "127.0.0.1:8578:8578"
     volumes:

@@ -13,10 +13,17 @@
     "memory.invalidate": "作废记忆", "task.create": "创建任务", "task.claim": "领取任务",
     "task.renew": "续租任务", "task.progress": "更新进度", "task.release": "释放任务",
     "task.handoff": "交接任务", "task.complete": "完成任务",
+    "secret.create": "录入平台密钥", "secret.rotate": "轮换平台密钥", "secret.revoke": "撤销平台密钥",
+    "source.create": "接入业务库", "source.rotate": "轮换业务库密码", "source.revoke": "撤销业务库",
+    "source.authorize": "调整只读授权", "source.catalog": "测试业务库连接", "source.read": "预览业务数据",
   };
+  const settings = { storage: "团队存储", sources: "业务库", secrets: "平台密钥" };
+  const engines = { postgresql: "PostgreSQL", mysql: "MySQL" };
+  const secretTypes = { secret_key: "Secret Key", token: "Token" };
   const firstPage = { project: "", tab: "overview", actor: "", history: [], offset: 0 };
   let page = firstPage;
   let data;
+  let integrations;
   let token = "";
   let inviteUrl = "";
   let request;
@@ -44,14 +51,15 @@
 
   function signOut(message = "") {
     request?.abort();
-    request = data = pending = undefined;
+    request = data = integrations = pending = undefined;
     token = inviteUrl = "";
     page = firstPage;
-    $("editor").close();
+    closeEditor();
     $("link").close();
+    $("add-integration").onclick = null;
     hideLink();
     for (const id of ["content", "fields", "title", "project-id", "projects", "project-select", "recipient",
-      "instructions", "message", "action-error", "as-of"]) $(id).replaceChildren();
+      "editor-title", "instructions", "message", "action-error", "as-of"]) $(id).replaceChildren();
     $("workspace").hidden = $("session").hidden = true;
     $("sign-in").hidden = $("login").disabled = false;
     $("admin-token").value = "";
@@ -75,6 +83,13 @@
         signOut("管理员令牌无效或已更换。请使用当前服务器的管理员令牌重新登录。");
         return;
       }
+      if (path === "integrations") {
+        const result = await response.json();
+        if (request !== controller) return;
+        if (result.code === "unauthorized") return signOut("管理员令牌无效，请重新登录。");
+        if (!response.ok || result.code) throw new Error(integrationError(result.code, body.action));
+        return result;
+      }
       if (response.status === 409) throw new Error("项目、成员或邀请状态冲突。请刷新后核对，已有成员请直接授权。");
       if (response.status === 400) throw new Error("无法处理这些参数。请核对项目、成员、权限或筛选条件。");
       if (!response.ok) throw new TypeError();
@@ -83,7 +98,8 @@
     } catch (error) {
       if (request !== controller) return;
       if (error.constructor === Error) throw error;
-      throw new Error(path === "action"
+      const writing = path === "action" || (path === "integrations" && !["list", "catalog"].includes(body.action));
+      throw new Error(writing
         ? "未确认操作结果。请取消并刷新，核对状态后再决定是否重试。"
         : "暂时无法连接管理服务。请检查网络和服务器后重试。");
     } finally {
@@ -103,8 +119,11 @@
     try {
       const result = await post("data", input);
       if (!result) return;
+      const config = settings[next.tab] ? await post("integrations", { action: "list" }) : undefined;
+      if (settings[next.tab] && !config) return;
       const changed = page.project !== next.project || page.tab !== next.tab;
       data = result;
+      integrations = config;
       page = next;
       $("sign-in").hidden = true;
       $("workspace").hidden = $("session").hidden = false;
@@ -119,7 +138,7 @@
       if (loggingIn) {
         signOut(error.message);
       } else {
-        $("project-select").value = page.project;
+        $("project-select").value = integrations ? "@settings" : page.project;
         $("message").replaceChildren(notice + " " + error.message + " 仍显示上次同步的数据。",
           button("重试", () => load(next, notice)));
       }
@@ -131,13 +150,19 @@
   function projectButton(project, label, className) {
     const item = button(label, () => load({ ...firstPage, project }), className);
     item.dataset.project = project;
-    if (page.project === project) item.setAttribute("aria-current", "page");
+    if (!integrations && page.project === project) item.setAttribute("aria-current", "page");
     return item;
   }
 
   function render() {
     const current = data.projects.find(p => p.project === page.project);
-    $("title").textContent = current?.name || "全部项目";
+    for (const tab of $("settings").children) {
+      if (page.tab === tab.id) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    }
+    $("tabs").hidden = $("invite").hidden = !!integrations;
+    $("add-integration").hidden = !integrations || page.tab === "storage";
+    $("title").textContent = settings[page.tab] || current?.name || "全部项目";
     $("project-id").textContent = current?.project || "";
     $("as-of").textContent = "同步于 " + date(data.asOf);
     $("invite").disabled = !data.projects.length;
@@ -149,10 +174,16 @@
       $("projects").append(item);
       $("project-select").append(new Option(p.name + " · " + p.project, p.project));
     }
-    $("project-select").value = page.project;
+    if (integrations) {
+      const placeholder = new Option("选择团队项目", "@settings");
+      placeholder.disabled = true;
+      $("project-select").prepend(placeholder);
+    }
+    $("project-select").value = integrations ? "@settings" : page.project;
     for (const tab of $("tabs").children) tab.setAttribute("aria-pressed", String(page.tab === tab.id));
     $("content").replaceChildren();
-    if (page.tab === "audit") renderAudit();
+    if (integrations) renderSettings();
+    else if (page.tab === "audit") renderAudit();
     else if (page.tab === "members") renderMembers();
     else renderOverview(current);
   }
@@ -351,6 +382,121 @@
     });
   }
 
+  function integrationError(code, action) {
+    switch (code) {
+      case "locked": return "密钥库已锁定。请在服务主机检查主密钥，重启后刷新。";
+      case "conflict": return "记录已变更。请取消并刷新后核对。";
+      case "unavailable": return "暂时无法连接。请检查允许的地址、TLS、账号权限与密码。MySQL 建议使用主机名和完整 TLS 验证。";
+      case "forbidden":
+      case "invalid":
+        if (action === "authorize") return "无法授权敏感列或已失效的列。请重新测试，只选择允许预览的列。";
+        if (action === "catalog") return "无法读取目录。请检查地址白名单和只读账号权限。";
+        return "请检查名称、凭据和连接配置，确认符合服务端限制。";
+      default: return "服务未能完成请求。请刷新核对状态，再检查服务配置。";
+    }
+  }
+
+  function renderSettings() {
+    const content = $("content");
+    const { backend, vault, allowedHosts, items } = integrations;
+    if (page.tab === "storage") {
+      const backendName = backend === "sqlite" ? "SQLite" : engines[backend];
+      const current = node("div", undefined, "storage-backend");
+      current.append(node("span", "当前团队数据库"), node("strong", backendName));
+      content.append(current, node("p", "团队数据库保存项目、成员、任务和审计记录。要预览项目的外部数据，请单独接入业务库。"),
+        button("管理业务库", () => $("sources").click(), "secondary"),
+        node("h2", "部署 MySQL 或 PostgreSQL"));
+      const steps = node("ol", undefined, "deploy");
+      const file = node("li", "准备专用数据库，将连接串写入仅服务账号可读的文件。将 ");
+      file.append(node("code", "TWIG_TEAM_DATABASE_URL_FILE"), " 设为文件路径。");
+      const init = node("li", "首次启用时，先运行 ");
+      init.append(node("code", "twig team db init"), " 初始化表结构，再用相同的配置启动团队服务。");
+      steps.append(node("li", "切换已有服务前请停服并备份。初始化不会迁移原有团队数据。"),
+        file, init, node("li", "刷新本页，核对当前数据库类型。"));
+      content.append(steps);
+      return;
+    }
+
+    const source = page.tab === "sources";
+    const kind = source ? "source" : "secret";
+    const locked = vault !== "ready";
+    const noHosts = source && !allowedHosts.length;
+    const add = $("add-integration");
+    add.textContent = source ? "接入业务库" : "录入密钥";
+    add.disabled = locked || noHosts || (source && !data.projects.length);
+    add.onclick = () => edit(kind + ".create");
+    const info = node("details", undefined, "vault");
+    info.open = locked || noHosts;
+    const status = locked ? "已锁定" : "已就绪";
+    const hosts = source ? " · 允许 " + allowedHosts.length + " 个地址" : "";
+    const key = node("p", "在服务主机将 ");
+    key.append(node("code", "TWIG_TEAM_MASTER_KEY_FILE"), " 指向主密钥文件，或通过 ",
+      node("code", "TWIG_TEAM_MASTER_KEY"), " 注入主密钥。使用 32 字节随机值的无填充 base64url 编码。请妥善备份，勿直接替换。");
+    const generate = node("p", "首次部署可在源码目录运行 ");
+    generate.append(node("code", "npm run team:keygen -- /path/outside/repo/master.key"), " 生成文件，路径请换为仓库外的安全位置。");
+    info.append(node("summary", "密钥库配置 · " + status + hosts, locked || noHosts ? "danger" : ""), key, generate);
+    if (source) {
+      const allow = node("p", "将允许访问的主机和端口写入 ");
+      allow.append(node("code", "TWIG_TEAM_SOURCE_ALLOW"), "，用英文逗号分隔，如 ", node("code", "db.internal:5432,mysql.internal:3306"), "。");
+      info.append(allow);
+    }
+    info.append(node("p", "配置完成后重启团队服务，刷新本页。"));
+    content.append(node("p", source
+      ? "仅使用只读账号。新连接默认不开放数据，测试连接后可为指定项目选择预览列，每次最多 20 行。"
+      : "Secret Key 和 Token 由服务端加密保存。此处只显示掩码，Agent 无法获取明文。", "settings-intro"), info);
+    const records = items.filter(item => item.kind === kind);
+    if (source && !data.projects.length) empty("请先新建项目，再接入业务库。", button("新建项目", () => edit("project.add")));
+    else if (!records.length) empty(source ? "尚未接入业务库。" : "尚未录入平台密钥。");
+    for (const item of records) renderIntegration(item, locked);
+  }
+
+  function renderIntegration(item, locked) {
+    const source = item.kind === "source";
+    const active = item.status === "active";
+    const row = node("article", undefined, "integration-row");
+    const details = node("div");
+    const title = node("h3", item.name);
+    title.append(node("span", active ? "已保存" : "已撤销", active ? "enabled" : "muted"));
+    const context = source ? item.project + " · " + engines[item.engine] + " · " + item.host + ":" + item.port
+      : item.platform + " · " + secretTypes[item.type];
+    details.append(title, node("p", context));
+    if (source) {
+      const schema = item.engine === "mysql" ? "" : " / " + item.schema;
+      const tls = item.tls === "disable" ? "未启用 TLS" : "TLS 完整验证";
+      details.append(node("p", item.database + schema + " · " + item.user + " · " + tls, "muted"));
+    }
+    // 掩码固定，永远不展示响应中的凭据内容或长度。
+    details.append(node("p", "••••••••　v" + item.revision + " · 更新于 " + date(item.updatedAt), "muted"),
+      node("code", "ID " + item.id, "muted"));
+    if (active && source) {
+      if (!item.tables.length) details.append(node("p", "未授权任何列", "muted"));
+      else {
+        const access = node("details");
+        access.append(node("summary", "已授权 " + item.tables.length + " 张表"));
+        for (const entry of item.tables) access.append(node("p", entry.table + "（" + entry.columns.join("、") + "）"));
+        details.append(access);
+      }
+    }
+    row.append(details);
+    if (active) {
+      const controls = node("div", undefined, "integration-buttons");
+      function control(label, action, style = "quiet") {
+        const btn = button(label, () => edit(action, item), style);
+        btn.setAttribute("aria-label", label + " " + item.name);
+        btn.disabled = locked && action !== "revoke";
+        controls.append(btn);
+      }
+      if (source) {
+        control("测试连接与授权", "catalog", "secondary");
+        if (item.tables.length) control("清空授权", "authorize");
+      }
+      control("轮换", "rotate");
+      control("撤销", "revoke", "quiet danger");
+      row.append(controls);
+    }
+    $("content").append(row);
+  }
+
   function field(label, name, value = "", options) {
     const wrap = node("label", label);
     const control = node(options ? "select" : "input");
@@ -358,6 +504,18 @@
     control.required = true;
     if (options) {
       for (const [id, text] of options) control.append(new Option(text, id));
+    } else if (name === "value") {
+      control.type = "password";
+      control.autocomplete = "new-password";
+      control.spellcheck = false;
+      control.addEventListener("input", () => {
+        control.setCustomValidity(control.value.length > 4096 ? "凭据不能超过 4096 个字符。"
+          : control.value.trim() ? "" : "凭据不能全为空格。");
+      });
+    } else if (integrations && pending.action !== "project.add") {
+      control.autocapitalize = "none";
+      control.spellcheck = false;
+      control.maxLength = ["name", "platform"].includes(name) ? 64 : 63;
     } else if (name === "ttlMinutes") {
       control.type = "number";
       control.min = "1";
@@ -376,9 +534,167 @@
     return control;
   }
 
+  function editSource() {
+    $("editor").className = "source-form";
+    const project = field("所属项目", "project", "", [["", "选择项目"],
+      ...data.projects.map(p => [p.project, p.name + " · " + p.project])]);
+    if (data.projects.length === 1) project.value = data.projects[0].project;
+    const engine = field("数据库类型", "engine", "postgresql", Object.entries(engines));
+    const address = field("允许的地址", "address", "", [["", "选择主机和端口"], ...integrations.allowedHosts.map(host => [host, host])]);
+    field("数据库名", "database");
+    const schema = field("模式（Schema）", "schema", "public");
+    field("只读账号", "user");
+    const tls = field("连接安全", "tls", "verify-full", [["verify-full", "TLS 完整验证"], ["disable", "关闭 TLS（仅限可信隔离网络）"]]);
+    function validate() {
+      const mysql = engine.value === "mysql";
+      schema.parentElement.hidden = schema.disabled = mysql;
+      const ip = /^\d+\.\d+\.\d+\.\d+:/.test(address.value);
+      tls.setCustomValidity(mysql && ip && tls.value === "verify-full"
+        ? "MySQL 的 TLS 完整验证需要使用主机名。仅在可信隔离网络中可关闭 TLS。" : "");
+    }
+    for (const control of [engine, address, tls]) control.onchange = validate;
+    field("账号密码", "value");
+  }
+
+  function editIntegration(action, item) {
+    if (item.id) {
+      pending.id = item.id;
+      pending.expectedRevision = item.revision;
+    }
+    const kind = item.kind || action.split(".")[0];
+    const source = kind === "source";
+    const title = actions[action] || actions[kind + "." + action];
+    $("editor-title").textContent = title;
+    $("submit").textContent = title;
+    switch (action) {
+      case "secret.create":
+        field("名称", "name");
+        field("平台", "platform");
+        field("凭据类型", "type", "secret_key", Object.entries(secretTypes));
+        field("密钥或令牌", "value");
+        return "只在最后一栏填写凭据。名称和平台会以明文显示。";
+      case "source.create":
+        field("连接名称", "name");
+        editSource();
+        return "请使用专用只读账号。建议使用主机名和完整 TLS 验证。保存后需测试连接并选择列，项目才能预览数据。";
+      case "rotate":
+        field(source ? "新密码" : "新密钥或令牌", "value");
+        return "替换「" + item.name + "」在 twig 保存的凭据。请在" +
+          (source ? "原数据库" : "原平台") + "生成新凭据，并确保旧凭据失效。";
+      case "revoke":
+        $("submit").textContent = "确认撤销";
+        return "撤销「" + item.name + "」后，twig 保存的凭据无法恢复。请同时在" +
+          (source ? "原数据库" : "原平台") + "使旧凭据失效。";
+      case "authorize":
+        pending.tables = [];
+        $("submit").textContent = "清空授权";
+        return "移除「" + item.name + "」的全部列授权？项目 " + item.project + " 将无法预览该业务库。连接和密码会保留。";
+      case "catalog":
+        $("editor").className = "source-form";
+        $("editor-title").textContent = "测试连接与授权";
+        $("submit").hidden = true;
+        loadCatalog(item);
+        return "正在测试「" + item.name + "」并读取表和列…";
+    }
+  }
+
+  async function loadCatalog(item) {
+    try {
+      const result = await post("integrations", pending);
+      if (!result) return;
+      pending.action = "authorize";
+      const granted = new Map(item.tables.map(entry => [entry.table, new Set(entry.columns)]));
+      const count = node("p");
+      count.setAttribute("role", "status");
+      const fields = $("fields");
+      const list = node("div", undefined, "catalog");
+      const choices = [];
+      for (const { table, columns } of result.tables) {
+        if (!columns.length) continue;
+        const group = node("fieldset");
+        group.append(node("legend", table));
+        for (const column of columns) {
+          const label = node("label");
+          const input = node("input");
+          input.type = "checkbox";
+          input.checked = granted.get(table)?.has(column) || false;
+          choices.push({ table, column, input });
+          label.append(input, column);
+          group.append(label);
+        }
+        list.append(group);
+      }
+      function update() {
+        const tables = new Map();
+        for (const { table, column, input } of choices) {
+          if (!input.checked) continue;
+          if (!tables.has(table)) tables.set(table, []);
+          tables.get(table).push(column);
+        }
+        const selected = [...tables].map(([table, columns]) => ({ table, columns }));
+        const total = selected.reduce((n, entry) => n + entry.columns.length, 0);
+        const over = selected.length > 20 || selected.some(entry => entry.columns.length > 20);
+        count.textContent = "已选 " + selected.length + " 张表，" + total + " 列" + (over ? "，超过上限" : "");
+        count.className = over ? "error" : "muted";
+        pending.tables = selected;
+        $("submit").disabled = over;
+        $("submit").textContent = total ? "保存只读授权" : "清空授权";
+        $("submit").className = total ? "primary" : "destructive";
+        $("submit").hidden = !total && !item.tables.length;
+      }
+      list.addEventListener("change", update);
+      $("instructions").textContent = "「" + item.name + "」连接成功。项目 " + item.project + " 仅可预览所选列。最多 20 张表，每表 20 列。敏感列不可授权。";
+      if (choices.length) {
+        const toolbar = node("div", undefined, "section-title");
+        if (choices.length > 20) {
+          const filter = node("input");
+          filter.type = "search";
+          filter.placeholder = "筛选表名或列名";
+          filter.setAttribute("aria-label", filter.placeholder);
+          filter.onkeydown = event => {
+            if (event.key === "Enter") event.preventDefault();
+          };
+          filter.oninput = () => {
+            const value = filter.value.trim().toLowerCase();
+            for (const { table, column, input } of choices) {
+              input.parentElement.hidden = !table.toLowerCase().includes(value) && !column.toLowerCase().includes(value);
+            }
+            for (const group of list.children) group.hidden = !group.querySelector("label:not([hidden])");
+          };
+          fields.append(filter);
+        }
+        toolbar.append(count, button("清空全部", () => {
+          for (const choice of choices) choice.input.checked = false;
+          update();
+        }));
+        fields.append(toolbar, list);
+      } else fields.append(node("p", "没有可授权的基础表或列，请检查账号权限。", "muted"));
+      update();
+    } catch (error) {
+      $("instructions").textContent = "无法加载「" + item.name + "」的表和列。";
+      $("action-error").textContent = error.message;
+    }
+  }
+
+  function integrationInput(input) {
+    if (input.action === "source.create") {
+      const [host, port] = input.address.split(":");
+      delete input.address;
+      input.host = host;
+      input.port = Number(port);
+      if (input.engine === "mysql") input.schema = input.database;
+    }
+    for (const key of ["name", "platform", "database", "schema", "user"]) {
+      if (key in input) input[key] = input[key].trim();
+    }
+    return input;
+  }
+
   function edit(action, item = {}) {
     if (request) return;
-    const danger = ["ungrant", "member.revoke", "invite.revoke"].includes(action);
+    const danger = ["ungrant", "member.revoke", "invite.revoke", "revoke", "authorize"].includes(action);
+    $("editor").className = "";
+    $("submit").hidden = $("submit").disabled = false;
     pending = { action };
     $("editor-title").textContent = actions[action];
     $("action-error").textContent = "";
@@ -430,6 +746,8 @@
         pending.id = item.id;
         hint = "撤销 " + item.member + " 加入 " + item.project + " 的邀请？原链接将立即失效。";
         break;
+      default:
+        hint = editIntegration(action, item);
     }
     if (hint) $("instructions").textContent = hint;
     $("editor").showModal();
@@ -437,15 +755,28 @@
 
   $("action-form").addEventListener("submit", async event => {
     event.preventDefault();
-    if (request || !pending) return;
+    if (request || !pending || $("submit").hidden || $("submit").disabled) return;
     const input = { ...pending, ...Object.fromEntries(new FormData(event.target)) };
     if ("ttlMinutes" in input) input.ttlMinutes = Number(input.ttlMinutes);
     $("submit").disabled = $("cancel").disabled = true;
     $("action-error").textContent = "";
     try {
-      const result = await post("action", input);
+      const integration = integrations && input.action !== "project.add";
+      const operation = integration ? post("integrations", integrationInput(input)) : post("action", input);
+      if ("value" in input) {
+        event.target.elements.namedItem("value").value = "";
+        delete input.value;
+      }
+      const result = await operation;
       if (!result) return;
-      $("editor").close();
+      closeEditor();
+      if (integration) {
+        const notice = input.action === "source.create" ? "连接已保存。请测试连接并选择可预览的列。"
+          : input.action === "authorize" ? (input.tables.length ? "已保存只读授权。" : "已清空授权。")
+          : $("editor-title").textContent + "成功。";
+        await load(page, notice);
+        return;
+      }
       if (result.invite) showInvite(result.invite);
       const next = input.action === "project.add" ? { ...firstPage, project: input.project }
         : { ...firstPage, project: page.project ? (input.project ?? page.project) : "", tab: "members" };
@@ -456,10 +787,25 @@
       $("submit").disabled = $("cancel").disabled = false;
     }
   });
+  function closeEditor() {
+    pending = undefined;
+    $("action-form").reset();
+    $("fields").replaceChildren();
+    $("editor").close();
+  }
+
+  function cancelEditor() {
+    if (request && pending?.action === "catalog") {
+      request.abort();
+      request = undefined;
+    }
+    if (!request) closeEditor();
+  }
   $("editor").addEventListener("cancel", event => {
-    if (request) event.preventDefault();
+    event.preventDefault();
+    cancelEditor();
   });
-  $("cancel").onclick = () => $("editor").close();
+  $("cancel").onclick = cancelEditor;
 
   function hideLink() {
     clearTimeout(revealTimer);
@@ -509,6 +855,9 @@
   $("new-project").onclick = () => edit("project.add");
   $("invite").onclick = () => edit("invite.create");
   $("project-select").onchange = event => load({ ...firstPage, project: event.target.value });
+  for (const tab of $("settings").children) {
+    tab.onclick = () => load({ ...firstPage, tab: tab.id });
+  }
   for (const tab of $("tabs").children) {
     tab.onclick = () => load({ ...firstPage, project: page.project, tab: tab.id });
   }
