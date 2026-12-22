@@ -373,3 +373,206 @@ export interface TeamPage {
   items: TeamRecord[];
   nextOffset: number | null;
 }
+
+/** 个人记忆也属于项目，归属成员只能从令牌推导。 */
+export type TeamMemoryScope = "project" | "feature" | "personal";
+
+export interface TeamMemoryKey {
+  project: string;
+  scope: TeamMemoryScope;
+  feature?: string;
+  key: string;
+}
+
+export interface TeamMemoryWriteInput extends TeamMemoryKey {
+  content?: string;
+  source?: string;
+  expectedRevision: number;
+  expiresAt?: string;
+  reason?: string;
+  invalidate?: boolean;
+}
+
+export interface TeamMemorySearchInput {
+  project: string;
+  scope?: TeamMemoryScope;
+  feature?: string;
+  query?: string;
+  includeInactive?: boolean;
+  offset?: number;
+  limit?: number;
+}
+
+export interface TeamMemoryHistoryInput extends TeamMemoryKey {
+  offset?: number;
+  limit?: number;
+}
+
+export interface TeamMemoryRecord extends TeamMemoryKey {
+  content: string;
+  source: string;
+  expiresAt?: string;
+  reason?: string;
+  revision: number;
+  author: string;
+  createdAt: string;
+  status: "active" | "expired" | "invalidated";
+}
+
+export interface TeamMemoryPage {
+  items: TeamMemoryRecord[];
+  nextOffset: number | null;
+}
+
+/** 作废是永久事件，过期则按每次读取的时间计算。 */
+export type TeamMemoryEvent = Omit<TeamMemoryRecord, "status"> & { invalidated: boolean };
+
+export type TeamTaskAction = "create" | "claim" | "renew" | "progress" | "release" | "handoff" | "complete";
+
+export interface TeamTaskWriteInput {
+  project: string;
+  key: string;
+  action: TeamTaskAction;
+  expectedRevision: number;
+  title?: string;
+  dependsOn?: string[];
+  session?: string;
+  lease?: string;
+  ttlSeconds?: number;
+  progress?: string;
+  to?: string;
+}
+
+export interface TeamTaskListInput {
+  project: string;
+  key?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface TeamTaskEventsInput {
+  project: string;
+  after?: number;
+  limit?: number;
+}
+
+export interface TeamTask {
+  project: string;
+  key: string;
+  title: string;
+  revision: number;
+  state: "todo" | "blocked" | "active" | "handoff" | "done";
+  dependsOn: string[];
+  blockedBy: string[];
+  author: string;
+  createdAt: string;
+  owner?: string;
+  session?: string;
+  expiresAt?: string;
+  progress?: string;
+  to?: string;
+}
+
+export interface TeamTaskEvent extends TeamTask {
+  cursor: number;
+  action: TeamTaskAction;
+  unblocked: string[];
+}
+
+export type TeamTaskResult = TeamTask & { lease?: string };
+export type TeamTaskPage = { items: TeamTask[]; nextOffset: number | null };
+export type TeamTaskEvents = { items: TeamTaskEvent[]; nextCursor: number; hasMore: boolean };
+export type TeamTaskHead = { event: TeamTaskEvent; assigned: boolean; blockers: string[] };
+export type TeamTaskDependency = { key: string; done: boolean; dependents: number };
+
+export interface TeamInviteInput {
+  project: string;
+  member: string;
+  role: TeamRole;
+  ttlMinutes: number;
+}
+
+export interface TeamInvitation {
+  id: string;
+  project: string;
+  member: string;
+  role: TeamRole;
+  expiresAt: string;
+}
+
+export interface TeamInvitationEvent extends TeamInvitation {
+  action: "create" | "redeem" | "revoke";
+  createdAt: string;
+}
+
+export interface TeamInvitationState {
+  invitation: TeamInvitation;
+  terminal: "redeem" | "revoke" | null;
+  occupied: boolean;
+}
+
+export type TeamInvitationSummary = TeamInvitation & {
+  status: "pending" | "redeemed" | "revoked" | "expired" | "conflict";
+};
+
+export interface TeamStartInput {
+  project: string;
+  feature?: string;
+}
+
+export interface TeamStart extends TeamProject {
+  member: string;
+  role: TeamRole;
+  asOf: string;
+  specs: TeamPage;
+  decisions: TeamPage;
+  progress: TeamPage;
+  handoffs: TeamPage;
+  memories: TeamMemoryPage;
+  featureMemories: TeamMemoryPage;
+  tasks: TeamTaskPage;
+  cursor: number;
+}
+
+export type TeamAuditAction = "admin.rotate" | "admin.revoke" | "project.add" | "member.add" | "member.rotate"
+  | "member.revoke" | "grant" | "ungrant" | "invite.create" | "invite.revoke" | "invite.redeem"
+  | "record.publish" | "memory.write" | "memory.invalidate" | `task.${TeamTaskAction}`;
+
+export interface TeamAuditEntry {
+  id: number;
+  createdAt: string;
+  actor: string;
+  action: TeamAuditAction;
+  project?: string;
+  target?: string;
+  role?: TeamRole;
+  revision?: number;
+}
+
+export type TeamAuditData = Omit<TeamAuditEntry, "id" | "createdAt">;
+export interface TeamAdminQuery {
+  project?: string;
+  actor?: string;
+  before?: number;
+  taskOffset?: number;
+}
+
+export interface TeamAdminProject extends TeamProject {
+  memberCount: number;
+  recordCount: number;
+  memoryCount: number;
+  tasks: Record<TeamTask["state"], number>;
+}
+
+export type TeamAdminTask = Pick<TeamTask,
+  "key" | "title" | "revision" | "state" | "owner" | "to" | "blockedBy" | "progress" | "author" | "createdAt">;
+
+export interface TeamAdminOverview extends Omit<TeamAccess, "projects"> {
+  asOf: string;
+  projects: TeamAdminProject[];
+  invitations: TeamInvitationSummary[];
+  tasks: { items: TeamAdminTask[]; nextOffset: number | null };
+  audit: { items: TeamAuditEntry[]; nextBefore: number | null };
+}
+
+export type TeamAdminResult = { ok: true; invite?: TeamInvitation & { code: string } };

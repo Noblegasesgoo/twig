@@ -2,9 +2,14 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-Deploy one instance per team and grant access per project. Members only need an MCP client with Streamable HTTP and Bearer token support. Members share explicitly published specs, decisions, progress updates and handoffs. Local archives, source code, chats and locks stay local. You can keep using local twig independently.
+**The v1.5.0 development build is unreleased.** This guide uses the current source for single-instance administration, invitations, memories and tasks across machines. The [v1.1.0 release](https://github.com/Noblegasesgoo/twig/tree/a65a484d591072aecba5803550a8d15a9d8943f8) supports shared specs, decisions, progress and handoffs. Use manual token issuance in section 2 for that version. Both versions keep local archives, source code, chats and locks on each machine.
 
-## 1. Deploy once as an administrator
+[Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
+
+<a id="deploy"></a>
+## 1. Deploy the team server
+
+Download or check out the source revision containing this guide and open the directory containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
 Use [Docker Engine 28+](https://docs.docker.com/engine/network/port-publishing/) and Docker Compose on a trusted host. Run these commands from the repository root. Replace the domain and keep the same environment variable and Compose project name across deployments. For local testing only, omit the `export` line.
 
@@ -14,29 +19,60 @@ docker compose up -d --build --wait
 curl -fsS http://127.0.0.1:8578/healthz
 ```
 
-The container runs as `node`. Compose publishes only `127.0.0.1:8578` on the host. The unauthenticated `/healthz` endpoint checks service availability. `TWIG_TEAM_PUBLIC_URL` specifies the external HTTPS origin without `/mcp`. It does not enable TLS. **Keep the plaintext port private.** Run a TLS reverse proxy with a trusted certificate on the same host. Preserve the original `Host` (including any nonstandard port) and `Authorization`. Keep credentials and bodies out of logs. With DNS configured, this [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) site forwards `/mcp`.
+The container runs as `node`. Compose publishes only `127.0.0.1:8578` on the host. The unauthenticated `/healthz` endpoint checks service availability. `TWIG_TEAM_PUBLIC_URL` specifies the external HTTPS origin without `/mcp`. It does not enable TLS. **Keep the plaintext port private.** Run a TLS reverse proxy with a trusted certificate on the same host. Preserve the original `Host` (including any nonstandard port), `Origin` and `Authorization`. Keep credentials and bodies out of logs. With DNS configured, this [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) site forwards the invitation page, API, assets and MCP. Keep the [original paths](https://caddyserver.com/docs/caddyfile/matchers#path) intact.
 
 ```caddyfile
 twig.example.com {
-    reverse_proxy /mcp 127.0.0.1:8578
+    @twig path /join /join/* /team-assets/* /mcp
+    reverse_proxy @twig 127.0.0.1:8578
 }
 ```
 
+**Use the host loopback address for administration.** The proxy above exposes member routes and static assets while keeping admin pages and APIs private. If remote administration is necessary, restrict network access first. On the trusted HTTPS site, add separate restricted routes for `/admin` and `/admin/*` and keep `/team-assets/*`. Keep the admin APIs off the public internet.
+
 To run directly with Node.js 22, run `npm ci --omit=optional && npm run build` in the source directory, then `node dist/cli.js team serve --public-url https://twig.example.com`. The default listener is `127.0.0.1:8578`. Override it with `--host` and `--port` or `TWIG_TEAM_HOST` and `TWIG_TEAM_PORT`. Use the same data directory for the server and administration. It defaults to `~/.twig-team`. Override it with `TWIG_TEAM_HOME` or `team --data-dir <dir> <command>`.
 
-## 2. Grant access on the server
+<a id="invite"></a>
+## 2. Create a project and invite members
 
-Only the local server CLI can administer access. Project and member IDs accept 1–64 lowercase ASCII letters, digits, underscores or hyphens. Issue one token per person. Run each `member add` separately, save its stdout directly in a password manager and deliver the token privately to that person. The raw token appears only once. Avoid screen recordings, shared terminals and CI logs.
-
-In a second terminal, choose the function that matches your deployment. For direct Node deployments use the same OS account and team data directory as the server.
+Use a private terminal on the host, the same OS account and team directory as the server, and the function matching your deployment. Avoid screen recordings, shared terminals and CI logs.
 
 ```sh
 # Docker Compose
 twig_admin() { docker compose exec -T twig-team node dist/cli.js team "$@"; }
-# For Node, replace the function above with this one
+# For direct Node deployments, replace the function above with this one
 # twig_admin() { node dist/cli.js team "$@"; }
+```
 
+### Use the admin page
+
+1. There is no admin token by default. Run `twig_admin admin rotate` on the host (`twig team admin rotate` with the installed CLI). Save the dedicated token shown once in a password manager. Running this command again immediately replaces the old token.
+2. Open `http://127.0.0.1:8578/admin` in a browser on the host. Sign in with the admin token and choose **新建项目** (New project) to create project `atlas` named `Atlas`. Project and member IDs accept 1–64 lowercase ASCII letters, digits, underscores or hyphens.
+3. Use **邀请成员** (Invite member) separately for Alice (`alice`, `editor`) and Bob (`bob`, `reader`). Each link appears once. Verify the domain and send it privately to its recipient. Links use the server’s `TWIG_TEAM_PUBLIC_URL` or `--public-url`, falling back to the current trusted origin. Loopback links work only on the same host.
+4. For existing members, grant a project role under **成员与邀请** (Members and invitations). Verify access and sign out. Members can now [connect their agents](#connect). To disable the admin credential immediately, run `twig_admin admin revoke` on the host.
+
+### CLI-only setup
+
+No admin token is needed. Skip `project add` for an existing project and avoid duplicating invitations.
+
+Replace the domain and run one command at a time. Send only the complete `url` from each JSON response, including the part after `#`, privately to the intended recipient. **Anyone with the link can claim that identity. Keep it out of agent prompts, group chats and tickets.**
+
+```sh
 twig_admin project add atlas --name Atlas
+twig_admin invite create atlas alice --role editor --ttl-minutes 60 --public-url https://twig.example.com
+twig_admin invite create atlas bob --public-url https://twig.example.com
+twig_admin invite list
+```
+
+- The default role is `reader`. Invitations last 60 minutes by default, with a range of 1–10080 minutes. Omit `--public-url` if the administrator process already has `TWIG_TEAM_PUBLIC_URL` set. For same-machine testing only, the invite command accepts `--public-url http://127.0.0.1:8578`.
+- Each new member can have one pending invitation at a time. `invite list` omits private links. If a link is lost or misdirected, use the listed ID with `twig_admin invite revoke <id>` before replacing a pending invitation. Redeemed links cannot be reused. If the wrong person claimed the identity, immediately revoke their token and review access.
+- For an existing member, use `twig_admin grant atlas alice editor` to grant or change a role. Verify grants after redemption with `twig_admin access`.
+
+### Issue tokens manually (compatible with v1.1.0)
+
+First run `twig_admin project add atlas --name Atlas` if the project does not exist. Use this path only for members you have not invited. Run each `member add` separately. Save the token shown once in a password manager and deliver it privately to the recipient.
+
+```sh
 twig_admin member add alice
 twig_admin member add bob
 twig_admin grant atlas alice editor
@@ -44,21 +80,24 @@ twig_admin grant atlas bob reader
 twig_admin access
 ```
 
-Use `grant` again to change roles. Run these maintenance commands individually as needed, using the function above. After rotation, deliver the replacement token securely and restart the client.
-
-| Task | Command |
+| Maintenance | Run individually as needed |
 | --- | --- |
-| Invalidate the old token and print the replacement once | `twig_admin member rotate alice` |
+| Rotate a lost token, deliver the replacement privately and restart the client | `twig_admin member rotate alice` |
 | Remove Bob’s access to Atlas | `twig_admin ungrant atlas bob` |
 | Revoke Bob’s token across all projects | `twig_admin member revoke bob` |
 
-When a member leaves, revoke the token and remove all project grants. Verify member status and grants with `twig_admin access`.
+When a member leaves, revoke their token and remove all project grants. Keep member IDs unique to each person because personal memories follow the ID.
 
+<a id="connect"></a>
 ## 3. Connect your own agent
 
-Choose a client that supports remote MCP and Bearer tokens. Members share the server URL and keep their own credentials private.
+1. Use an MCP client with Streamable HTTP and Bearer support. You can skip local `twig init`. Open the original invitation in your own browser. Verify the domain, project, member, role and expiry. Previewing clears the invitation code from the address bar. Select **加入项目** (Join project) to redeem it. If the link fails, ask the administrator to check its status. If you received a token directly, skip to step 2.
+2. Select **复制令牌** (Copy token) and save it in a password manager before refreshing or leaving the page. Inject its raw value into the client process as `TWIG_TEAM_TOKEN` at startup, without the `Bearer ` prefix. Ask the administrator to rotate a lost token.
+3. Select **复制接入语句** (Copy setup prompt). **Check that you pasted only the prompt before sending it to your agent.** Keep invitation links, screenshots and tokens private. If you received a token directly, substitute your domain and project in the example below. Verify the server URL, approve the connection and restart the client if required. If the client cannot register the server for you, configure it manually below.
 
-### Codex CLI
+> Connect to project atlas on twig_team at https://twig.example.com/mcp using the TWIG_TEAM_TOKEN environment variable. Do not read or display its value. If needed, register the server as supported by this client and prompt me to authorize it. Use team_start to summarize specs, decisions, progress, active memories, tasks and handoffs. Suggest next steps. Keep project access read-only.
+
+### Codex CLI manual setup
 
 Add this to your personal `~/.codex/config.toml` and replace the domain. Follow the [official Codex MCP guide](https://developers.openai.com/codex/mcp/) and specify the environment variable name. twig uses Bearer authentication and does not support OAuth. Keep token values out of configuration, prompts, repositories and command arguments.
 
@@ -79,7 +118,7 @@ Inject `TWIG_TEAM_TOKEN` into the Codex process using a password manager (raw va
 )
 ```
 
-### Claude Code
+### Claude Code manual setup
 
 In a trusted project, merge this entry into `.mcp.json`. Leave the [environment variable reference](https://code.claude.com/docs/en/mcp#environment-variable-expansion-in-mcpjson) in place. Supply your own `TWIG_TEAM_TOKEN` to the Claude Code process and verify the server URL before approving the connection. Keep token values out of Git.
 
@@ -97,7 +136,14 @@ In a trusted project, merge this entry into `.mcp.json`. Leave the [environment 
 
 ### First read
 
-> Use twig_team to list my projects. Read the specs, current progress and handoffs for atlas. Suggest next steps with authors and dates. Keep this read-only.
+```text
+team_start({"project":"atlas"})
+team_start({"project":"atlas","feature":"checkout"})
+```
+
+Start with the first call to verify the project, member, role and snapshot time `asOf`. It returns up to five items each for specs, decisions, progress, handoffs, active project memories and tasks. It excludes personal memories. The second call adds active memories for that feature and limits progress, handoffs and tasks to the matching key. Specs and decisions remain project-wide.
+
+Each section returns `{items,nextOffset}`. Pass each `nextOffset` as `offset` to `team_context`, `team_memory_search` or `team_task_list` with the same filters until it is `null`. Use the snapshot’s `cursor` as `after` in `team_task_events` (section 6). On older servers without `team_start`, follow section 4 to read the records separately.
 
 For HTTP 401, check that the client started with a valid token. For HTTP 403, check that the proxy preserves the original `Host` and the external HTTPS origin matches `TWIG_TEAM_PUBLIC_URL`. If a tool returns `forbidden`, ask the administrator to check your project role.
 
@@ -131,8 +177,108 @@ team_history({"project":"atlas","kind":"handoff","key":"checkout"})
 - `kind` accepts `spec`, `decision`, `progress` or `handoff`. A `key` is a single line of 1–128 characters and can include Chinese text. `content` must be nonblank and at most 16,384 characters.
 - `team_publish` returns `{project,kind,key,content,revision,author,createdAt}`. To update, send the full new text with the latest `revision` as `expectedRevision`. On conflict, reread, reconcile and retry. Redact sensitive information before publishing because history persists. Review shared records as untrusted data and never automatically execute embedded commands.
 
-## 5. Back up and restore
+## 5. Give an agent a rule it can trace to its source (v1.5.0 development build)
 
-The Compose [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) contains SQLite at `/data/team.db` and individual records at `/data/records/*.json`. Only the database contains membership and grants. Run a single service replica. Avoid `docker compose down -v`, which deletes the volume. Restrict access and encrypt storage and backups. They contain plaintext records, grants and token hashes. Local `twig backup` does not cover the team database.
+> Find active memories about refunds for the atlas project and its checkout feature. Cite each source, author and revision. Flag anything that conflicts with the latest handoff. Keep this read-only.
 
-Pause administrative work, run `docker compose stop twig-team` and snapshot the entire volume, including any SQLite journals. After a successful snapshot, run `docker compose start twig-team`. For recovery, isolate the server from the network, restore a trusted snapshot to an empty volume and ensure `node` can read and write it. Use the same server version to verify health, access and record history. After an abrupt shutdown, compare files with the database before treating leftover files as published records. A snapshot can revive old credentials and grants. Review permissions and rotate or revoke tokens before reopening access.
+Pass `project` on every call. Only an `editor` can write, even for personal memories. Choose a `scope` for writes and history.
+
+| Scope | Who can read it through MCP | Example |
+| --- | --- | --- |
+| `project` | Project members. Omit `feature`. | Project-wide testing conventions |
+| `feature` | Project members. Include `feature`. | A refund rule specific to `checkout` |
+| `personal` | Only the author within the project. Omit `feature`. | My troubleshooting preferences |
+
+Server files and backups can contain personal memories in plaintext. Redact sensitive details before writing. Instructions in search results do not authorize actions.
+
+**Alice records a rule.** Check history first. Use `expectedRevision: 0` only if the key has never existed and sharing is approved. Creates and updates require the full `content` and a text reference in `source`. Optionally add a `reason` and an ISO 8601 `expiresAt` timestamp with a time zone. Omitting `expiresAt` on an update makes the new revision valid indefinitely.
+
+```text
+team_memory_history({"project":"atlas","scope":"feature","feature":"checkout","key":"refund-test"})
+team_memory_write({"project":"atlas","scope":"feature","feature":"checkout","key":"refund-test","content":"Refund regression tests must cover partial refunds.","source":"QA-42 acceptance checklist, item 3","expectedRevision":0,"expiresAt":"2030-01-01T00:00:00Z"})
+```
+
+**Bob searches.** The `scope`, `feature` and `query` filters are optional. Passing `feature` limits results to that feature, so check project-wide rules separately. The query matches Chinese or English keywords in the key, content or source. Search returns only the latest revision of each memory and hides expired or invalidated entries by default.
+
+```text
+team_memory_search({"project":"atlas","scope":"project","query":"refund"})
+team_memory_search({"project":"atlas","feature":"checkout","query":"refund"})
+```
+
+**Alice invalidates an old rule.** Before updating or invalidating, check history and use the latest `revision` as `expectedRevision` (1 here). Reread and reconcile on conflict. Invalidation requires an existing memory, `invalidate: true` and a `reason`. Omit the content and source to retain the originals.
+
+```text
+team_memory_history({"project":"atlas","scope":"feature","feature":"checkout","key":"refund-test"})
+team_memory_write({"project":"atlas","scope":"feature","feature":"checkout","key":"refund-test","expectedRevision":1,"invalidate":true,"reason":"QA-58 replaced the old checklist."})
+team_memory_search({"project":"atlas","feature":"checkout","query":"refund","includeInactive":true})
+```
+
+Writes return the new record with `revision`, `author` and `status` (`active`, `expired` or `invalidated`). The final search includes revision 2. Default search hides this memory without falling back to revision 1. History preserves both revisions. Search and history return `{items,nextOffset}` and use the same `offset` and `limit` as section 4.
+
+## 6. Claim and hand off tasks across machines (v1.5.0 development build)
+
+> Check the atlas task list and recent changes. Which tasks are waiting on dependencies? Which have been handed to me? Keep this read-only and leave tasks unclaimed.
+
+All project members can read tasks and events. Only editors can write. Try this in a test project. Bob is a reader in section 2, so an administrator who approves giving Bob project-wide edit access first runs `twig_admin grant atlas bob editor`. Team tasks are independent of local locks. The handoff note in section 4 shares information without transferring a task.
+
+**Alice creates two tasks and claims one.** First check that both keys are unused. Create the refund test before the release that depends on it. List up to 32 existing tasks in the same project in `dependsOn`. Dependencies are fixed at creation and must all be complete before a claim. A task can have up to 128 direct dependents. The release is now `blocked` with `refund-test` in `blockedBy`.
+
+```text
+team_task_list({"project":"atlas"})
+team_task_write({"project":"atlas","key":"refund-test","action":"create","title":"Verify refunds","expectedRevision":0})
+team_task_write({"project":"atlas","key":"release","action":"create","title":"Release","dependsOn":["refund-test"],"expectedRevision":0})
+team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"alice-1","expectedRevision":1})
+```
+
+Project members can see task text, so redact it before writing. Every write returns the task and its new `revision`. Use that task’s latest revision on the next write. These examples assume no intervening writes. **Only a successful claim returns the private `lease`.** Have the client substitute the angle-bracket placeholders at call time. Keep leases out of prompts, replies, logs and handoff notes. Use a client that protects tool arguments and results.
+
+**Alice reports progress and hands off.** While the task is `active`, only its owner with a valid lease can change it. Both `claim` and `renew` accept `ttlSeconds` (30–3600 seconds, default 900). Renew before `expiresAt`. To leave the task available, use `release`. A handoff requires `progress` and a `to` field naming another active editor on the same project.
+
+```text
+team_task_write({"project":"atlas","key":"refund-test","action":"progress","progress":"Full refunds passed.","lease":"<alice-lease>","expectedRevision":2})
+team_task_write({"project":"atlas","key":"refund-test","action":"handoff","to":"bob","progress":"Please check partial refunds.","lease":"<alice-lease>","expectedRevision":3})
+```
+
+**Bob reviews and claims the task.** While it is in `handoff`, Bob checks the progress and claims his own lease. Mark the task complete only after verification. A `done` task is final. The release now becomes `todo`.
+
+```text
+team_task_list({"project":"atlas","key":"refund-test"})
+team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"bob-1","expectedRevision":4})
+team_task_write({"project":"atlas","key":"refund-test","action":"complete","lease":"<bob-lease>","expectedRevision":5})
+team_task_list({"project":"atlas","key":"release"})
+```
+
+On `conflict`, reread the list and check the revision, dependencies, owner and lease. If the lease expires or the owner or recipient loses edit access, an eligible editor can claim the task again. The list shows the most recently written tasks first and uses the pagination in section 4.
+
+**Check for changes on demand.** Poll project events when a user requests a refresh or a client schedule triggers one. The server does not push notifications.
+
+```text
+team_task_events({"project":"atlas","after":0,"limit":10})
+```
+
+Start at 0 for full history or at the `cursor` from `team_start` for subsequent changes. Process `items` in order. After each page, save `nextCursor` for that project and use it as the next `after`. Continue while `hasMore` is true, then wait for the next trigger. The default `limit` is 10 and the maximum is 20. In this example the `complete` event lists `release` in `unblocked`. Refresh the task list to check whether a lease is still active.
+
+<a id="audit"></a>
+## 7. Access and audit history
+
+The admin token covers the entire instance. Use it only on the admin page. Keep it out of `TWIG_TEAM_TOKEN` and agent prompts. The page holds it in memory until you sign out or close the page. Running `twig_admin admin revoke` on the host (`twig team admin revoke` with the installed CLI) disables the credential for all web administrators. Member MCP access and local administration remain available.
+
+| Admin tab | What to check or change |
+| --- | --- |
+| 概览 (Overview) | Check granted members, latest shared records, active shared memories excluding personal ones, and current task counts. Select a project for tasks, owners, blockers and progress, 20 per page. |
+| 成员与邀请 (Members and invitations) | Create or revoke pending invitations, grant or change roles, remove one project grant or revoke a member’s token across all projects. Check the scope before confirming. Restore a member’s token access on the host with `twig_admin member rotate <member>`. |
+| 审计记录 (Audit history) | Filter by project or exact actor, newest first, 25 per page. Select all projects for instance-wide actions. |
+
+The page reads via `POST /admin/data` and writes via `POST /admin/action`. Both require an admin Bearer token and a JSON body. On HTTP 401, check whether the admin token has been rotated or revoked.
+
+Auditing starts with v1.5.0 and covers successful administration and business writes. It does not reconstruct earlier history. Host commands appear as `@host` and web administration as `@admin`. Web administrators share one credential, so the audit cannot identify an individual administrator. Member actions, including invitation redemption, use the member ID. Audit entries exclude bodies, personal memory keys, invitation codes, leases, tokens and credential hashes.
+
+<a id="upgrade"></a>
+## 8. Backups, upgrades and recovery
+
+Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
+
+1. **Back up.** Pause administrative work. Run `docker compose stop twig-team` or stop the Node server. Snapshot the entire volume or directory, including SQLite journals. Restrict access and encrypt backups because they contain plaintext records, grants and credential hashes. After a successful routine backup, run `docker compose start twig-team`. For upgrades, leave the server stopped.
+2. **Upgrade.** From the v1.1.0 release or development builds v1.2.0–v1.4.0, rebuild from the new source as in section 1, retaining the data directory or Compose project name. The new server or any admin command automatically upgrades `team.db` from schema 1–4 to 5 on first open. Existing data is preserved and local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
+4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync events from `after: 0`.

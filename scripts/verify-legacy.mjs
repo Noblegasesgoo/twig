@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
+import { tsImport } from "tsx/esm/api";
 import assert from "node:assert/strict";
 
 const releases = [
@@ -13,6 +14,7 @@ const releases = [
   ["9ed29eeaae39753f3321cd9b7e9840dc2eef07fe", 8, "project"],
   ["52744f691b425a140ce86da216d9a71f6b43f26c", 8, "twig"],
   ["a82929f817afb743a9c706b76b6646448357b2af", 8, "project"],
+  ["a65a484d591072aecba5803550a8d15a9d8943f8", 8, "twig"],
 ];
 
 // 包括项目配置、档案、SQLite 主文件及可能存在的 WAL/SHM。
@@ -21,6 +23,41 @@ function snapshot(path) {
     const file = join(path, name);
     return [name, statSync(file).isDirectory() ? null : readFileSync(file)];
   });
+}
+
+// Build a genuine pre-migration team directory. Tokens live only in this process.
+async function verifyTeamUpgrade(old, data) {
+  const load = async dir => (await tsImport(join(dir, "src/services/teamService.ts"), import.meta.url)).TeamService;
+  const Old = await load(old);
+  const Current = await load(process.cwd());
+  const legacy = new Old(data);
+  const key = { project: "atlas", kind: "spec", key: "接口约定" };
+  let alice, bob, entry;
+  try {
+    legacy.addProject("atlas", "Atlas");
+    alice = legacy.addMember("alice");
+    bob = legacy.addMember("bob");
+    legacy.grant("atlas", "alice", "editor");
+    legacy.grant("atlas", "bob", "reader");
+    entry = legacy.publish(alice, { ...key, expectedRevision: 0, content: "v1 契约" });
+  } finally { legacy.close(); }
+  const records = join(data, "records");
+  const before = snapshot(records);
+  const current = new Current(data);
+  try {
+    assert.deepEqual(current.context(bob, key).items, [entry]);
+    const memory = { project: "atlas", scope: "project", key: key.key,
+      expectedRevision: 0, content: "沿用契约", source: "spec, revision 1" };
+    assert.throws(() => current.memoryWrite(bob, memory), { code: "forbidden" });
+    current.memoryWrite(alice, memory);
+    assert.equal(current.memorySearch(bob, { project: "atlas" }).items[0].content, memory.content);
+  } finally { current.close(); }
+  assert.deepEqual(snapshot(records), before);
+  assert.throws(() => new Old(data), { code: "internal" });
+  const reopened = new Current(data);
+  try { assert.deepEqual(reopened.history(bob, key).items, [entry]); }
+  finally { reopened.close(); }
+  console.log("team v1.1.0 upgrade, grant preservation and downgrade refusal OK");
 }
 
 for (const [commit, schema, location] of releases) {
@@ -32,7 +69,8 @@ for (const [commit, schema, location] of releases) {
     execFileSync("tar", ["-x", "-C", old], { input });
     symlinkSync(resolve("node_modules"), join(old, "node_modules"), "dir");
     const version = JSON.parse(readFileSync(join(old, "package.json"))).version;
-    const hasBackup = ["0.9.7", "1.0.0", "1.0.1", "1.0.2"].includes(version);
+    if (version === "1.1.0") await verifyTeamUpgrade(old, join(dir, "team"));
+    const hasBackup = ["0.9.7", "1.0.0", "1.0.1", "1.0.2", "1.1.0"].includes(version);
     const scope = "src/private-v100-scope";
     let root = join(dir, "repo"), home = join(dir, "home");
     const call = (source, args, code = 0) => {

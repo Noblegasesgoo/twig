@@ -1,6 +1,12 @@
-# Send only compiler inputs, never a local archive, database, or credentials.
+# Send compiler inputs and team UI assets only.
 **
 !package.json
 !package-lock.json
 !tsconfig.json
 !src/**/*.ts
+!templates/team/join.html
+!templates/team/team.css
+!templates/team/join.js
+!templates/team/admin.html
+!templates/team/admin.js
+!templates/team/admin.css

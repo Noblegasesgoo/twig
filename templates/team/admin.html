@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>团队管理 · twig 树枝</title>
+  <link rel="stylesheet" href="/team-assets/admin.css">
+  <script src="/team-assets/admin.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 40 40" width="36" height="36" fill="none" aria-hidden="true">
+        <path d="M18 36C18 19 24 15 28 11M18 31Q17 23 10 19" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+        <path d="M21 18Q19 3 37 3Q36 21 21 18" fill="currentColor"/>
+        <path d="M17 26Q2 28 3 11Q19 13 17 26" fill="#65aa67"/>
+      </svg>
+      twig <span>树枝</span>
+    </div>
+    <span class="host" id="host"></span>
+    <div id="session" hidden>
+      <span id="as-of"></span>
+      <button id="refresh" class="quiet">
+        <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17 8a7 7 0 1 0 0 5M17 3v5h-5"/>
+        </svg>
+        刷新
+      </button>
+      <button id="logout" class="quiet">退出</button>
+    </div>
+  </header>
+
+  <main>
+    <form id="sign-in" autocomplete="off">
+      <h1>团队管理</h1>
+      <p>核对上方服务器地址，使用这台主机签发的管理员令牌登录。</p>
+      <label>管理员令牌
+        <input type="password" required autocomplete="off" id="admin-token" autocapitalize="none" spellcheck="false">
+      </label>
+      <p id="auth-error" class="error" role="alert"></p>
+      <button id="login" class="primary" type="submit">登录管理平台</button>
+      <details>
+        <summary>如何获取管理员令牌？</summary>
+        <p>在服务主机运行 <code>twig team admin rotate</code>。此操作会替换旧令牌，影响所有管理员。普通成员令牌无法登录。</p>
+      </details>
+      <noscript>请启用 JavaScript 再登录。</noscript>
+    </form>
+
+    <div id="workspace" hidden>
+      <aside>
+        <div class="side-title">
+          <span>团队项目</span>
+          <button id="new-project">新建项目</button>
+        </div>
+        <nav id="projects" aria-label="选择项目"></nav>
+        <select id="project-select" aria-label="选择项目"></select>
+      </aside>
+      <section class="desk">
+        <div class="heading">
+          <div>
+            <h1 id="title" tabindex="-1"></h1>
+            <span id="project-id"></span>
+          </div>
+          <button id="invite" class="primary">邀请成员</button>
+        </div>
+        <nav id="tabs" aria-label="管理视图">
+          <button id="overview">概览</button>
+          <button id="members">成员与邀请</button>
+          <button id="audit">审计记录</button>
+        </nav>
+        <p id="message" role="status"></p>
+        <div id="content"></div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="action-form" autocomplete="off">
+      <h2 id="editor-title"></h2>
+      <p id="instructions"></p>
+      <div id="fields"></div>
+      <p id="action-error" class="error" role="alert"></p>
+      <div class="buttons">
+        <button id="cancel" class="quiet" type="button">取消</button>
+        <button id="submit" class="primary" type="submit">确认</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="link" aria-labelledby="link-title">
+    <h2 id="link-title">邀请已创建</h2>
+    <p id="recipient"></p>
+    <p>请通过私密渠道把链接发给本人。关闭后无法再次查看，若未保存请撤销并重新创建邀请。</p>
+    <div class="link-row">
+      <input id="invite-url" aria-label="私密邀请链接" placeholder="已隐藏邀请链接" readonly autocomplete="off" spellcheck="false">
+      <button class="quiet" id="show-link">显示</button>
+    </div>
+    <p id="copy-status" role="status"></p>
+    <div class="buttons">
+      <button id="close-link" class="quiet">关闭</button>
+      <button id="copy-link" class="primary">复制邀请链接</button>
+    </div>
+  </dialog>
+</body>
+</html>

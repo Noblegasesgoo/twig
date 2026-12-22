@@ -1,7 +1,7 @@
 {
   "name": "twig",
-  "version": "1.1.0",
-  "description": "树枝（twig）支持本地开发工作流和可选的自托管团队服务，让不同 Agent 按项目共享规范、决策、进度和交接记录。",
+  "version": "1.5.0",
+  "description": "树枝（twig）管理本地开发工作流，支持团队自托管，让不同 Agent 按项目共享记忆和规范、协调跨机器任务并交接进度。",
   "type": "module",
   "license": "MIT",
   "engines": {
