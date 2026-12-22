@@ -2,9 +2,9 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-> **Stop the service and back up before upgrading.** [Team SQLite](#upgrade) migrates to schema 7 on first open. Existing MySQL or PostgreSQL team databases require [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to move from schema 1 to 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
+> **Stop the service and back up before upgrading.** Upgrading from v2.0.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
 
-This guide covers the stable release of [twig v2.0.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.0.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
+This guide covers the stable release of [twig v2.0.1](https://github.com/Noblegasesgoo/twig/releases/tag/v2.0.1), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
 
@@ -15,10 +15,10 @@ This guide covers the stable release of [twig v2.0.0](https://github.com/Noblega
 <a id="deploy"></a>
 ## 1. Deploy the team server on Linux
 
-Download the [v2.0.0 source](https://github.com/Noblegasesgoo/twig/tree/v2.0.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
+Download the [v2.0.1 source](https://github.com/Noblegasesgoo/twig/tree/v2.0.1) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
 ```sh
-git clone --branch v2.0.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v2.0.1 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -364,13 +364,13 @@ Auditing starts with v1.5.0 and covers successful administration and business wr
 <a id="upgrade"></a>
 ## 8. Backups, upgrades and recovery
 
-**Check the backend first.** The steps below cover SQLite. For external SQL, [back up the database, full team directory or volume and deployment settings](DATA-SOURCES.en.md#recovery) during the same pause in writes. Then [run `team db upgrade`](DATA-SOURCES.en.md#upgrade) before starting the new version. With either backend, keep the master key and database credentials separate from data backups.
+**Check the backend first.** The steps below cover SQLite. For external SQL, [back up the database, full team directory or volume and deployment settings](DATA-SOURCES.en.md#recovery) during the same pause in writes. For schema 1, [run `team db upgrade`](DATA-SOURCES.en.md#upgrade) before starting the new version. Schema 2 needs no migration. With either backend, keep the master key and database credentials separate from data backups.
 
 Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants or the project change index. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
 
 1. **Back up.** Pause administrative work. Run `docker compose stop twig-team` or stop the Node server. Snapshot the entire volume or directory, including SQLite journals. Restrict access and encrypt backups because they contain plaintext records, grants and credential hashes. After a successful routine backup, run `docker compose start twig-team`. For upgrades, leave the server stopped.
-2. **Upgrade.** Rebuild from the v2.0.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
-   - v2.0.0 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
+2. **Upgrade.** Rebuild from the v2.0.1 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+   - v2.0.1 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
    - The project change index starts with new writes. Existing tools still retrieve older records and task events. Keep older versions away from the upgraded database.
 3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
 4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. Clients with `team_changes` should also discard pre-restore project change cursors and [rebuild the baseline](#changes).

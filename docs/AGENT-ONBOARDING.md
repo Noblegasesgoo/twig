@@ -181,8 +181,9 @@ node $DG update-status --key <key> --status 验证中 --session <S-xxx>
 - 从 v1.0.1 起，CLI `lock acquire` 与 MCP `acquire_lock` 对新取锁执行与看板相同的排队检查。依赖未完成时不能直接取新锁。重新开工时，省略 `--depends-on` 或 MCP 的 `depends_on` 会保留尚未满足的依赖。依赖就绪后，只有仍为「排队中」的功能需要重跑 `start-feature` 或 `start_feature`。未建档的 key 仍可直接取锁。已有锁时，持锁者重入保持幂等，其他会话仍会收到持有者信息。
 - 持锁者可调用下列工具替换范围，或执行 `node "$DG" declare-scope --key api --session A --path src/api --path tests/api.ts`。传空数组或 CLI `--clear` 清空。最多 64 项，每项 512 字符。按项目相对路径填写，斜杠统一，合并重复段分隔符，忽略单点和尾斜杠，拒绝绝对路径、上级段、通配符与控制字符。按完整路径段比较，大小写不同也会提醒。链接或文件系统别名可能漏报。相交先协调，未声明显示未知，均不会自动阻断。
 - A 成功交接后按提示检查暂存，重新读概览，用返回的当前 `revision` 执行 `node "$DG" lock release --key api --session A --revision "$REV"`。MCP `handoff`、`release_lock` 与 `declare_scope` 也接受可选 `revision`。建议用持锁会话和最新 `revision` 交接。带 `revision` 的 `handoff` 必须提供持锁会话，旧式 `handoff` 仍可同时省略两者。版本过期就刷新复核。只传会话 ID 时，无法分辨同名会话再次取锁。强制释放只用于人工核实失联后按规范留痕。B 只读接续并重新核对变化后显式取锁。交接不完成任务，不自动移交。会话 ID 不能充当安全凭据。
-- 停止旧客户端，分别备份本地数据目录、项目和档案。v2.0.0 仍使用本地库 8，可沿用 v1.0.x、v1.1.0、v1.5.0、v1.6.0 和 v1.7.0 的本地数据库。v0.9.5 库 6、v0.9.6/7 库 7 可先用上述只读入口核对。无基线时按当前事实人工复核。检查配置、路径、手改内容和冲突，确认后执行 `init`，首次写入迁移到库 8。勿让旧客户端继续写入。团队库的备份和升级另见[团队部署指南](TEAM.md#upgrade)。
-- 预演和恢复备份都必须使用创建备份的确切版本。对旧版明文包，设置独立的 `TWIG_HOME`，用对应版本恢复到空项目目录，停用旧版后再升级。恢复前不要运行 `init`。备份不携带活动锁和声明。在 v2.0.0 完整 Git 克隆中安装依赖后，用 `node scripts/verify-legacy.mjs` 重放 v0.9.5 至 v1.7.0 的十个旧版样本。
+- 停止旧客户端，分别备份本地数据目录、项目和档案。v2.0.1 仍使用本地库 8，可沿用 v1.0.x、v1.1.0、v1.5.0、v1.6.0、v1.7.0 和 v2.0.0 的本地数据库。v0.9.5 库 6、v0.9.6/7 库 7 可先用上述只读入口核对。无基线时按当前事实人工复核。检查配置、路径、手改内容和冲突，确认后执行 `init`，首次写入迁移到库 8。勿让旧客户端继续写入。团队库的备份和升级另见[团队部署指南](TEAM.md#upgrade)。
+- 看板仅支持个人库 6–8。若提示不兼容，先关闭所有 twig 进程，核对 `TWIG_HOME`，并验证数据目录、项目与档案的完整备份可恢复。若 `doctor` 确认是库 5，核对配置和路径后在原项目根目录执行 `init`，再用 `doctor` 复查。若高于 8，请改用支持该库的新版。回退时先停用 twig，移走升级后的目录，用同一批备份整套恢复，再用原版本打开。
+- 预演和恢复备份都必须使用创建备份的确切版本，包括 v2.0.0 的备份。对旧版明文包，设置独立的 `TWIG_HOME`，用对应版本恢复到空项目目录，停用旧版后再升级。恢复前不要运行 `init`。备份不携带活动锁和声明。在 v2.0.1 完整 Git 克隆中安装依赖后，用 `node scripts/verify-legacy.mjs` 重放 12 组历史样本，包括一份 v0.9.4 发布前的库 5 检出和 v2.0.0。
 
 ```json
 {"name":"declare_scope","arguments":{"root":"/work/app","feature_key":"api","session_id":"A","paths":["src/api","tests/api.ts"]}}
@@ -262,13 +263,13 @@ git add -- <本任务相关路径>     # 显式暂存；commit 留给开发者
 ## 附：开发者安装指引（agent 在第 1 步未命中时转达给开发者）
 
 ```bash
-git clone --branch v2.0.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v2.0.1 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig &&
   npm ci && npm run build && node dist/cli.js --version
 # 国内网络如下载缓慢：npm_config_registry=https://registry.npmmirror.com npm ci
 ```
 
-使用 macOS 时也可[下载 v2.0.0 桌面端](../README.md#macos)，核对 SHA-256 后解压并将 `twig.app` 放入 `/Applications`。应用内置 CLI（`/Applications/twig.app/Contents/Resources/twig-cli`），Agent 定位序列第 ④ 级即可命中。
+使用 macOS 时也可[下载 v2.0.1 桌面端](../README.md#macos)，核对 SHA-256 后解压并将 `twig.app` 放入 `/Applications`。应用内置 CLI（`/Applications/twig.app/Contents/Resources/twig-cli`），Agent 定位序列第 ④ 级即可命中。
 
 > 从 devguard 升级的老用户：本地数据在默认目录首次写入时自动从 `~/.devguard/devguard.db` 迁移到 `~/.twig/twig.db`（旧文件保留）；旧环境变量 `DEVGUARD_HOME`、旧命令 `devguard`、旧配置 `.devguard.json` 在过渡期内仍兼容。
 
