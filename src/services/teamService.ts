@@ -21,8 +21,7 @@ const page = {
   limit: z.int().min(1).max(20).optional().describe("每页条数，默认 10"),
 };
 const scope = z.enum(["project", "feature", "personal"]);
-const feature = z.string().max(128).regex(/^[\p{L}\p{N}_-]+$/u).optional()
-  .describe("功能标识，仅在 feature 层使用");
+const feature = key.optional().describe("功能标识，与任务、进度和交接的 key 一致，仅在 feature 层使用");
 const memoryKey = { project: id, scope, feature, key };
 const validScope = (value: { scope: string; feature?: string }) =>
   (value.scope === "feature") === (value.feature !== undefined);
@@ -31,7 +30,7 @@ const expiry = z.iso.datetime({ offset: true }).max(40).refine(value =>
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().length === 24);
 
 export const teamInputs = {
-  start: z.strictObject({ project: id, feature: feature.describe("可选，限定进度、交接、任务和功能记忆") }),
+  start: z.strictObject({ project: id, feature: feature.describe("可选，按 key 限定进度、交接、任务和对应的功能记忆") }),
   context: z.strictObject({ project: id, kind: kind.optional(), key: key.optional(), ...page }),
   history: z.strictObject({ project: id, kind, key, ...page }),
   publish: z.strictObject({

@@ -213,7 +213,7 @@ it("接入各类只读最近五条，后续分页与原查询衔接", () => {
     expect(page.nextOffset).toBe(5);
   }
   expect(peer.taskList(token, { project, offset: tasks.nextOffset! }).items[0].key).toBe("k1");
-  for (const change of [{ feature: "../" }, { member: "a" }, { scope: "personal" }, { limit: 100 }]) {
+  for (const change of [{ feature: "a\nb" }, { member: "a" }, { scope: "personal" }, { limit: 100 }]) {
     fails("invalid", () => peer.start(token, { project, ...change }));
   }
 });

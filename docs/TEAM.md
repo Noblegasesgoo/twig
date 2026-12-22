@@ -143,6 +143,8 @@ team_start({"project":"atlas","feature":"checkout"})
 
 首次用第一条核对项目、成员、角色和快照时间 `asOf`。每类最多返回 5 条，包含规范、决策、进度、交接、有效项目记忆和任务，不含个人记忆。第二条额外读取该功能的有效记忆，并把进度、交接和任务限定到同名键。项目规范和决策仍保留。
 
+将任务、进度或交接记录的 `key` 原样传给 `team_start` 和功能记忆的 `feature`，例如 `api.v2`、`feature/cart` 或 `报表 导出`。服务按完整文本匹配，保留空格，斜杠只表示普通字符。键限 128 个 UTF-16 代码单元，须含非空白字符，禁止控制字符和换行。项目和成员 ID 仍沿用原有规则。
+
 每类返回 `{items,nextOffset}`。用相同筛选条件把 `nextOffset` 传给对应的 `team_context`、`team_memory_search` 或 `team_task_list` 的 `offset`，直至为 `null`。快照的 `cursor` 可作为第 6 节 `team_task_events` 的 `after`。旧服务没有 `team_start` 时按第 4 节分别读取。
 
 遇到 HTTP 401，确认启动客户端时已注入有效令牌。遇到 HTTP 403，检查代理是否保留了原始 `Host`，以及外部 HTTPS 来源是否与 `TWIG_TEAM_PUBLIC_URL` 一致。若工具返回 `forbidden`，请管理员核对项目授权。
@@ -248,7 +250,9 @@ team_task_write({"project":"atlas","key":"refund-test","action":"complete","leas
 team_task_list({"project":"atlas","key":"release"})
 ```
 
-遇到 `conflict` 时重查列表，核对版本、依赖、持有人和租约。租约过期、持有人或交接对象失去编辑权后，可由具备权限的编辑者重新领取。列表按最近写入倒序，分页同第 4 节。
+遇到 `conflict` 时重查列表，核对版本、依赖、持有人和租约。列表按最近写入倒序，分页同第 4 节。
+
+持有人或交接对象失去编辑权时，服务为每个受影响的进行中或待接手任务追加一条 `release` 事件。主机命令的作者为 `@host`，管理页面的作者为 `@admin`。任务回到 `todo`，保留进度。其他编辑者可用新 `revision` 重新领取。恢复权限不会恢复旧租约。租约自然到期时，任务也可重新领取，服务不会自动追加事件，请通过 `team_task_list` 核对。
 
 **按需查看变更。** 用户要求刷新或客户端定时触发时，主动轮询项目事件。服务不会推送。
 

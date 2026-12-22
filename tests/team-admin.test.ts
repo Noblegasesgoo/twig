@@ -176,8 +176,14 @@ it("聚合与任务页共同反映动态依赖、租约到期、待接手和目�
   check(0, 1, 0, 1, 0);
   peer.adminAction(admin, { action: "member.revoke", member: "bob" });
   check(1, 1, 0, 0, 0);
-  const third = service.taskWrite(token, { ...claim, expectedRevision: 4 });
-  service.taskWrite(token, { project, key: create.key, action: "complete", expectedRevision: 5, lease: third.lease });
+  expect(service.taskEvents(token, { project, after: 5 }).items).toMatchObject([
+    { action: "release", author: "@admin", key: create.key, revision: 5, state: "todo", progress: "交接" },
+  ]);
+  expect(peer.adminOverview(admin, { project, actor: "@admin" }).audit.items).toMatchObject([
+    { action: "task.release", target: create.key, revision: 5 },
+  ]);
+  const third = service.taskWrite(token, { ...claim, expectedRevision: 5 });
+  service.taskWrite(token, { project, key: create.key, action: "complete", expectedRevision: 6, lease: third.lease });
   check(1, 0, 0, 0, 1);
   expect(peer.adminOverview(admin, {}).audit.items).toEqual(archives());
 });

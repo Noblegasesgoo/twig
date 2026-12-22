@@ -715,9 +715,13 @@ export class TeamRepositories {
       WHERE project=? AND member=? AND token_hash IS NOT NULL`).pluck().get(project, member) as TeamRole | undefined;
   }
 
-  clearAssignments(member: string, project?: string) {
-    this.db.prepare(`UPDATE team_tasks SET assignee=NULL, lease_hash=NULL WHERE assignee=@member
-      ${project === undefined ? "" : "AND project=@project"}`).run({ member, project });
+  // 写锁内先取当前指派，再清除所有匹配的凭据（包括已过期的租约）。
+  clearAssignments(member: string, project?: string): TeamTaskEvent[] {
+    const filter = `assignee=@member ${project === undefined ? "" : "AND project=@project"}`;
+    const rows = this.db.prepare(`SELECT e.event FROM team_tasks t JOIN team_task_events e USING(project,cursor)
+      WHERE ${filter} ORDER BY t.project,t.cursor`).pluck().all({ member, project }) as string[];
+    this.db.prepare(`UPDATE team_tasks SET assignee=NULL, lease_hash=NULL WHERE ${filter}`).run({ member, project });
+    return rows.map(event => JSON.parse(event));
   }
 
   matchesLease(project: string, key: string, hash: string) {

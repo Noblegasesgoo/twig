@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type {
   TeamAdminOverview, TeamAdminResult, TeamAuditData, TeamInvitation, TeamInvitationEvent,
-  TeamInvitationState, TeamInvitationSummary, TeamInviteInput, TeamRole,
+  TeamInvitationState, TeamInvitationSummary, TeamInviteInput, TeamRole, TeamTaskEvent,
 } from "../domain/types.js";
 import type { TeamRepositories } from "../storage/repositories.js";
 import { currentTask } from "./teamTasks.js";
@@ -88,9 +88,7 @@ export abstract class TeamAdmin {
       try {
         return this.repos.write(() => {
           const { result, audit } = apply(staged);
-          const file = randomUUID();
-          const entry = this.repos.appendAudit(audit, new Date().toISOString(), file);
-          staged.add(join(this.dir, "audit", file + ".json"), JSON.stringify(entry) + "\n");
+          this.stageAudit(staged, audit);
           staged.publish();
           return result;
         });
@@ -99,6 +97,30 @@ export abstract class TeamAdmin {
         throw error;
       }
     });
+  }
+
+  private stageAudit(staged: StagedFiles, audit: TeamAuditData) {
+    const file = randomUUID();
+    const entry = this.repos.appendAudit(audit, new Date().toISOString(), file);
+    staged.add(join(this.dir, "audit", file + ".json"), JSON.stringify(entry) + "\n");
+  }
+
+  private releaseAssignments(staged: StagedFiles, actor: Source["actor"], member: string, scope?: string) {
+    const createdAt = new Date().toISOString();
+    for (const event of this.repos.clearAssignments(member, scope)) {
+      // 只有依赖已全部完成的任务才能被领取或交接。已过期的租约本来就可领取，不追加事件。
+      const prior = currentTask({ event, assigned: true, blockers: [] }, createdAt);
+      if (prior.state !== "active" && prior.state !== "handoff") continue;
+      const { project, key, title, dependsOn, progress } = prior;
+      const revision = prior.revision + 1;
+      const release: TeamTaskEvent = { project, key, title, dependsOn, progress, revision, author: actor, createdAt,
+        state: "todo", blockedBy: [], action: "release", unblocked: [],
+        cursor: this.repos.nextTaskCursor(project) };
+      const file = randomUUID();
+      this.repos.appendTask(release, file, null);
+      staged.add(join(this.dir, "tasks", file + ".json"), JSON.stringify(release) + "\n");
+      this.stageAudit(staged, { actor, action: "task.release", project, target: key, revision });
+    }
   }
 
   adminRotate(): string {
@@ -164,15 +186,15 @@ export abstract class TeamAdmin {
           return { result, audit: { actor, action, project: cmd.project } };
         case "member.revoke":
           if (!this.repos.setToken(cmd.member, null)) throw new TeamError("invalid");
-          this.repos.clearAssignments(cmd.member);
+          this.releaseAssignments(staged, actor, cmd.member);
           return { result, audit: { actor, action, target: cmd.member } };
         case "grant":
           if (!this.repos.grant(cmd.project, cmd.member, cmd.role)) throw new TeamError("invalid");
-          if (cmd.role === "reader") this.repos.clearAssignments(cmd.member, cmd.project);
+          if (cmd.role === "reader") this.releaseAssignments(staged, actor, cmd.member, cmd.project);
           return { result, audit: { actor, action, project: cmd.project, target: cmd.member, role: cmd.role } };
         case "ungrant":
           if (!this.repos.ungrant(cmd.project, cmd.member)) throw new TeamError("invalid");
-          this.repos.clearAssignments(cmd.member, cmd.project);
+          this.releaseAssignments(staged, actor, cmd.member, cmd.project);
           return { result, audit: { actor, action, project: cmd.project, target: cmd.member } };
         case "invite.create": {
           const { project, member, role, ttlMinutes } = cmd;
