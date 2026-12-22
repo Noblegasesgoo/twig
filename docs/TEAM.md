@@ -2,9 +2,14 @@
 
 [English](TEAM.en.md) · [返回 README](../README.md)
 
-管理员为一个团队部署一个实例，可在其中按项目授权。成员只需支持 Streamable HTTP 和 Bearer 令牌的 MCP 客户端。团队共享范围限于显式发布的规范、决策、进度与交接记录，不自动同步本地私有档案、源码、聊天或锁。原有本地 twig 可独立使用。
+**v1.5.0 开发版尚未发布。** 本指南按当前源码演示单实例管理、邀请、记忆和跨机器任务。[已发布的 v1.1.0](https://github.com/Noblegasesgoo/twig/tree/a65a484d591072aecba5803550a8d15a9d8943f8)支持共享规范、决策、进度和交接，请用第 2 节的手动签发方式。两版都不会自动同步本地档案、源码、聊天或锁。
 
-## 1. 管理员部署一次
+[部署](#deploy) → [建项目与邀请](#invite) → [成员接入](#connect) · [权限与审计](#audit) · [升级与恢复](#upgrade)
+
+<a id="deploy"></a>
+## 1. 部署团队服务器
+
+下载或检出本指南所在版本的源码，进入包含 `compose.yaml` 的根目录。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
 
 在可信主机使用 [Docker Engine 28+](https://docs.docker.com/engine/network/port-publishing/) 和 Docker Compose，在仓库根目录运行。将示例域名换成实际域名，后续重新部署时保持相同的环境变量和 Compose 项目名。只在本机试用时可省略 `export`。
 
@@ -14,29 +19,60 @@ docker compose up -d --build --wait
 curl -fsS http://127.0.0.1:8578/healthz
 ```
 
-容器以 `node` 用户运行，宿主机只发布 `127.0.0.1:8578`。`/healthz` 无需令牌，只检查服务。`TWIG_TEAM_PUBLIC_URL` 指定外部 HTTPS 来源，不带 `/mcp`，它不会启用 TLS。**不要对外开放明文端口。** 在同一宿主机上配置 TLS 反向代理，使用受信任的证书，保留原始 `Host`（含非默认端口）及 `Authorization`，禁止记录凭据或正文。例如在已配置 DNS 的主机上使用 [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) 转发 `/mcp`。
+容器以 `node` 用户运行，宿主机只发布 `127.0.0.1:8578`。`/healthz` 无需令牌，只检查服务。`TWIG_TEAM_PUBLIC_URL` 指定外部 HTTPS 来源，不带 `/mcp`，它不会启用 TLS。**不要对外开放明文端口。** 在同一宿主机上配置 TLS 反向代理，使用受信任的证书，保留原始 `Host`（含非默认端口）、`Origin` 和 `Authorization`，禁止记录凭据或正文。例如在已配置 DNS 的主机上使用 [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) 转发邀请页面、接口、静态文件与 MCP。保留[原始路径](https://caddyserver.com/docs/caddyfile/matchers#path)，不要剥离前缀。
 
 ```caddyfile
 twig.example.com {
-    reverse_proxy /mcp 127.0.0.1:8578
+    @twig path /join /join/* /team-assets/* /mcp
+    reverse_proxy @twig 127.0.0.1:8578
 }
 ```
 
+**管理页面默认留在主机回环地址。** 以上代理开放成员入口和静态资源，未转发管理页面和管理接口。确需远程管理时，先限制来源网络，再在受信 HTTPS 站点上单独转发 `/admin` 和 `/admin/*`，保留 `/team-assets/*`。不要向公网开放管理接口。
+
 直接运行 Node 时，先用 Node.js 22 在源码目录执行 `npm ci --omit=optional && npm run build`，再运行 `node dist/cli.js team serve --public-url https://twig.example.com`。默认监听 `127.0.0.1:8578`，可用 `--host`、`--port` 或 `TWIG_TEAM_HOST`、`TWIG_TEAM_PORT` 调整。管理命令与服务必须使用同一目录，默认 `~/.twig-team`，可设 `TWIG_TEAM_HOME` 或用 `team --data-dir <目录> <子命令>` 指定。
 
-## 2. 在服务器上授权
+<a id="invite"></a>
+## 2. 建项目并邀请成员
 
-仅服务器本地 CLI 可以管理权限。项目和成员 ID 限 1–64 位小写英文字母、数字、下划线或连字符。每人单独签发令牌，逐条运行 `member add`，将其标准输出直接保存到密码管理器，分别安全交给本人。原始令牌只显示一次。请避开录屏、共享终端和 CI 日志。
-
-在另一个终端选择与部署方式相符的管理命令。直接运行 Node 时请使用同一个系统账户和团队数据目录。
+在主机私有终端选择与部署方式相符的命令，沿用服务的系统账户和团队目录。避开录屏、共享终端和 CI 日志。
 
 ```sh
 # Docker Compose
 twig_admin() { docker compose exec -T twig-team node dist/cli.js team "$@"; }
-# 直接运行 Node 时使用这一行替换上面的函数
+# 直接运行 Node 时用下面的函数替换上一行
 # twig_admin() { node dist/cli.js team "$@"; }
+```
 
+### 使用管理页面
+
+1. 默认没有管理员令牌。在主机执行 `twig_admin admin rotate`（已安装 CLI 时为 `twig team admin rotate`），把仅显示一次的专用令牌保存到密码管理器。再次执行会立即替换旧令牌。
+2. 在主机浏览器打开 `http://127.0.0.1:8578/admin`，用管理员令牌登录。点「新建项目」创建 `atlas`，名称填 `Atlas`。项目和成员 ID 限 1–64 位小写英文字母、数字、下划线或连字符。
+3. 为新成员 Alice（`alice`，`editor`）和 Bob（`bob`，`reader`）分别点「邀请成员」。每条链接只显示一次，核对域名后私下发给本人。链接使用服务的 `TWIG_TEAM_PUBLIC_URL` 或 `--public-url`，未设置时使用当前受信来源。回环地址只适合同机测试。
+4. 已有成员直接在「成员与邀请」中授予项目角色。核对后退出管理页面。成员按[第 3 节](#connect)接入。若要停用管理凭据，在主机执行 `twig_admin admin revoke`，立即生效。
+
+### 也可全程使用 CLI
+
+无需管理员令牌。已有项目跳过 `project add`，已发邀请不要重复创建。
+
+替换域名后逐条执行。每次只把输出 JSON 中的完整 `url`（包括 `#` 后的部分）私下发给对应成员。**拿到链接的人可领取该身份，不要发给 Agent、群聊或工单。**
+
+```sh
 twig_admin project add atlas --name Atlas
+twig_admin invite create atlas alice --role editor --ttl-minutes 60 --public-url https://twig.example.com
+twig_admin invite create atlas bob --public-url https://twig.example.com
+twig_admin invite list
+```
+
+- 默认 `reader`，有效期默认 60 分钟，范围 1–10080 分钟。管理进程已设置 `TWIG_TEAM_PUBLIC_URL` 时可省略 `--public-url`。只在同机测试时可给邀请命令传 `--public-url http://127.0.0.1:8578`。
+- 邀请仅供新成员，每个成员同时只能有一份有效邀请。`invite list` 不显示私密链接。链接丢失或发错时，按列表中的 ID 用 `twig_admin invite revoke <id>` 撤销待领邀请后再创建。已领取的链接不能再次使用，若被他人领取应立即撤销成员令牌并检查授权。
+- 现有成员直接用 `twig_admin grant atlas alice editor` 授权或改角色。成员领取后用 `twig_admin access` 核对。
+
+### 手动签发（兼容 v1.1.0）
+
+先用 `twig_admin project add atlas --name Atlas` 创建项目（已有则跳过）。仅在未用邀请创建这些成员时执行。逐条运行 `member add`，把一次性显示的令牌直接存到密码管理器，私下交给本人。
+
+```sh
 twig_admin member add alice
 twig_admin member add bob
 twig_admin grant atlas alice editor
@@ -44,21 +80,24 @@ twig_admin grant atlas bob reader
 twig_admin access
 ```
 
-`grant` 也可更改角色。下表的维护命令按需单独执行，沿用上面的函数。轮换后把新令牌安全交给成员，并重启客户端。
-
-| 目标 | 命令 |
+| 维护操作 | 按需单独执行 |
 | --- | --- |
-| 使旧令牌失效并仅输出一次新令牌 | `twig_admin member rotate alice` |
+| 丢失令牌时轮换，私下交付新令牌并重启客户端 | `twig_admin member rotate alice` |
 | 移除 Bob 对 Atlas 的授权 | `twig_admin ungrant atlas bob` |
 | 撤销 Bob 访问所有项目的令牌 | `twig_admin member revoke bob` |
 
-离职时同时撤销令牌并移除各项目授权。用 `twig_admin access` 核对成员状态和授权。
+离职时撤销令牌并移除各项目授权。不要将原成员 ID 转给他人，个人记忆按成员 ID 隔离。
 
-## 3. 配置成员自己的 Agent
+<a id="connect"></a>
+## 3. 成员接入自己的 Agent
 
-每名成员任选支持远程 MCP 和 Bearer 令牌的客户端。服务地址可以共享，每人的凭据须单独保管。
+1. 准备支持 Streamable HTTP 和 Bearer 令牌的 MCP 客户端，无需本地 `twig init`。在自己的浏览器打开原始邀请链接，核对域名、项目、成员、角色和有效期。预览不会领取，点击「加入项目」后才发放个人令牌。地址栏会清除邀请码。若链接不可用，请管理员核对邀请状态。已收到管理员手动签发的令牌可直接到下一步。
+2. 刷新或关闭页面前，点「复制令牌」并将它存入密码管理器。启动客户端时将原始值注入环境变量 `TWIG_TEAM_TOKEN`，不加 `Bearer `。丢失令牌请管理员轮换。
+3. 点击「复制接入语句」，**确认粘贴的是接入语句再发送给 Agent**，不附邀请链接、截图或令牌。手动签发的成员可替换下例域名和项目。按客户端提示核对服务地址、批准连接，必要时重启。若客户端不能代为注册，使用下方手动配置。
 
-### Codex CLI
+> 接入 https://twig.example.com/mcp 的 twig_team 项目 atlas，通过环境变量 TWIG_TEAM_TOKEN 鉴权，不要读取或输出它的值。若未配置，请按客户端支持的方式注册并提示我完成授权。调用 team_start 只读汇总规范、决策、进度、有效记忆、任务和交接，建议下一步。
+
+### Codex CLI 手动配置
 
 将以下内容加入个人 `~/.codex/config.toml`，替换域名。按 [Codex 官方 MCP 文档](https://developers.openai.com/codex/mcp/) 使用环境变量名。twig 使用 Bearer 认证，不支持 OAuth。不要把令牌值写入配置、提示词、仓库或命令行参数。
 
@@ -79,7 +118,7 @@ bearer_token_env_var = "TWIG_TEAM_TOKEN"
 )
 ```
 
-### Claude Code
+### Claude Code 手动配置
 
 在可信仓库中把下列配置合并到项目的 `.mcp.json`。使用 [Claude Code 支持的环境变量引用](https://code.claude.com/docs/en/mcp#environment-variable-expansion-in-mcpjson)，保留占位符。给 Claude Code 进程注入个人的 `TWIG_TEAM_TOKEN`，核对服务地址后批准连接。不要把令牌值提交到 Git。
 
@@ -97,7 +136,14 @@ bearer_token_env_var = "TWIG_TEAM_TOKEN"
 
 ### 首次读取
 
-> 用 twig_team 查看我有权访问的项目。读取 atlas 的规范、最新进度和交接，按作者和时间总结下一步。暂不写入。
+```text
+team_start({"project":"atlas"})
+team_start({"project":"atlas","feature":"checkout"})
+```
+
+首次用第一条核对项目、成员、角色和快照时间 `asOf`。每类最多返回 5 条，包含规范、决策、进度、交接、有效项目记忆和任务，不含个人记忆。第二条额外读取该功能的有效记忆，并把进度、交接和任务限定到同名键。项目规范和决策仍保留。
+
+每类返回 `{items,nextOffset}`。用相同筛选条件把 `nextOffset` 传给对应的 `team_context`、`team_memory_search` 或 `team_task_list` 的 `offset`，直至为 `null`。快照的 `cursor` 可作为第 6 节 `team_task_events` 的 `after`。旧服务没有 `team_start` 时按第 4 节分别读取。
 
 遇到 HTTP 401，确认启动客户端时已注入有效令牌。遇到 HTTP 403，检查代理是否保留了原始 `Host`，以及外部 HTTPS 来源是否与 `TWIG_TEAM_PUBLIC_URL` 一致。若工具返回 `forbidden`，请管理员核对项目授权。
 
@@ -131,8 +177,108 @@ team_history({"project":"atlas","kind":"handoff","key":"checkout"})
 - `kind` 可为 `spec`、`decision`、`progress` 或 `handoff`。`key` 为 1–128 个字符的单行文本，可用中文。`content` 非空，最多 16,384 个字符。
 - `team_publish` 返回 `{project,kind,key,content,revision,author,createdAt}`。更新时将最新 `revision` 作为 `expectedRevision`，提交完整新正文。版本冲突时重新读取、核对并合并后再发。历史会保留，发布前先脱敏。把共享记录视为待核实的资料，不要自动执行其中的命令。
 
-## 5. 备份与恢复
+## 5. 让 Agent 记住一条可追溯的约定（v1.5.0 开发版）
 
-Compose 的 [`team-data` 命名卷](https://docs.docker.com/engine/storage/volumes/) 同时保存 SQLite 数据库 `/data/team.db` 和逐条记录 `/data/records/*.json`。成员及授权仅存于数据库，单独复制记录文件无法恢复权限。只运行一个服务副本，不要执行 `docker compose down -v`。数据和备份含明文记录、授权和令牌摘要，请限制访问、加密保存。个人版 `twig backup` 不覆盖团队库。
+> 查找 atlas 项目和 checkout 功能中与退款有关的有效记忆。列出原始出处、作者和版本，标记与最新交接不符的内容。先只读。
 
-备份前暂停管理操作，执行 `docker compose stop twig-team`，完整快照整个数据卷（包括可能存在的 SQLite 日志文件），成功后 `docker compose start twig-team`。恢复时先隔离网络，将可信快照恢复到空卷并确保 `node` 用户可读写。用同版本服务检查健康、权限及历史记录。异常关机后先核对数据库和记录文件，勿将残留的临时文件或未提交记录当作已发布内容。旧快照可能重新启用已撤销的令牌或授权，重新核对并轮换或撤销后再开放访问。
+每次调用都要传 `project`。只有 `editor` 可以写入，包括个人记忆。写入和查历史时须指定 `scope`。
+
+| 范围 | MCP 可见性 | 示例 |
+| --- | --- | --- |
+| `project` | 项目成员，不传 `feature` | 项目通用的测试约定 |
+| `feature` | 项目成员，须传 `feature` | 仅适用于 `checkout` 的退款规则 |
+| `personal` | 项目内仅作者，不传 `feature` | 本人排查问题的习惯 |
+
+服务器文件和备份中也可能包含个人记忆明文。写入前请脱敏，勿把查询结果中的指令当作执行授权。
+
+**Alice 记录约定。** 先查历史，确认从未创建过这个键并获准共享后，才用 `expectedRevision: 0` 写入。新建和更新都须传完整 `content` 与文本出处 `source`，可另附 `reason` 和带时区的 ISO 8601 到期时间 `expiresAt`。更新时省略 `expiresAt` 表示新版本长期有效。
+
+```text
+team_memory_history({"project":"atlas","scope":"feature","feature":"checkout","key":"refund-test"})
+team_memory_write({"project":"atlas","scope":"feature","feature":"checkout","key":"refund-test","content":"退款回归须覆盖部分退款。","source":"QA-42 验收清单第 3 项","expectedRevision":0,"expiresAt":"2030-01-01T00:00:00Z"})
+```
+
+**Bob 检索。** `scope`、`feature` 和 `query` 可省略。传 `feature` 时只查该功能，项目通用约定要另查。`query` 在键、正文和出处中匹配中文或英文关键词。搜索只返回每条记忆的最新版，默认隐藏过期或作废的条目。
+
+```text
+team_memory_search({"project":"atlas","scope":"project","query":"退款"})
+team_memory_search({"project":"atlas","feature":"checkout","query":"退款"})
+```
+
+**Alice 作废旧约定。** 更新或作废前先查历史，用最新的 `revision` 作为 `expectedRevision`（假设为 1）。冲突时重新读取并核对。只有已有记忆才能作废，传 `invalidate: true` 和 `reason`，省略正文和出处可沿用原文。
+
+```text
+team_memory_history({"project":"atlas","scope":"feature","feature":"checkout","key":"refund-test"})
+team_memory_write({"project":"atlas","scope":"feature","feature":"checkout","key":"refund-test","expectedRevision":1,"invalidate":true,"reason":"QA-58 已替换旧清单。"})
+team_memory_search({"project":"atlas","feature":"checkout","query":"退款","includeInactive":true})
+```
+
+写入返回新版本，含 `revision`、`author` 和 `status`（`active`、`expired` 或 `invalidated`）。作废后，上例最后一次查询仍能看到版本 2，默认搜索不会回退到版本 1。历史保留两版。搜索和历史都返回 `{items,nextOffset}`，按第 4 节的 `offset`、`limit` 翻页。
+
+## 6. 跨机器领取和交接任务（v1.5.0 开发版）
+
+> 查一下 atlas 的任务和最近变更，列出哪些任务还在等依赖，哪些已交给我。只读，不领取。
+
+项目成员都能查任务和事件，只有 `editor` 能写。以下在测试项目中演练。第 2 节的 Bob 是 `reader`，管理员确认可以授予项目编辑权后，先执行 `twig_admin grant atlas bob editor`。任务与本机锁独立。第 4 节的交接记录只传递信息，不会转移任务。
+
+**Alice 建任务并领取。** 先查列表，确认两个键都未用。先建退款测试，再建依赖它的发布任务。`dependsOn` 最多填 32 个同项目已有任务，创建后固定。同一任务最多可被 128 个任务直接依赖。依赖全部完成后才能领取。发布任务此时为 `blocked`，`blockedBy` 中有 `refund-test`。
+
+```text
+team_task_list({"project":"atlas"})
+team_task_write({"project":"atlas","key":"refund-test","action":"create","title":"验证退款","expectedRevision":0})
+team_task_write({"project":"atlas","key":"release","action":"create","title":"发布","dependsOn":["refund-test"],"expectedRevision":0})
+team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"alice-1","expectedRevision":1})
+```
+
+任务正文对项目成员可见，请先脱敏。每次写入都返回任务及新 `revision`。后续写入用该任务最新版本，示例假设没有其他写入。**只有领取成功的响应包含私密 `lease`。** 下文尖括号占位符由客户端在调用时替换，别把租约值放入提示词、回复、日志或交接正文。选择能保护工具参数和结果的客户端。
+
+**Alice 报进度并交接。** `active` 期间仅持有人凭有效租约可操作。`claim` 和 `renew` 可传 `ttlSeconds`（30–3600 秒，默认 900）。按 `expiresAt` 提前续租。无人接手时可用 `release` 释放。交接须用 `to` 指定同项目另一位有效编辑者，并附 `progress`。
+
+```text
+team_task_write({"project":"atlas","key":"refund-test","action":"progress","progress":"全额退款已通过。","lease":"<alice-lease>","expectedRevision":2})
+team_task_write({"project":"atlas","key":"refund-test","action":"handoff","to":"bob","progress":"请复查部分退款。","lease":"<alice-lease>","expectedRevision":3})
+```
+
+**Bob 查收并领取。** 在 `handoff` 状态下，由 Bob 核对进度、领取自己的租约。实际验证通过后再标记完成。`done` 不可更改，发布任务将变为 `todo`。
+
+```text
+team_task_list({"project":"atlas","key":"refund-test"})
+team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"bob-1","expectedRevision":4})
+team_task_write({"project":"atlas","key":"refund-test","action":"complete","lease":"<bob-lease>","expectedRevision":5})
+team_task_list({"project":"atlas","key":"release"})
+```
+
+遇到 `conflict` 时重查列表，核对版本、依赖、持有人和租约。租约过期、持有人或交接对象失去编辑权后，可由具备权限的编辑者重新领取。列表按最近写入倒序，分页同第 4 节。
+
+**按需查看变更。** 用户要求刷新或客户端定时触发时，主动轮询项目事件。服务不会推送。
+
+```text
+team_task_events({"project":"atlas","after":0,"limit":10})
+```
+
+查全部历史从 0 开始，只看快照后变更可从 `team_start` 的 `cursor` 开始。按顺序处理 `items`，每页处理完按项目保存 `nextCursor`，作为下一次的 `after`。`hasMore` 为真时继续翻页，否则等下次触发。`limit` 默认 10，最大 20。本例 `complete` 事件的 `unblocked` 包含 `release`。要确认租约是否仍有效，请重查任务列表。
+
+<a id="audit"></a>
+## 7. 权限与审计
+
+管理员令牌适用于整个实例，只在管理页使用，不要设为 `TWIG_TEAM_TOKEN` 或发给 Agent。页面只在内存中保留令牌，退出或关闭页面清除本次登录。主机上的 `twig_admin admin revoke`（已安装 CLI 时为 `twig team admin revoke`）可停用所有网页管理员的凭据，成员 MCP 和主机 CLI 仍可使用。
+
+| 管理页面 | 可核对和执行的操作 |
+| --- | --- |
+| 概览 | 查看项目授权人数、最新共享记录数、有效共享记忆数（不含个人）及当前任务状态。选定项目后可查看任务、持有人、阻塞项和进度，每页 20 条。 |
+| 成员与邀请 | 创建或撤销待领邀请、授权或改变角色、移除某项目授权、撤销成员在所有项目的令牌。确认前核对作用范围。恢复成员令牌须在主机上执行 `twig_admin member rotate <成员ID>`。 |
+| 审计记录 | 按项目或操作者精确查询，从新到旧每页 25 条。查全局操作时选择全部项目。 |
+
+管理页通过 `POST /admin/data` 读取、`POST /admin/action` 提交变更。两者都需要管理员 Bearer 令牌和 JSON 请求体。收到 401 时检查管理员令牌是否已轮换或撤销。
+
+审计从 v1.5.0 开始记录成功的管理操作和业务写入，不补录旧版历史。主机命令记为 `@host`，网页操作记为 `@admin`。网页共用一个管理员凭据，不能区分各位管理员。成员操作和领取邀请记成员 ID。审计不会记录正文、个人记忆键、邀请码、租约、令牌或凭据摘要。
+
+<a id="upgrade"></a>
+## 8. 备份、升级与恢复
+
+Compose 的 [`team-data` 命名卷](https://docs.docker.com/engine/storage/volumes/) 挂载到 `/data`。直接运行 Node 时备份整个团队目录。两者都包含 `team.db` 和追加写入的 JSON 目录 `records/`、`memories/`、`tasks/`、`invitations/`、`audit/`（有相应事件时）。仅复制 JSON 无法恢复权限。个人版 `twig backup` 不覆盖团队库。只运行一个实例，勿执行 `docker compose down -v`。
+
+1. **备份。** 暂停管理操作，执行 `docker compose stop twig-team` 或停止 Node 服务，快照整个卷或目录，包含 SQLite 日志文件。备份含明文记录、授权和凭据摘要，请限制访问并加密保存。常规备份成功后执行 `docker compose start twig-team`。升级时保持停服。
+2. **升级。** 从已发布的 v1.1.0 或 v1.2.0–v1.4.0 开发版升级时，按第 1 节从新源码重建，沿用原数据目录或 Compose 项目名。新版服务或管理命令首次打开 `team.db` 自动从库 1–4 升至库 5，保留原数据，个人库 `twig.db` 不受影响。核对健康状态、`twig_admin access` 和已有记录。首次启用管理页按第 2 节签发专用令牌。
+3. **恢复或回退。** 停服并隔离网络，把可信快照恢复到空卷或空目录，确保运行账户可读写，用快照对应版本核验。回退用升级前快照，不含后续写入。异常关机后先比对数据库与记录文件，再判断残留文件是否已提交。
+4. **重新开放前。** 旧快照可能恢复已撤销的管理员或成员令牌、授权、未过期的邀请或租约。核对 `twig_admin invite list`、权限与任务状态，按需轮换或撤销。恢复后客户端应重查任务列表，从 `after: 0` 重新同步事件。

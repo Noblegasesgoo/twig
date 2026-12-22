@@ -21,13 +21,25 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 **[团队接入](#team) · [安装](#install)** · **[快速上手](#quick-start)** · **[架构](#how-it-works)** · **[安全](#security)** · **[文档](#documentation)** · **[开发](#development)** · **[路线图](#roadmap)**
 
 <a name="team"></a>
-## 🤝 自托管团队服务（v1.1.0 源码版）
+## 🤝 自托管团队服务
 
-管理员按[团队部署指南](docs/TEAM.md)运行 `docker compose up -d --build --wait`，配置 HTTPS，创建项目，发放个人令牌并分配只读或编辑权限。成员在支持远程 MCP 的客户端配置 `/mcp` 和凭据后，可以用下面这句话开始工作。
+[已发布的 v1.1.0 源码](https://github.com/Noblegasesgoo/twig/tree/a65a484d591072aecba5803550a8d15a9d8943f8)支持共享规范、决策、进度和交接。**v1.5.0 开发版**尚未发布，包含管理页面、操作审计、一次性邀请、带出处的记忆和跨机器任务交接。升级前先停服并备份整个团队数据目录。
 
-> 接入 twig 的 atlas 项目，读取当前规范、最新进度和交接，列出我下一步能做什么。先只读，不改文件。
+1. 管理员按[部署指南](docs/TEAM.md)从当前源码部署并配置 HTTPS。用指南中的 `twig_admin admin rotate` 在服务主机生成专用令牌，打开 `http://127.0.0.1:8578/admin` 建项目、发邀请。只把每位新成员的邀请链接私下发给本人。
+2. 成员在浏览器核对域名、项目、身份和权限，确认后把令牌保存到密码管理器，以 `TWIG_TEAM_TOKEN` 注入客户端。无需本地 `twig init`。
+3. **只把页面上的接入语句交给 Agent。邀请链接和令牌都要保密。** 按客户端要求确认配置、授权或重启。以下示例需替换域名和项目。
 
-Agent 通过 `team_projects` 查看授权，通过 `team_context` 和 `team_history` 读取记录。编辑者可以用 `team_publish` 提交经确认的内容，版本冲突时先重读。服务端有独立数据目录，不共享本机任务锁、Git 工作区或聊天记录。
+> 接入 https://twig.example.com/mcp 的 twig_team 项目 atlas，通过环境变量 TWIG_TEAM_TOKEN 鉴权，不要读取或输出它的值。若未配置，请按客户端支持的方式注册并提示我完成授权。调用 team_start 只读汇总规范、决策、进度、有效记忆、任务和交接，建议下一步。
+
+`team_projects` 列出可访问项目和角色。旧版服务没有 `team_start` 时，按可用工具分别查询。仅编辑者可写。
+
+| 用途 | 读取 | 写入 |
+| --- | --- | --- |
+| 规范、决策、进度与交接记录 | `team_context`、`team_history` | `team_publish` |
+| 记忆与出处 | `team_memory_search`、`team_memory_history` | `team_memory_write` |
+| 任务、依赖与变更 | `team_task_list`、`team_task_events` | `team_task_write` |
+
+个人记忆存于服务器，仅作者可通过 MCP 访问。任务变更由客户端主动轮询。领取后请私密保存租约 `lease`，交接时接收人自行领取新租约。本机任务锁、Git 工作区和聊天记录不会自动上传。
 
 <a name="install"></a>
 ## 🌱 安装
@@ -115,7 +127,8 @@ args = ["/path/to/twig/dist/index.js"]
 
 | 目标 | 入口 |
 | --- | --- |
-| 自托管团队服务与成员接入 | [部署、授权与双客户端交接](docs/TEAM.md) |
+| 自托管团队服务与成员接入 | [部署、授权、邀请与成员接入](docs/TEAM.md) |
+| 团队运维 | [权限与审计](docs/TEAM.md#audit) · [升级与恢复](docs/TEAM.md#upgrade) |
 | 开工新功能（分支规则 / 依赖排队 / 交接自检） | [快速上手](#quick-start) + [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) |
 | 多项目批量升级规范 | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
 | 质量证据（质量命令执行入库，进自检与看板趋势） | `twig run-quality` / MCP `run_quality` |
@@ -173,9 +186,9 @@ twig lock acquire --key api --session B
 
 交接时建议同时传入持锁会话的 `--session` 和协作视图中该功能最新的 `--revision`。未传 `revision` 的旧式 `handoff` 仍可省略会话 ID。
 
-**旧版升级**　停用旧进程，分别备份本地数据目录、项目与档案。v1.1.0 可直接沿用 v1.0.0 至 v1.0.2 的本地数据库（库 8）。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
+**本地数据库升级**　停用旧进程，分别备份本地数据目录、项目与档案。v1.5.0 开发版可直接沿用 v1.0.0 至 v1.1.0 的本地数据库（库 8）。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
 
-**恢复旧版备份**　预演和恢复都必须使用创建备份的确切版本。对于 v0.9.7 或 v1.0.0 至 v1.0.2 的明文包，请设置独立的 `TWIG_HOME`，用对应版本将备份恢复到空项目目录，再停用旧版并升级到 v1.1.0。恢复前不要运行 `twig init`，恢复不会覆盖已有文件。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
+**恢复旧版备份**　预演和恢复都必须使用创建备份的确切版本。对于 v0.9.7 或 v1.0.0 至 v1.1.0 的明文包，请设置独立的 `TWIG_HOME`，用对应版本将备份恢复到空项目目录，停用旧版后再升级。恢复前不要运行 `twig init`，恢复不会覆盖已有文件。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
 
 ### v0.9.7 · 单项目迁移与决策追溯
 
@@ -241,7 +254,7 @@ npm run build        # tsc 产出 dist/
 npm run dev -- status   # tsx 直跑 CLI
 ```
 
-构建后执行 `node scripts/verify-team.mjs`，用临时数据验证跨进程交接、重启与撤权。若本机的 8578 端口空闲且 Docker 可用，执行 `node scripts/verify-team.mjs --docker`，验证容器重建后仍能读取记录。该脚本会单独创建测试卷并在结束时清理。
+构建后执行 `node scripts/verify-team.mjs`，用临时数据验证管理页、审计、邀请、首次读取、跨进程交接、记忆可见性、任务租约、重启与撤权。若本机的 8578 端口空闲且 Docker 可用，执行 `node scripts/verify-team.mjs --docker`，验证容器重建后仍能读取记录。该脚本会单独创建测试卷并在结束时清理。
 
 分层纪律：`mcp/` 与 `web/` 只做协议，业务在 `services/`，SQL 集中在 `storage/repositories.ts`，跨层只传 `domain/types.ts` 纯类型——详见 [AGENTS.md](AGENTS.md)。
 

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>项目邀请 · twig 树枝</title>
+  <script src="/team-assets/join.js" defer></script>
+  <link rel="stylesheet" href="/team-assets/team.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" width="38" height="38" fill="none" aria-hidden="true">
+        <path d="M18 36C18 19 24 15 28 11M18 31Q17 23 10 19" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+        <path d="M21 18Q19 3 37 3Q36 21 21 18" fill="currentColor"/>
+        <path d="M17 26Q2 28 3 11Q19 13 17 26" fill="#65aa67"/>
+      </svg>
+      twig <span>树枝</span>
+    </div>
+    <div class="server">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/>
+        <path d="M6 6.5h3M6 17.5h3"/>
+      </svg>
+      <span id="host" aria-label="服务器"></span>
+    </div>
+  </header>
+  <main>
+    <div class="invitation">
+      <section id="identity" aria-label="邀请信息" hidden>
+        <dl class="branch">
+          <div>
+            <svg class="sprout" viewBox="0 0 90 85" fill="none" aria-hidden="true">
+              <path d="M35 85C35 49 44 39 61 24M35 71Q35 57 21 45" stroke="currentColor" stroke-width="2.5"/>
+              <path d="M44 42C39 19 61 4 85 5C82 26 68 44 44 42Z" fill="currentColor"/>
+              <path d="M31 57C12 59 2 43 3 28C19 30 34 40 31 57Z" fill="#70ba89"/>
+              <path d="M42 44Q52 30 69 18M33 60L14 40" stroke="#123f39" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <dt>项目</dt>
+            <dd id="project"></dd>
+          </div>
+          <div>
+            <dt>成员</dt>
+            <dd id="member"></dd>
+          </div>
+          <div>
+            <dt>权限</dt>
+            <dd><span id="role"></span> <small id="role-id"></small></dd>
+          </div>
+        </dl>
+      </section>
+      <div class="panel">
+        <h1 id="heading" tabindex="-1">正在核对邀请…</h1>
+        <noscript>请启用 JavaScript，再从收到的完整邀请链接打开此页。</noscript>
+        <section id="issue" hidden>
+          <p id="explanation"></p>
+          <button id="retry" hidden>重新核对</button>
+        </section>
+        <section id="preview" hidden>
+          <p id="access"></p>
+          <p class="deadline">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/>
+            </svg>
+            <span>到期时间 <time id="expires"></time></span>
+          </p>
+          <button id="join">加入项目</button>
+          <p class="note">邀请仅可使用一次。请先确认服务器地址和成员身份，再领取个人令牌。</p>
+        </section>
+        <section id="connected" hidden>
+          <p>请在关闭或刷新本页前保存个人令牌。此邀请已使用。</p>
+          <h2>保存个人令牌</h2>
+          <p>用密码管理器保存令牌，并为客户端进程设置环境变量 <code>TWIG_TEAM_TOKEN</code>。只填令牌原值，勿发给 Agent。</p>
+          <div class="token-row">
+            <input id="token" aria-label="个人令牌" placeholder="•••• •••• ••••" autocomplete="off" spellcheck="false" readonly>
+            <button id="reveal" class="plain" aria-pressed="false">显示</button>
+            <button id="copy-token" class="secondary">复制令牌</button>
+          </div>
+          <h2>让 Agent 接入项目</h2>
+          <p>保存好令牌后，再复制以下语句发给 Agent。语句中不含令牌。</p>
+          <blockquote id="prompt"></blockquote>
+          <button id="copy-prompt">复制接入语句</button>
+          <details id="manual">
+            <summary>手动配置客户端</summary>
+            <p>按需合并对应配置，保留环境变量引用。按客户端提示批准连接，必要时重新启动客户端。</p>
+            <h3>Codex</h3>
+            <code>~/.codex/config.toml</code>
+            <pre id="codex" tabindex="0"></pre>
+            <button class="secondary" id="copy-codex">复制 Codex 配置</button>
+            <h3>Claude Code</h3>
+            <p>仅用于可信项目中的 <code>.mcp.json</code></p>
+            <pre id="claude" tabindex="0"></pre>
+            <button class="secondary" id="copy-claude">复制 Claude Code 配置</button>
+          </details>
+        </section>
+        <div role="status" id="notice"></div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

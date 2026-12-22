@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { request, type OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
@@ -63,9 +64,12 @@ describe("团队 MCP 双客户端", () => {
   it("仅公开团队工具，进度与交接由授权成员显式发布，读者可接续查看历史", async () => {
     const [writer, reader] = await Promise.all([connect(alice), connect(bob)]);
     const { tools } = await reader.listTools();
-    expect(tools.map(t => t.name)).toEqual(["team_projects", "team_context", "team_history", "team_publish"]);
-    expect(tools.every(t => t.inputSchema.additionalProperties === false)).toBe(true);
-    expect(tools.map(t => t.annotations?.readOnlyHint)).toEqual([true, true, true, false]);
+    expect(tools.every(t => t.name.startsWith("team_") && t.inputSchema.additionalProperties === false)).toBe(true);
+    expect(Object.fromEntries(tools.map(t => [t.name, t.annotations?.readOnlyHint]))).toMatchObject({
+      team_projects: true, team_context: true, team_history: true, team_publish: false,
+      team_memory_write: false, team_memory_search: true, team_memory_history: true,
+      team_task_write: false, team_task_list: true, team_task_events: true, team_start: true,
+    });
     await expect(reader.callTool({ name: "get_spec", arguments: { root: dir } })).rejects.toThrow();
     expect(await call(reader, "team_projects")).toEqual([{ project: "demo", name: "示例", role: "reader" }]);
     expect(await call(reader, "team_context", { project: "private" }, true)).toMatchObject({ code: "forbidden" });
@@ -132,6 +136,199 @@ describe("团队 MCP 双客户端", () => {
     expect(error).toMatchObject({ code: "internal" });
     expect(JSON.stringify(error)).not.toContain(alice);
     expect(JSON.stringify(error)).not.toContain(dir);
+  });
+});
+
+describe("团队记忆 MCP 双客户端", () => {
+  const project = { project: "demo" };
+  const entry = { ...project, scope: "project", key: "发布策略" };
+  const draft = { content: "灰度上线", source: "ADR-42", expectedRevision: 0 };
+
+  it("读者可按正文、出处和键检索，更新检查版本，历史保留原作者", async () => {
+    const [a, b] = await Promise.all([connect(alice), connect(bob)]);
+    const write = { ...entry, ...draft };
+    expect(await call(b, "team_memory_write", write, true)).toMatchObject({ code: "forbidden" });
+    for (const [name, args] of [
+      ["team_memory_search", {}], ["team_memory_history", entry], ["team_memory_write", write],
+    ] as const) {
+      expect(await call(b, name, { ...args, project: "private" }, true)).toMatchObject({ code: "forbidden" });
+    }
+    const first = await call(a, "team_memory_write", write);
+    expect(first).toMatchObject({
+      ...entry, content: draft.content, source: draft.source, author: "alice", revision: 1, status: "active",
+    });
+    for (const query of ["灰度", "adr-42", "策略"]) {
+      expect(await call(b, "team_memory_search", { ...project, query })).toEqual({ items: [first], nextOffset: null });
+    }
+    service.grant("demo", "bob", "editor");
+    const second = await call(b, "team_memory_write", { ...write, content: "全量上线", expectedRevision: first.revision });
+    expect(second).toMatchObject({ author: "bob", revision: 2 });
+    expect(await call(a, "team_memory_write", { ...write, expectedRevision: 1 }, true)).toMatchObject({ code: "conflict" });
+    expect(await call(a, "team_memory_search", project)).toEqual({ items: [second], nextOffset: null });
+    expect(await call(a, "team_memory_search", { ...project, query: "灰度" })).toMatchObject({ items: [] });
+    expect(await call(a, "team_memory_history", { ...entry, limit: 1 })).toEqual({ items: [second], nextOffset: 1 });
+    expect(await call(b, "team_memory_history", { ...entry, offset: 1 })).toEqual({ items: [first], nextOffset: null });
+  });
+
+  it("个人记忆按成员隔离，同名键分别维护版本，轮换令牌后仍能读取", async () => {
+    const [a, b] = await Promise.all([connect(alice), connect(bob)]);
+    const personal = { ...entry, scope: "personal" };
+    const write = { ...personal, ...draft };
+    await call(a, "team_memory_write", write);
+    expect(await call(b, "team_memory_write", write, true)).toMatchObject({ code: "forbidden" });
+    service.grant("demo", "bob", "editor");
+    expect(await call(b, "team_memory_search", { ...project, includeInactive: true })).toEqual({ items: [], nextOffset: null });
+    expect(await call(b, "team_memory_history", personal)).toEqual({ items: [], nextOffset: null });
+    expect(await call(b, "team_memory_write", { ...write, author: "alice" }, true)).toMatchObject({ code: "invalid" });
+    const own = await call(b, "team_memory_write", { ...write, content: "单独复核" });
+    expect(own).toMatchObject({ author: "bob", revision: 1 });
+    expect(await call(b, "team_memory_history", personal)).toEqual({ items: [own], nextOffset: null });
+    const rotated = await connect(service.rotate("alice"));
+    expect(await call(rotated, "team_memory_search", { ...project, scope: "personal" })).toMatchObject({
+      items: [{ author: "alice", content: draft.content }],
+    });
+  });
+
+  it("功能记忆按 feature 区分，过期或作废后不会重新显示旧版", async () => {
+    const [a, b] = await Promise.all([connect(alice), connect(bob)]);
+    const feature = { ...entry, scope: "feature", feature: "signup" };
+    const write = { ...feature, ...draft };
+    for (const invalid of [{ feature: undefined }, { scope: "project" }, { source: undefined }, { invalidate: true }]) {
+      expect(await call(a, "team_memory_write", { ...write, ...invalid }, true)).toMatchObject({ code: "invalid" });
+    }
+    const first = await call(a, "team_memory_write", write);
+    await call(a, "team_memory_write", { ...write, feature: "login" });
+    expect(await call(b, "team_memory_search", { ...project, feature: "signup" })).toMatchObject({ items: [first] });
+    const invalidated = await call(a, "team_memory_write", {
+      ...feature, expectedRevision: 1, invalidate: true, reason: "策略调整",
+    });
+    expect(invalidated).toMatchObject({ content: draft.content, source: draft.source, revision: 2, status: "invalidated" });
+    const expired = await call(a, "team_memory_write", {
+      ...write, feature: "login", expectedRevision: 1, expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    expect(expired).toMatchObject({ revision: 2, status: "expired" });
+    expect(await call(b, "team_memory_search", project)).toEqual({ items: [], nextOffset: null });
+    const all = await call(b, "team_memory_search", { ...project, includeInactive: true });
+    expect(all.items).toHaveLength(2);
+    expect(all.items).toEqual(expect.arrayContaining([invalidated, expired]));
+    expect(await call(b, "team_memory_history", feature)).toEqual({ items: [invalidated, first], nextOffset: null });
+  });
+});
+
+describe("团队任务 MCP 双客户端", () => {
+  const project = { project: "demo" };
+  const task = { ...project, key: "api" };
+  const create = { ...task, action: "create", expectedRevision: 0, title: "发布接口" };
+  const claim = { ...task, action: "claim", expectedRevision: 1, session: "desktop" };
+
+  function expectPrivateLease(lease: string, ...responses: unknown[]) {
+    const text = JSON.stringify(responses);
+    expect(text).not.toMatch(/"lease[^"]*":/i);
+    expect(text).not.toContain(lease);
+    expect(text).not.toContain(createHash("sha256").update(lease).digest("hex"));
+  }
+
+  it("拒绝冒名、缺少动作参数、越权和越界请求，读者可以查看任务与事件", async () => {
+    const [a, b] = await Promise.all([connect(alice), connect(bob)]);
+    expect(await call(b, "team_task_write", create, true)).toMatchObject({ code: "forbidden" });
+    for (const name of ["team_task_list", "team_task_events"]) {
+      expect(await call(b, name, { project: "private" }, true)).toMatchObject({ code: "forbidden" });
+      expect(await call(b, name, { ...project, limit: 21 }, true)).toMatchObject({ code: "invalid" });
+    }
+    expect(await call(a, "team_task_events", { ...project, after: -1 }, true)).toMatchObject({ code: "invalid" });
+    for (const args of [
+      { ...create, owner: "bob" }, { ...create, title: undefined }, { ...create, action: "delete" },
+      { ...claim, session: undefined }, { ...claim, ttlSeconds: 29 }, { ...claim, ttlSeconds: 3601 },
+      { ...task, action: "renew", expectedRevision: 1 },
+    ]) {
+      expect(await call(a, "team_task_write", args, true)).toMatchObject({ code: "invalid" });
+    }
+    const first = await call(a, "team_task_write", create);
+    expect(first).toMatchObject({ ...task, state: "todo", revision: 1, author: "alice" });
+    expect(await call(b, "team_task_list", project)).toEqual({ items: [first], nextOffset: null });
+    expect(await call(b, "team_task_events", project)).toMatchObject({
+      items: [{ action: "create", cursor: 1, key: task.key }], nextCursor: 1, hasMore: false,
+    });
+  });
+
+  it("两位编辑同时领取仅一人成功，交接后接收人须重新领取，私密租约只返回给领取者", async () => {
+    const peers = await Promise.all([connect(alice), connect(bob)]);
+    const names = ["alice", "bob"];
+    service.grant("demo", "bob", "editor");
+    await call(peers[0], "team_task_write", create);
+    const replies = await Promise.all(peers.map((client, i) => client.callTool({
+      name: "team_task_write", arguments: { ...claim, session: names[i] },
+    })));
+    expect(replies.filter(r => r.isError)).toHaveLength(1);
+    const [winner, other] = replies[0].isError ? [1, 0] : [0, 1];
+    const parseReply = (i: number) => JSON.parse((replies[i].content as { text: string }[])[0].text);
+    const { lease, ...active } = parseReply(winner);
+    expect(lease).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(active).toMatchObject({ state: "active", owner: names[winner], session: names[winner], revision: 2 });
+    const rejected = parseReply(other);
+    expect(rejected).toMatchObject({ code: "conflict" });
+    const owner = peers[winner], recipient = peers[other];
+    const listed = await call(recipient, "team_task_list", task);
+    expect(listed.items).toEqual([active]);
+    const renew = { ...task, action: "renew", expectedRevision: 2, lease, ttlSeconds: 3600 };
+    const stolen = await call(recipient, "team_task_write", renew, true);
+    expect(stolen).toMatchObject({ code: "conflict" });
+    const renewed = await call(owner, "team_task_write", renew);
+    const progress = await call(owner, "team_task_write", {
+      ...task, action: "progress", expectedRevision: 3, lease, progress: "接口已发布",
+    });
+    const handoff = await call(owner, "team_task_write", {
+      ...task, action: "handoff", expectedRevision: 4, lease, progress: "请联调", to: names[other],
+    });
+    expect(handoff).toMatchObject({ state: "handoff", to: names[other], revision: 5 });
+    const reclaim = { ...claim, expectedRevision: 5 };
+    expect(await call(owner, "team_task_write", reclaim, true)).toMatchObject({ code: "conflict" });
+    const { lease: newLease, ...next } = await call(recipient, "team_task_write", reclaim);
+    expect(next).toMatchObject({ owner: names[other], state: "active", revision: 6 });
+    expect(newLease).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(newLease).not.toBe(lease);
+    const release = { ...task, action: "release", expectedRevision: 6 };
+    const stale = await call(recipient, "team_task_write", { ...release, lease }, true);
+    expect(stale).toMatchObject({ code: "conflict" });
+    const released = await call(recipient, "team_task_write", { ...release, lease: newLease });
+    expect(released).toMatchObject({ state: "todo", revision: 7 });
+    const events = await call(owner, "team_task_events", project);
+    expect(events.items.map((item: { action: string }) => item.action)).toEqual([
+      "create", "claim", "renew", "progress", "handoff", "claim", "release",
+    ]);
+    expectPrivateLease(lease, active, rejected, listed, stolen, renewed, progress, handoff, next, stale, released, events);
+    expectPrivateLease(newLease, next, stale, released, events);
+  });
+
+  it("完成依赖后解除阻塞，按项目游标续读事件，无重复或跨项目记录", async () => {
+    const [a, b] = await Promise.all([connect(alice), connect(bob)]);
+    service.grant("demo", "bob", "editor");
+    await call(a, "team_task_write", create);
+    await call(a, "team_task_write", { ...create, project: "private" });
+    const child = { ...project, key: "ui" };
+    const blocked = await call(b, "team_task_write", {
+      ...create, ...child, title: "联调", dependsOn: [task.key],
+    });
+    expect(blocked).toMatchObject({ state: "blocked", blockedBy: [task.key] });
+    expect(await call(b, "team_task_write", { ...claim, ...child }, true)).toMatchObject({ code: "conflict" });
+    const { lease } = await call(a, "team_task_write", claim);
+    const done = await call(a, "team_task_write", { ...task, action: "complete", expectedRevision: 2, lease });
+    expect(done).toMatchObject({ state: "done", revision: 3 });
+    const page = await call(b, "team_task_events", { ...project, limit: 3 });
+    expect(page).toMatchObject({ nextCursor: 3, hasMore: true });
+    const tail = await call(b, "team_task_events", { ...project, after: page.nextCursor });
+    expect(tail).toMatchObject({
+      items: [{ action: "complete", key: task.key, cursor: 4, unblocked: [child.key], author: "alice", revision: 3 }],
+      nextCursor: 4, hasMore: false,
+    });
+    expectPrivateLease(lease, done, page, tail);
+    expect(await call(b, "team_task_events", { ...project, after: tail.nextCursor })).toEqual({
+      items: [], nextCursor: 4, hasMore: false,
+    });
+    const { items } = await call(b, "team_task_list", child);
+    expect(items).toMatchObject([{ state: "todo", blockedBy: [], dependsOn: [task.key] }]);
+    const mine = await call(b, "team_task_write", { ...claim, ...child, expectedRevision: items[0].revision });
+    expect(mine).toMatchObject({ state: "active", owner: "bob" });
   });
 });
 

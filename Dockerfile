@@ -14,6 +14,7 @@ RUN install -d -m 0700 -o node -g node /data
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY templates/team ./templates/team
 USER node
 RUN node -e "new (require('better-sqlite3'))(':memory:').close()" \
     && node dist/cli.js team --help

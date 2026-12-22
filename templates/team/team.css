@@ -1,0 +1,190 @@
+:root {
+  --cloud: #f4f8f7;
+  --pine: #123f39;
+  --jade: #146b57;
+  --bud: #cde98a;
+  --ink: #25413f;
+  --line: #d6e4df;
+  --muted: #546e69;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  color: var(--ink);
+  background: var(--cloud);
+  font: 16px/1.65 ui-rounded, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body, h1, h2, h3, p, dl, dd, blockquote { margin: 0; }
+[hidden] { display: none !important; }
+button, input, summary { font: inherit; color: inherit; }
+button, summary { cursor: pointer; }
+button {
+  display: block;
+  min-height: 46px;
+  width: 100%;
+  padding: 10px 18px;
+  font-weight: 600;
+  line-height: 1.45;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: white;
+  background: var(--jade);
+}
+button:hover { background: var(--pine); }
+button:disabled { cursor: wait; opacity: .75; }
+.secondary, .plain { color: var(--jade); background: white; width: auto; }
+.secondary { border-color: #a3bfb6; }
+.secondary:hover, .plain:hover { background: #ecf5ed; }
+:focus-visible:not(h1) { outline: 3px solid var(--jade); outline-offset: 3px; }
+h1:focus { outline: none; }
+h1, h2, h3 { color: var(--pine); line-height: 1.35; }
+h1 { font-size: clamp(25px, 3vw, 32px); letter-spacing: -.025em; }
+h2 { font-size: 19px; margin-top: 28px; }
+h3 { font-size: 17px; margin-top: 24px; }
+p { margin-top: 12px; }
+code, pre, input, .server { font-family: var(--mono); }
+code { font-size: .94em; color: var(--jade); }
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 24px;
+  gap: 18px;
+  max-width: 1140px;
+  width: 90%;
+  margin: auto;
+  border-bottom: 1px solid var(--line);
+}
+.brand, .server, .deadline, .token-row { display: flex; align-items: center; gap: 10px; }
+.brand { color: var(--pine); font-size: 26px; font-weight: 750; line-height: 1; letter-spacing: -.04em; }
+.brand span { font-weight: 600; font-size: 17px; letter-spacing: 0; white-space: nowrap; }
+.server { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.server svg, .deadline svg { flex: none; color: var(--jade); }
+.invitation {
+  display: flex;
+  margin: clamp(44px, 12vh, 136px) auto 60px;
+  max-width: 944px;
+  width: 90%;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  overflow: clip;
+  overflow-wrap: anywhere;
+}
+.invitation:has(#connected:not([hidden])) { margin-top: 40px; }
+.invitation:has(#identity[hidden]) { max-width: 570px; }
+#identity {
+  flex: 0 0 39%;
+  background: var(--pine);
+  color: #f8fff5;
+  min-width: 0;
+  padding: 0 clamp(22px, 4vw, 54px);
+}
+.branch {
+  position: sticky;
+  top: 0;
+  padding-block: 102px 50px;
+  padding-left: 21px;
+}
+.branch div {
+  position: relative;
+  padding-left: 42px;
+  border-left: 2px solid var(--bud);
+  padding-bottom: 35px;
+}
+.branch div:last-child { padding-bottom: 0; border-color: transparent; }
+.branch div::before {
+  content: "";
+  position: absolute;
+  width: 25px;
+  height: 44px;
+  left: -2px;
+  top: 0;
+  border: solid var(--bud);
+  border-width: 0 0 2px 2px;
+  border-radius: 0 0 0 28px;
+}
+.branch div::after {
+  content: "";
+  position: absolute;
+  top: 40px;
+  left: 22px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bud);
+}
+.sprout { width: 90px; position: absolute; bottom: calc(100% - 1px); left: -36px; color: var(--bud); }
+dt { font-size: 14px; color: #bbd9cf; }
+dd { font-size: 26px; line-height: 1.35; margin-top: 4px; font-weight: 600; }
+dd small { font: 15px var(--mono); color: #bbd9cf; }
+.panel { flex: 1; min-width: 0; align-self: center; padding: clamp(32px, 5vw, 64px); }
+.deadline { color: var(--muted); margin: 34px 0 22px; font-size: 14px; }
+.note { font-size: 14px; color: var(--muted); margin-top: 16px; }
+#retry { margin-top: 24px; }
+#connected p { font-size: 15px; margin-top: 8px; }
+.token-row { margin-top: 14px; gap: 4px; }
+.token-row button { flex: none; padding-inline: 12px; }
+#token {
+  font-size: 15px;
+  flex: 1;
+  width: 0;
+  min-height: 46px;
+  padding-inline: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--cloud);
+}
+blockquote, pre {
+  margin: 14px 0;
+  padding: 14px 16px;
+  font-size: 14px;
+  background: var(--cloud);
+  border-left: 3px solid #8bb69b;
+  user-select: all;
+}
+pre { font-size: 13px; overflow-x: auto; white-space: pre-wrap; }
+details { margin-top: 26px; border-top: 1px solid var(--line); }
+summary { padding-top: 17px; font-weight: 600; color: var(--jade); }
+#notice.inline { color: #8a411d; font-size: 14px; margin-top: 10px; }
+#notice:not(:empty, .inline) {
+  pointer-events: none;
+  position: fixed;
+  inset: auto 0 20px;
+  width: fit-content;
+  max-width: min(90vw, 480px);
+  margin: auto;
+  padding: 12px 20px;
+  background: var(--pine);
+  color: white;
+  border-radius: 10px;
+  font-size: 15px;
+}
+@media (max-width: 740px) {
+  .masthead { padding-block: 16px; }
+  .brand { gap: 6px; font-size: 23px; }
+  .brand svg { width: 30px; }
+  .brand span { font-size: 15px; }
+  .server { font-size: 12px; gap: 6px; }
+  .invitation, .invitation:has(#connected:not([hidden])) {
+    display: block;
+    max-width: 550px;
+    margin-block: 24px 36px;
+    border-radius: 16px;
+  }
+  #identity { padding: 0 20px; }
+  .branch { padding: 36px 0 22px 16px; }
+  .sprout { width: 36px; left: -15px; }
+  .branch div { display: flex; align-items: baseline; padding: 0 0 10px 30px; gap: 14px; }
+  .branch div::before { width: 15px; height: 12px; }
+  .branch div::after { top: 10px; left: 12px; width: 7px; height: 7px; }
+  dt { flex: none; font-size: 13px; }
+  dd { margin: 0; font-size: 18px; }
+  dd small { font-size: 13px; }
+  .panel { padding: 28px 22px; }
+  .deadline { margin: 22px 0 18px; }
+  .token-row button { padding-inline: 8px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: background-color .14s; }
+  .sprout { animation: unfold .4s ease-out; transform-origin: 39% 100%; }
+  @keyframes unfold { from { transform: scale(.65); opacity: 0; } }
+}

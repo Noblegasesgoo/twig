@@ -21,13 +21,25 @@ twig helps developers and AI agents pick up work from project records. Work offl
 **[Team setup](#team) · [Install](#install)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
 
 <a name="team"></a>
-## 🤝 Self-hosted team server (v1.1.0 source build)
+## 🤝 Self-hosted team server
 
-Follow the [deployment guide](docs/TEAM.en.md) to run `docker compose up -d --build --wait`, configure HTTPS, create a project and issue each member a token and a project role. Once you configure the `/mcp` URL and credentials in a compatible remote MCP client, try this prompt.
+The [released v1.1.0 source](https://github.com/Noblegasesgoo/twig/tree/a65a484d591072aecba5803550a8d15a9d8943f8) supports shared specs, decisions, progress and handoffs. The **v1.5.0 development build** is unreleased. It includes a team administration page, audit history, single-use invitations, memories with sources and task handoffs across machines. Stop the server and back up its entire data directory before upgrading.
 
-> Open the atlas project in twig. Read its current specs, progress and handoffs. Suggest what I can do next. Keep this read-only.
+1. Administrators follow the [deployment guide](docs/TEAM.en.md) to build this source and set up HTTPS. On the host, run the guide’s `twig_admin admin rotate` for a dedicated token and open `http://127.0.0.1:8578/admin` to create a project and invitations. Send each link privately to its recipient.
+2. Members open the link in a browser, verify the domain, project, identity and role, then accept. Save the token in a password manager and inject it into the client as `TWIG_TEAM_TOKEN`. No local `twig init` is needed.
+3. **Give the agent only the setup prompt from the page. Keep the invitation link and token private.** Approve setup, authorize or restart the client as needed. Replace the domain and project in this example.
 
-Use `team_projects` to list project access, `team_context` for current records and `team_history` for previous revisions. Editors can use `team_publish` to share approved text. Reread the record if the revision has changed. The server stores its own data. Local locks, Git worktrees and chats stay on each machine.
+> Connect to project atlas on twig_team at https://twig.example.com/mcp using the TWIG_TEAM_TOKEN environment variable. Do not read or display its value. If needed, register the server as supported by this client and prompt me to authorize it. Use team_start to summarize specs, decisions, progress, active memories, tasks and handoffs. Suggest next steps. Keep project access read-only.
+
+`team_projects` lists projects and roles. On older servers without `team_start`, use the available read tools individually. Only editors can write.
+
+| Purpose | Read | Write |
+| --- | --- | --- |
+| Specs, decisions, progress and handoff notes | `team_context`, `team_history` | `team_publish` |
+| Memories and sources | `team_memory_search`, `team_memory_history` | `team_memory_write` |
+| Tasks, dependencies and changes | `team_task_list`, `team_task_events` | `team_task_write` |
+
+Personal memories live on the server. Only their authors can access them through MCP. Clients poll for task changes. Keep the `lease` returned by a claim private. After a handoff, the recipient claims a new lease. Local locks, Git worktrees and chats stay on each machine.
 
 <a name="install"></a>
 ## 🌱 Install
@@ -118,7 +130,8 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 
 | Goal | Entry point |
 | --- | --- |
-| Deploy a team server and connect members | [Deployment, access and two-client handoff](docs/TEAM.en.md) |
+| Deploy a team server and connect members | [Deployment, access, invitations and onboarding](docs/TEAM.en.md) |
+| Operate the team server | [Access and audit history](docs/TEAM.en.md#audit) · [Upgrades and recovery](docs/TEAM.en.md#upgrade) |
 | Start a new feature (branch rules / dependency queue / handoff self-check) | [Quick start](#quick-start) + [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) |
 | Batch-upgrade the spec across projects | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
 | Quality evidence (quality commands recorded and shown in self-checks and trends) | `twig run-quality` / MCP `run_quality` |
@@ -175,9 +188,9 @@ The desktop, CLI and MCP `collaboration` tool share one registered project in on
 
 For handoffs, pass the lock holder’s `--session` and the feature’s latest `--revision` from the collaboration view. Legacy `handoff` calls without a revision can still omit the session ID.
 
-**Upgrade** Stop older clients and back up the data directory, project and archives separately. v1.1.0 can use local databases from v1.0.0 through v1.0.2 directly (schema 8). For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
+**Local database upgrade** Stop older clients and back up the data directory, project and archives separately. The v1.5.0 development build can use local databases from v1.0.0 through v1.1.0 directly (schema 8). For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
 
-**Restore an older backup** Previews and restores both require the exact version that created the backup. For a v0.9.7 or v1.0.0–v1.0.2 plaintext backup, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading to v1.1.0.
+**Restore an older backup** Previews and restores both require the exact version that created the backup. For a v0.9.7 or v1.0.0–v1.1.0 plaintext backup, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading.
 
 ### Project migration and decision history in v0.9.7
 
@@ -243,7 +256,7 @@ npm run build        # tsc -> dist/
 npm run dev -- status   # run the CLI via tsx
 ```
 
-After building, run `node scripts/verify-team.mjs` to test cross-process handoff, restart and revocation with temporary data. With Docker running and port 8578 free, run `node scripts/verify-team.mjs --docker` to check that the records survive container replacement. The script creates and removes its own test volume.
+After building, run `node scripts/verify-team.mjs` to test administration, auditing, invitations, initial reads, cross-process handoff, memory visibility, task leases, restart and revocation with temporary data. With Docker running and port 8578 free, run `node scripts/verify-team.mjs --docker` to check that the records survive container replacement. The script creates and removes its own test volume.
 
 Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives in `services/`, all SQL is centralized in `storage/repositories.ts`, and only pure types from `domain/types.ts` cross layers — see [AGENTS.md](AGENTS.md).
 

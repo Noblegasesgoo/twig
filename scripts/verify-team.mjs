@@ -71,6 +71,12 @@ async function connect(token) {
   return client;
 }
 
+async function invoke(client, name, args) {
+  const response = await client.callTool({ name, arguments: args });
+  assert.ok(!response.isError, name + " failed");
+  return JSON.parse(response.content[0].text);
+}
+
 try {
   await start();
   admin("project", "add", "atlas", "--name", "Atlas");
@@ -78,6 +84,7 @@ try {
   const bob = admin("member", "add", "bob");
   admin("grant", "atlas", "alice", "editor");
   admin("grant", "atlas", "bob", "reader");
+  const adminKey = admin("admin", "rotate");
   const access = admin("access");
   assert.equal(JSON.parse(access).grants.length, 2);
   assert.ok(!access.includes(alice) && !access.includes(bob));
@@ -88,6 +95,19 @@ try {
     ...record, content: "已联调，下一步补退款用例", expectedRevision: 0,
   } });
   assert.ok(!publish.isError);
+  const memory = { project: "atlas", scope: "feature", feature: "checkout", key: "退款时限" };
+  const remember = (scope, fields = {}) => writer.callTool({ name: "team_memory_write", arguments: {
+    project: "atlas", scope, key: "退款时限", content: "七个工作日", source: "政策 P-7", expectedRevision: 0, ...fields,
+  } });
+  assert.ok(!(await remember("feature", memory)).isError);
+  assert.ok(!(await remember("personal")).isError);
+  const task = { project: "atlas", key: "checkout" };
+  const create = { ...task, action: "create", title: "核对退款", expectedRevision: 0 };
+  await invoke(writer, "team_task_write", create);
+  await invoke(writer, "team_task_write", { ...create, key: "release", title: "部署", dependsOn: ["checkout"] });
+  const claim = { ...task, action: "claim", session: "first", expectedRevision: 1 };
+  const first = await invoke(writer, "team_task_write", claim);
+  assert.ok(first.lease);
   await writer.close();
 
   await start(true);
@@ -97,13 +117,81 @@ try {
   assert.equal(items.length, 1);
   assert.equal(items[0].author, "alice");
   assert.equal(items[0].content, "已联调，下一步补退款用例");
+  const search = () => reader.callTool({ name: "team_memory_search", arguments: { project: "atlas", query: "P-7" } });
+  const matches = JSON.parse((await search()).content[0].text).items;
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].feature, "checkout");
+  assert.equal(matches[0].content, "七个工作日");
+  assert.equal(matches[0].status, "active");
+  const list = () => invoke(reader, "team_task_list", { project: "atlas" });
+  const { items: tasks } = await list();
+  assert.equal(tasks.find(t => t.key === task.key).owner, "alice");
+  assert.deepEqual(tasks.find(t => t.key === "release").blockedBy, ["checkout"]);
+  assert.ok(!JSON.stringify(tasks).includes(first.lease));
+  admin("grant", "atlas", "bob", "editor");
+  const returning = await connect(alice);
+  const transfer = await invoke(returning, "team_task_write", { ...task, expectedRevision: first.revision,
+    action: "handoff", to: "bob", progress: "差最后一个用例", lease: first.lease });
+  const second = await invoke(reader, "team_task_write", { ...claim, session: "second", expectedRevision: transfer.revision });
+  const complete = { ...task, action: "complete", expectedRevision: second.revision };
+  const stale = await returning.callTool({ name: "team_task_write", arguments: { ...complete, lease: first.lease } });
+  assert.ok(stale.isError);
+  await returning.close();
+  await invoke(reader, "team_task_write", { ...complete, lease: second.lease });
+  const events = await invoke(reader, "team_task_events", { project: "atlas" });
+  assert.deepEqual(events.items.at(-1).unblocked, ["release"]);
+  assert.ok(!JSON.stringify(events).includes(second.lease));
+  assert.equal((await list()).items.find(t => t.key === "release").state, "todo");
+  const invite = JSON.parse(admin("invite", "create", "atlas", "carol", "--public-url", base));
+  const url = new URL(invite.url);
+  const code = url.hash.slice(1);
+  assert.ok(!admin("invite", "list").includes(code));
+  assert.equal((await fetch(url)).status, 200);
+  for (const asset of ["join.js", "team.css"]) {
+    assert.equal((await fetch(base + "/team-assets/" + asset)).status, 200);
+  }
+  const redeem = () => fetch(base + "/join/redeem", { method: "POST", headers: {
+    "Content-Type": "application/json", Origin: base,
+  }, body: JSON.stringify({ code }) });
+  const accepted = await redeem();
+  assert.equal(accepted.status, 200);
+  const joined = await connect((await accepted.json()).token);
+  assert.equal((await redeem()).status, 400);
+  const loaded = await invoke(joined, "team_start", { project: "atlas", feature: "checkout" });
+  assert.equal(loaded.member, "carol");
+  assert.equal(loaded.role, "reader");
+  assert.equal(loaded.tasks.items[0].state, "done");
+  assert.equal(loaded.handoffs.items[0].author, "alice");
+  assert.equal(loaded.featureMemories.items[0].source, "政策 P-7");
+  assert.equal(loaded.cursor, events.nextCursor);
+  await joined.close();
+  const consoleView = token => fetch(base + "/admin/data", {
+    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Origin: base },
+    body: JSON.stringify({ project: "atlas" }),
+  });
+  for (const asset of ["/admin", "/team-assets/admin.js", "/team-assets/admin.css"]) {
+    assert.equal((await fetch(base + asset)).status, 200);
+  }
+  assert.equal((await consoleView(alice)).status, 401);
+  const dashboard = await consoleView(adminKey);
+  assert.equal(dashboard.status, 200);
+  const overview = await dashboard.json();
+  assert.equal(overview.projects[0].memberCount, 3);
+  assert.equal(overview.projects[0].memoryCount, 1);
+  assert.equal(overview.projects[0].tasks.done, 1);
+  assert.equal(overview.projects[0].tasks.todo, 1);
+  assert.ok(overview.audit.items.some(row => row.actor === "bob" && row.action === "task.complete"));
+  assert.ok(![adminKey, alice, bob, code, first.lease, second.lease].some(secret => JSON.stringify(overview).includes(secret)));
+  admin("admin", "revoke");
+  assert.equal((await consoleView(adminKey)).status, 401);
   admin("ungrant", "atlas", "bob");
   assert.equal((await read()).isError, true);
+  assert.equal((await search()).isError, true);
   admin("member", "revoke", "bob");
   await assert.rejects(reader.listTools(), /401|unauthorized/i);
   await reader.close();
   assert.ok(!existsSync(env.TWIG_HOME));
-  console.log("Team handoff, persistence and live access changes passed:", container ? "Compose" : "CLI");
+  console.log("Team records, memory, tasks, onboarding, console, audit and live revocation passed:", container ? "Compose" : "CLI");
 } finally {
   try { await stop(); }
   finally { rmSync(dir, { recursive: true, force: true }); }

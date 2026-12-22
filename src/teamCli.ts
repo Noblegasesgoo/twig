@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import type { TeamService } from "./services/teamService.js";
 
-/** Management stays on the server host. No admin methods are exposed over MCP. */
+/** Only the host can issue admin credentials. No admin methods are exposed over MCP. */
 export function registerTeamCommands(program: Command): void {
   const team = program.command("team")
     .description("管理独立的团队数据库与远程 MCP 服务")
@@ -55,6 +55,39 @@ export function registerTeamCommands(program: Command): void {
     }));
   team.command("access").description("查看项目、成员与授权（JSON，不含令牌）")
     .action(() => withTeam(service => { console.log(JSON.stringify(service.access(), null, 2)); }));
+
+  const admin = team.command("admin").description("启用、轮换或停用团队管理台专用令牌");
+  admin.command("rotate").description("签发新的管理令牌并立即撤销旧令牌，仅输出一次")
+    .action(() => withTeam(service => { console.log(service.adminRotate()); }));
+  admin.command("revoke").description("停用管理令牌，保留成员访问和本机管理命令")
+    .action(() => withTeam(service => {
+      service.adminRevoke();
+      console.log("已停用管理令牌");
+    }));
+
+  const invites = team.command("invite").description("管理新成员的一次性项目邀请");
+  invites.command("create <project> <member>").description("创建私密邀请链接，仅显示一次")
+    .option("--role <role>", "reader 或 editor", "reader")
+    .option("--ttl-minutes <minutes>", "有效期 1 至 10080 分钟", "60")
+    .option("--public-url <origin>", "成员访问服务的 HTTPS 源地址")
+    .action(async (project, member, opts) => {
+      const { inviteOrigin } = await import("./services/teamLinks.js");
+      const origin = inviteOrigin(opts.publicUrl ?? process.env.TWIG_TEAM_PUBLIC_URL);
+      if (!/^\d{1,5}$/.test(opts.ttlMinutes)) throw new Error("请指定整数分钟");
+      await withTeam(service => {
+        const { code, ...invite } = service.inviteCreate({
+          project, member, role: opts.role, ttlMinutes: Number(opts.ttlMinutes),
+        });
+        console.log(JSON.stringify({ ...invite, url: origin + "/join#" + code }));
+      });
+    });
+  invites.command("list").description("查看邀请状态，不显示邀请码")
+    .action(() => withTeam(service => { console.log(JSON.stringify(service.inviteList(), null, 2)); }));
+  invites.command("revoke <id>").description("撤销未使用的邀请")
+    .action(id => withTeam(service => {
+      service.inviteRevoke(id);
+      console.log("邀请已撤销");
+    }));
 
   team.command("serve").description("启动 Streamable HTTP MCP 团队服务（/mcp）")
     .option("--host <address>", "监听地址", process.env.TWIG_TEAM_HOST ?? "127.0.0.1")

@@ -62,7 +62,7 @@ it("隔离团队与本地库，签发和轮换不落明文，其他连接即时�
     expect(service.projects(restored)).toEqual([{ project: "p", name: "项目", role: "editor" }]);
     const bytes = readFileSync(join(dir, "team.db"));
     for (const token of [alice, next, restored]) expect(bytes.includes(token)).toBe(false);
-    expect(readdirSync(dir)).toEqual(["team.db"]);
+    expect(readdirSync(dir).sort()).toEqual(["audit", "team.db"]);
     expect(readdirSync(root).sort()).toEqual(["other", "team"]);
   } finally {
     admin.close();
