@@ -9,19 +9,51 @@
 **从 v1.5.0 升级后**，变更索引只记录新写入的内容。先用 `team_start` 读取已有数据，再用 `team_changes` 补读后续变更。
 
 <a id="deploy"></a>
-## 1. 部署团队服务器
+## 1. 在 Linux 服务器部署团队服务
 
-下载或检出 [v1.6.0 源码](https://github.com/Noblegasesgoo/twig/tree/v1.6.0)，进入包含 `compose.yaml` 的根目录。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
+下载 [v1.6.0 源码](https://github.com/Noblegasesgoo/twig/tree/v1.6.0) 或用下列命令检出。部署和管理命令都在含 `compose.yaml` 的仓库根目录执行。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
 
-在可信主机使用 [Docker Engine 28+](https://docs.docker.com/engine/network/port-publishing/) 和 Docker Compose，在仓库根目录运行。将示例域名换成实际域名，后续重新部署时保持相同的环境变量和 Compose 项目名。只在本机试用时可省略 `export`。
+```sh
+git clone --branch v1.6.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+  cd ~/projects/twig
+```
+
+在可信主机上选择以下一种方式，只运行一个实例。将 `TWIG_TEAM_PUBLIC_URL` 设置为实际的 HTTPS 站点地址，不加 `/mcp`。该设置不会启用 TLS。只在本机测试时可省略 `export`。
+
+### 方式一 · Docker Compose
+
+使用 [Docker Engine 28+](https://docs.docker.com/engine/network/port-publishing/) 和 Docker Compose。镜像自带 Node.js。容器以 `node` 用户运行，宿主机只发布 `127.0.0.1:8578`。
 
 ```sh
 export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
 docker compose up -d --build --wait
+```
+
+`team-data` 命名卷挂载到容器内的 `/data`。重新部署时沿用同一 Compose 项目名与环境变量，避免连接到空卷。
+
+### 方式二 · Node.js 22 源码部署
+
+在 Linux 主机上安装 Node.js 22 和 npm。编译时需要开发依赖中的 TypeScript，可以跳过桌面端的可选依赖。
+
+以下命令适用于使用 glibc 且有匹配的 `better-sqlite3` 预编译包的 Linux 系统。`--ignore-scripts` 跳过安装脚本，直接使用包内的 SQLite 绑定。已在 Ubuntu 24.04 arm64 上验证，尚未测试 Linux x64。
+
+```sh
+export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
+npm ci --omit=optional --include=dev --ignore-scripts && npm run build &&
+  node dist/cli.js team serve --host 127.0.0.1 --port 8578
+```
+
+服务在前台运行。可用 `--host`、`--port` 或 `TWIG_TEAM_HOST`、`TWIG_TEAM_PORT` 调整监听地址与端口，命令行选项优先。团队目录默认为 `~/.twig-team`。自定义时，在服务和管理终端使用同一账户并设置相同的 `TWIG_TEAM_HOME` 绝对路径，或统一使用 `team --data-dir <目录> <子命令>`。
+
+### 检查服务与配置 HTTPS
+
+在主机上检查服务，直接运行 Node.js 时另开终端。正常返回 `{"ok":true}`。`/healthz` 无需令牌，只检查服务是否可用。
+
+```sh
 curl -fsS http://127.0.0.1:8578/healthz
 ```
 
-容器以 `node` 用户运行，宿主机只发布 `127.0.0.1:8578`。`/healthz` 无需令牌，只检查服务。`TWIG_TEAM_PUBLIC_URL` 指定外部 HTTPS 来源，不带 `/mcp`，它不会启用 TLS。**不要对外开放明文端口。** 在同一宿主机上配置 TLS 反向代理，使用受信任的证书，保留原始 `Host`（含非默认端口）、`Origin` 和 `Authorization`，禁止记录凭据或正文。例如在已配置 DNS 的主机上使用 [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) 转发邀请页面、接口、静态文件与 MCP。保留[原始路径](https://caddyserver.com/docs/caddyfile/matchers#path)，不要剥离前缀。
+**不要对外开放明文端口。** 在同一宿主机上配置 TLS 反向代理，使用受信任的证书，保留原始 `Host`（含非默认端口）、`Origin` 和 `Authorization`，禁止记录凭据或正文。例如在已配置 DNS 的主机上使用 [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) 转发邀请页面、接口、静态文件与 MCP。保留[原始路径](https://caddyserver.com/docs/caddyfile/matchers#path)，不要剥离前缀。
 
 ```caddyfile
 twig.example.com {
@@ -31,8 +63,6 @@ twig.example.com {
 ```
 
 **管理页面默认留在主机回环地址。** 以上代理开放成员入口和静态资源，未转发管理页面和管理接口。确需远程管理时，先限制来源网络，再在受信 HTTPS 站点上单独转发 `/admin` 和 `/admin/*`，保留 `/team-assets/*`。不要向公网开放管理接口。
-
-直接运行 Node 时，先用 Node.js 22 在源码目录执行 `npm ci --omit=optional && npm run build`，再运行 `node dist/cli.js team serve --public-url https://twig.example.com`。默认监听 `127.0.0.1:8578`，可用 `--host`、`--port` 或 `TWIG_TEAM_HOST`、`TWIG_TEAM_PORT` 调整。管理命令与服务必须使用同一目录，默认 `~/.twig-team`，可设 `TWIG_TEAM_HOME` 或用 `team --data-dir <目录> <子命令>` 指定。
 
 <a id="invite"></a>
 ## 2. 建项目并邀请成员

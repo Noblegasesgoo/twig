@@ -18,7 +18,7 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 
 **提交权归开发者。** twig 可按约定创建分支，Agent 可暂存修改。提交说明由开发者编写，提交、推送与合并均由开发者执行。
 
-**[团队接入](#team) · [安装](#install)** · **[快速上手](#quick-start)** · **[架构](#how-it-works)** · **[安全](#security)** · **[文档](#documentation)** · **[开发](#development)** · **[路线图](#roadmap)**
+**[团队接入](#team) · [安装](#install) · [Linux 服务](#linux)** · **[快速上手](#quick-start)** · **[架构](#how-it-works)** · **[安全](#security)** · **[文档](#documentation)** · **[开发](#development)** · **[路线图](#roadmap)**
 
 <a name="team"></a>
 ## 🤝 自托管团队服务
@@ -59,13 +59,51 @@ ming 把退款通知的去重任务交给 ling。ling 的 Agent 读取项目约�
 <a name="install"></a>
 ## 🌱 安装
 
-### 从源码安装
+### 获取源码
 
-需要 Node.js 22 或更高版本。以下命令检出稳定版 v1.6.0。
+以下命令检出稳定版 v1.6.0。部署 Linux 团队服务或安装本机 CLI 时，先进入含 `compose.yaml` 的仓库根目录。
 
-```bash
+```sh
 git clone --branch v1.6.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
-  cd ~/projects/twig && npm ci && npm run build && node dist/cli.js --version
+  cd ~/projects/twig
+```
+
+<a name="linux"></a>
+### Linux 团队服务器
+
+在仓库根目录任选一种方式启动单个实例。将域名换成实际的 HTTPS 域名，仅在本机测试可省略 `export`。已有团队库请先[停服并备份整个卷或目录](docs/TEAM.md#upgrade)。本版不提供 Linux 桌面安装包。
+
+**Docker Compose**　使用 Docker Engine 28+ 和 Compose，无需在宿主机安装 Node.js。数据保存在 `team-data` 卷，重新部署时沿用原 Compose 项目名。
+
+```sh
+export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
+docker compose up -d --build --wait
+```
+
+**Node.js 22 源码部署**　服务在前台运行。管理命令与服务须使用同一账户和数据目录，默认 `~/.twig-team`，可用 `TWIG_TEAM_HOME` 指定。
+
+以下命令适用于使用 glibc 且有匹配的 `better-sqlite3` 预编译包的 Linux 系统。`--ignore-scripts` 跳过安装脚本，直接使用包内的 SQLite 绑定。已在 Ubuntu 24.04 arm64 上验证，尚未测试 Linux x64。
+
+```sh
+export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
+npm ci --omit=optional --include=dev --ignore-scripts && npm run build &&
+  node dist/cli.js team serve --host 127.0.0.1 --port 8578
+```
+
+在服务器上检查健康状态，预期返回 `{"ok":true}`。直接运行 Node.js 时另开终端。
+
+```sh
+curl -fsS http://127.0.0.1:8578/healthz
+```
+
+管理页位于服务器的 `http://127.0.0.1:8578/admin`。按[部署指南](docs/TEAM.md#deploy)配置 HTTPS 反向代理并[签发管理员令牌](docs/TEAM.md#invite)。请勿将 8578 端口或管理接口开放到公网。
+
+### 本机 CLI
+
+在仓库根目录使用 Node.js 22 或更高版本构建 CLI。
+
+```sh
+npm ci && npm run build && node dist/cli.js --version
 ```
 
 ### macOS 桌面端

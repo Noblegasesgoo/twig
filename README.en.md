@@ -18,7 +18,7 @@ twig helps developers and AI agents pick up work from project records. Work offl
 
 **Developers control commits.** twig can create branches and agents can stage changes. Developers write commit messages, commit, push and merge.
 
-**[Team setup](#team) · [Install](#install)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
+**[Team setup](#team) · [Install](#install) · [Linux server](#linux)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
 
 <a name="team"></a>
 ## 🤝 Self-hosted team server
@@ -59,13 +59,51 @@ Personal memories live on the server. Only their authors can access them through
 <a name="install"></a>
 ## 🌱 Install
 
-### From source
+### Get the source
 
-Use Node.js 22 or later. These commands check out the stable v1.6.0 release.
+Check out the stable v1.6.0 release. Run the Linux server or local CLI commands below from the repository root containing `compose.yaml`.
 
-```bash
+```sh
 git clone --branch v1.6.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
-  cd ~/projects/twig && npm ci && npm run build && node dist/cli.js --version
+  cd ~/projects/twig
+```
+
+<a name="linux"></a>
+### Linux team server
+
+Choose one method to start a single instance from the repository root. Replace the example domain with your HTTPS domain. For local testing only, omit the `export` line. If upgrading, [stop the service and back up the entire volume or directory](docs/TEAM.en.md#upgrade) first. This release has no Linux desktop package.
+
+**Docker Compose** requires Docker Engine 28+ and Compose. The host does not need Node.js. Keep the same Compose project name across deployments to reuse the `team-data` volume.
+
+```sh
+export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
+docker compose up -d --build --wait
+```
+
+**Build from source with Node.js 22.** The server runs in the foreground. Run admin commands under the same account with the same data directory. It defaults to `~/.twig-team` and can be set with `TWIG_TEAM_HOME`.
+
+Use these commands on glibc-based Linux systems with a matching prebuilt `better-sqlite3` binding. `--ignore-scripts` skips install scripts so Node.js uses the bundled SQLite binding. Tested on Ubuntu 24.04 arm64. Linux x64 remains untested.
+
+```sh
+export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
+npm ci --omit=optional --include=dev --ignore-scripts && npm run build &&
+  node dist/cli.js team serve --host 127.0.0.1 --port 8578
+```
+
+Check the service on the host. Expect `{"ok":true}`. For Node.js, use a second terminal.
+
+```sh
+curl -fsS http://127.0.0.1:8578/healthz
+```
+
+The admin page is at `http://127.0.0.1:8578/admin` on the host. Follow the [deployment guide](docs/TEAM.en.md#deploy) to configure an HTTPS reverse proxy and [issue an admin token](docs/TEAM.en.md#invite). Keep port 8578 and admin routes off the public internet.
+
+### Local CLI
+
+Build the CLI from the repository root with Node.js 22 or later.
+
+```sh
+npm ci && npm run build && node dist/cli.js --version
 ```
 
 ### macOS desktop

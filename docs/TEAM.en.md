@@ -9,19 +9,51 @@ This guide covers the stable release of [twig v1.6.0](https://github.com/Noblega
 **Upgrading from v1.5.0?** The change index starts at upgrade time. Use `team_start` to read existing data before polling `team_changes`.
 
 <a id="deploy"></a>
-## 1. Deploy the team server
+## 1. Deploy the team server on Linux
 
-Download or check out the [v1.6.0 source](https://github.com/Noblegasesgoo/twig/tree/v1.6.0) and open the directory containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
+Download the [v1.6.0 source](https://github.com/Noblegasesgoo/twig/tree/v1.6.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
-Use [Docker Engine 28+](https://docs.docker.com/engine/network/port-publishing/) and Docker Compose on a trusted host. Run these commands from the repository root. Replace the domain and keep the same environment variable and Compose project name across deployments. For local testing only, omit the `export` line.
+```sh
+git clone --branch v1.6.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+  cd ~/projects/twig
+```
+
+Choose one method on a trusted host and run a single instance. Set `TWIG_TEAM_PUBLIC_URL` to your external HTTPS origin without `/mcp`. This setting does not enable TLS. For local testing only, omit the `export` line.
+
+### Option 1 · Docker Compose
+
+Use [Docker Engine 28+](https://docs.docker.com/engine/network/port-publishing/) and Docker Compose. The image includes Node.js. The container runs as `node` and publishes only `127.0.0.1:8578` on the host.
 
 ```sh
 export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
 docker compose up -d --build --wait
+```
+
+Compose mounts the `team-data` named volume at `/data`. Keep the same Compose project name and environment variables across deployments to avoid connecting to an empty volume.
+
+### Option 2 · Build from source with Node.js 22
+
+Install Node.js 22 and npm on the Linux host. The build needs TypeScript from the development dependencies. You can skip the optional desktop dependencies.
+
+Use these commands on glibc-based Linux systems with a matching prebuilt `better-sqlite3` binding. `--ignore-scripts` skips install scripts so Node.js uses the bundled SQLite binding. Tested on Ubuntu 24.04 arm64. Linux x64 remains untested.
+
+```sh
+export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
+npm ci --omit=optional --include=dev --ignore-scripts && npm run build &&
+  node dist/cli.js team serve --host 127.0.0.1 --port 8578
+```
+
+The server runs in the foreground. Set the listener with `--host` and `--port` or `TWIG_TEAM_HOST` and `TWIG_TEAM_PORT`. Command-line flags take precedence. The team directory defaults to `~/.twig-team`. Use the same account for the server and admin commands. For a custom directory, set `TWIG_TEAM_HOME` to the same absolute path in both terminals or use `team --data-dir <dir> <command>` consistently.
+
+### Check the service and configure HTTPS
+
+Run this on the host. Use a second terminal for Node.js. Expect `{"ok":true}`. The unauthenticated `/healthz` endpoint checks service availability only.
+
+```sh
 curl -fsS http://127.0.0.1:8578/healthz
 ```
 
-The container runs as `node`. Compose publishes only `127.0.0.1:8578` on the host. The unauthenticated `/healthz` endpoint checks service availability. `TWIG_TEAM_PUBLIC_URL` specifies the external HTTPS origin without `/mcp`. It does not enable TLS. **Keep the plaintext port private.** Run a TLS reverse proxy with a trusted certificate on the same host. Preserve the original `Host` (including any nonstandard port), `Origin` and `Authorization`. Keep credentials and bodies out of logs. With DNS configured, this [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) site forwards the invitation page, API, assets and MCP. Keep the [original paths](https://caddyserver.com/docs/caddyfile/matchers#path) intact.
+**Keep the plaintext port private.** Run a TLS reverse proxy with a trusted certificate on the same host. Preserve the original `Host` (including any nonstandard port), `Origin` and `Authorization`. Keep credentials and bodies out of logs. With DNS configured, this [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) site forwards the invitation page, API, assets and MCP. Keep the [original paths](https://caddyserver.com/docs/caddyfile/matchers#path) intact.
 
 ```caddyfile
 twig.example.com {
@@ -31,8 +63,6 @@ twig.example.com {
 ```
 
 **Use the host loopback address for administration.** The proxy above exposes member routes and static assets while keeping admin pages and APIs private. If remote administration is necessary, restrict network access first. On the trusted HTTPS site, add separate restricted routes for `/admin` and `/admin/*` and keep `/team-assets/*`. Keep the admin APIs off the public internet.
-
-To run directly with Node.js 22, run `npm ci --omit=optional && npm run build` in the source directory, then `node dist/cli.js team serve --public-url https://twig.example.com`. The default listener is `127.0.0.1:8578`. Override it with `--host` and `--port` or `TWIG_TEAM_HOST` and `TWIG_TEAM_PORT`. Use the same data directory for the server and administration. It defaults to `~/.twig-team`. Override it with `TWIG_TEAM_HOME` or `team --data-dir <dir> <command>`.
 
 <a id="invite"></a>
 ## 2. Create a project and invite members
