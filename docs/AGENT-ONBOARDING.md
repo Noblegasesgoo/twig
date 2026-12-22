@@ -4,7 +4,13 @@
 
 成员在自己的浏览器核对并领取邀请，私密保存个人令牌。管理员专用令牌只用于管理端，绝不填入 MCP、提示词或 `TWIG_TEAM_TOKEN`。只接收含 MCP 地址、项目 ID 和环境变量名的接入语句。不要索取、打开或复述邀请链接，不要读取或输出 `TWIG_TEAM_TOKEN` 的值。尚未配置时，按[团队接入指南](TEAM.md)和客户端能力注册服务或给出手动配置，请用户核对地址并按需授权、重启。无需本地 `init`。
 
-收到“接入 twig 的 atlas 项目”时，若服务提供 `team_start`，先用 `team_start({"project":"atlas"})` 核对身份、角色和项目概况。有明确功能时另传 `feature`。每类最多五条，不含个人记忆。按需用对应读取工具继续翻页，任务增量查询从返回的 `cursor` 开始。项目不明或旧服务不支持该工具时，用 `team_projects` 核对授权，再按需用 `team_context` 查 `spec`、`decision`、`progress` 和 `handoff`。注明作者、时间、版本和缺口，区分团队报告与本机验证结果。
+收到“接入 twig 的 atlas 项目”时，若服务提供 `team_start`，先用 `team_start({"project":"atlas"})` 核对身份、角色和项目概况。有明确功能时另传 `feature`。每类最多五条，不含个人记忆。按需用对应读取工具继续翻页。项目不明或旧服务不支持该工具时，用 `team_projects` 核对授权，再按需用 `team_context` 查 `spec`、`decision`、`progress` 和 `handoff`。注明作者、时间、版本和缺口，区分团队报告与本机验证结果。
+
+**接续上次工作（提供 `team_changes` 的 v1.6.0 服务）**
+
+1. 按服务地址、项目、成员和 Agent 区分读取位置。有旧位置时先保留它，再核对 `team_start` 中的身份和角色。首次接入处理完快照后记下 `changeCursor`，即使它为 `null` 也要保留。没有持久存储能力时，说明限制，按需重读。
+2. 重连时用旧位置作为 `team_changes` 的 `after`，不要用本次快照覆盖旧位置。逐项核实最新内容，处理完一页再保存 `nextCursor`。若 `hasMore` 为真则继续。游标失效或服务恢复过快照时，按[接续指南](TEAM.md#changes)重建基线。数字 `cursor` 只供 `team_task_events` 使用。
+3. `myTasks` 是整个项目中本人领取或待接手的任务。若有下一页，把 `nextBefore` 传入 `team_task_list` 的 `before` 并设置 `mine: true`。普通任务列表仍用 `nextOffset`。领取前重新核对任务状态，记忆变更用 `team_memory_history` 回查。向开发者说明哪些规范已更新、哪条记忆已作废、哪些任务待接手，列出需要人工决定的事项。
 
 若服务提供记忆工具，用 `team_memory_search` 按项目、功能和关键词查有效记忆。核对 `source`、作者、版本和状态。仅查某个功能时另查项目通用约定。个人记忆存于团队服务器，仅作者可通过 MCP 访问，勿直接转入共享内容。
 
@@ -155,8 +161,8 @@ node $DG update-status --key <key> --status 验证中 --session <S-xxx>
 - 从 v1.0.1 起，CLI `lock acquire` 与 MCP `acquire_lock` 对新取锁执行与看板相同的排队检查。依赖未完成时不能直接取新锁。重新开工时，省略 `--depends-on` 或 MCP 的 `depends_on` 会保留尚未满足的依赖。依赖就绪后，只有仍为「排队中」的功能需要重跑 `start-feature` 或 `start_feature`。未建档的 key 仍可直接取锁。已有锁时，持锁者重入保持幂等，其他会话仍会收到持有者信息。
 - 持锁者可调用下列工具替换范围，或执行 `node "$DG" declare-scope --key api --session A --path src/api --path tests/api.ts`。传空数组或 CLI `--clear` 清空。最多 64 项，每项 512 字符。按项目相对路径填写，斜杠统一，合并重复段分隔符，忽略单点和尾斜杠，拒绝绝对路径、上级段、通配符与控制字符。按完整路径段比较，大小写不同也会提醒。链接或文件系统别名可能漏报。相交先协调，未声明显示未知，均不会自动阻断。
 - A 成功交接后按提示检查暂存，重新读概览，用返回的当前 `revision` 执行 `node "$DG" lock release --key api --session A --revision "$REV"`。MCP `handoff`、`release_lock` 与 `declare_scope` 也接受可选 `revision`。建议用持锁会话和最新 `revision` 交接。带 `revision` 的 `handoff` 必须提供持锁会话，旧式 `handoff` 仍可同时省略两者。版本过期就刷新复核。只传会话 ID 时，无法分辨同名会话再次取锁。强制释放只用于人工核实失联后按规范留痕。B 只读接续并重新核对变化后显式取锁。交接不完成任务，不自动移交。会话 ID 不能充当安全凭据。
-- 停止旧客户端，分别备份本地数据目录、项目和档案。v1.5.0 可直接沿用 v1.0.0 至 v1.1.0 的本地数据库（库 8）。v0.9.5 库 6、v0.9.6/7 库 7 可先用上述只读入口核对。无基线时按当前事实人工复核。检查配置、路径、手改内容和冲突，确认后执行 `init`，首次写入迁移到库 8。勿让旧客户端继续写入。
-- 预演和恢复备份都必须使用创建备份的确切版本。对于 v0.9.7 或 v1.0.0 至 v1.1.0 的明文包，设置独立的 `TWIG_HOME`，用对应版本恢复到空项目目录，停用旧版后再升级。恢复前不要运行 `init`。备份不携带活动锁和声明。完整 Git 克隆中安装依赖后用 `node scripts/verify-legacy.mjs` 重放 v0.9.5 至 v1.1.0 的七个旧版样本。
+- 停止旧客户端，分别备份本地数据目录、项目和档案。v1.6.0 仍使用本地库 8，可沿用 v1.0.x、v1.1.0 和 v1.5.0 的本地数据库。v0.9.5 库 6、v0.9.6/7 库 7 可先用上述只读入口核对。无基线时按当前事实人工复核。检查配置、路径、手改内容和冲突，确认后执行 `init`，首次写入迁移到库 8。勿让旧客户端继续写入。团队库的备份和升级另见[团队部署指南](TEAM.md#upgrade)。
+- 预演和恢复备份都必须使用创建备份的确切版本。对旧版明文包，设置独立的 `TWIG_HOME`，用对应版本恢复到空项目目录，停用旧版后再升级。恢复前不要运行 `init`。备份不携带活动锁和声明。在 v1.6.0 完整 Git 克隆中安装依赖后，用 `node scripts/verify-legacy.mjs` 重放 v0.9.5 至 v1.5.0 的八个旧版样本。
 
 ```json
 {"name":"declare_scope","arguments":{"root":"/work/app","feature_key":"api","session_id":"A","paths":["src/api","tests/api.ts"]}}
@@ -175,7 +181,13 @@ node $DG update-status --key <key> --status 验证中 --session <S-xxx>
 
 ```json
 {"name":"trace_decisions","arguments":{"root":"/work/app","feature_key":"api","id":"D-1"}}
+```
+
+```json
 {"name":"preview_backup","arguments":{"root":"/work/app"}}
+```
+
+```json
 {"name":"preview_restore","arguments":{"input":"/private-backups/app.json","root":"/work/new-app"}}
 ```
 
@@ -194,6 +206,9 @@ MCP 调用示例（工具参数）如下。
 
 ```json
 {"name":"handoff","arguments":{"root":"/work/app","feature_key":"api","session_id":"A","progress":"接口草案","blockers":"等字段确认","next":"补回归"}}
+```
+
+```json
 {"name":"resume","arguments":{"root":"/work/app","feature_key":"api"}}
 ```
 

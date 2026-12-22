@@ -2,9 +2,11 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-This guide covers [twig v1.5.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.5.0), including single-instance deployment, invitations, shared memories, task handoffs and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Both versions keep local archives, source code, chats and locks on each machine.
+This guide covers the stable release of [twig v1.5.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.5.0), including single-instance deployment, invitations, shared memories, task handoffs and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Both versions keep local archives, source code, chats and locks on each machine.
 
-[Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
+[Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
+
+**v1.6.0 in development.** [My tasks and project changes](#changes) require a team server built from `feat/v1.6.0`. Test with a separate Compose project name or a separate `TWIG_TEAM_HOME` for Node. Point admin commands at the same test data to avoid upgrading a production database.
 
 <a id="deploy"></a>
 ## 1. Deploy the team server
@@ -145,7 +147,7 @@ Start with the first call to verify the project, member, role and snapshot time 
 
 Pass the exact task, progress or handoff `key` as `feature` in `team_start` and feature memory calls. Keys such as `api.v2`, `feature/cart` and `报表 导出` work across these tools. Matching preserves spaces and treats slashes literally. Keys must contain a non-whitespace character, fit within 128 UTF-16 code units and exclude control characters and line breaks. Project and member IDs keep their existing rules.
 
-Each section returns `{items,nextOffset}`. Pass each `nextOffset` as `offset` to `team_context`, `team_memory_search` or `team_task_list` with the same filters until it is `null`. Use the snapshot’s `cursor` as `after` in `team_task_events` (section 6). On older servers without `team_start`, follow section 4 to read the records separately.
+The sections above return `{items,nextOffset}`. Pass each `nextOffset` as `offset` to `team_context`, `team_memory_search` or `team_task_list` with the same filters until it is `null`. In v1.6.0, [My tasks](#changes) uses `nextBefore`. Use the snapshot’s numeric `cursor` only as `after` in `team_task_events` (section 6). On older servers without `team_start`, follow section 4 to read the records separately.
 
 For HTTP 401, check that the client started with a valid token. For HTTP 403, check that the proxy preserves the original `Host` and the external HTTPS origin matches `TWIG_TEAM_PUBLIC_URL`. If a tool returns `forbidden`, ask the administrator to check your project role.
 
@@ -250,7 +252,7 @@ team_task_write({"project":"atlas","key":"refund-test","action":"complete","leas
 team_task_list({"project":"atlas","key":"release"})
 ```
 
-On `conflict`, reread the list and check the revision, dependencies, owner and lease. The list shows the most recently written tasks first and uses the pagination in section 4.
+On `conflict`, reread the list and check the revision, dependencies, owner and lease. The regular task list shows the most recently written tasks first and uses the pagination in section 4.
 
 When an owner or handoff recipient loses edit access, the server appends one `release` event per affected active or pending handoff task. The author is `@host` for a host command and `@admin` for the admin page. Each task returns to `todo` with its progress intact. Another editor can claim it using the new `revision`. Restoring access does not revive an old lease. Natural lease expiry also makes the task available, but emits no event. Check `team_task_list` to confirm availability.
 
@@ -260,7 +262,49 @@ When an owner or handoff recipient loses edit access, the server appends one `re
 team_task_events({"project":"atlas","after":0,"limit":10})
 ```
 
-Start at 0 for full history or at the `cursor` from `team_start` for subsequent changes. Process `items` in order. After each page, save `nextCursor` for that project and use it as the next `after`. Continue while `hasMore` is true, then wait for the next trigger. The default `limit` is 10 and the maximum is 20. In this example the `complete` event lists `release` in `unblocked`. Refresh the task list to check whether a lease is still active.
+Start at 0 for all task events or at the `cursor` from `team_start` for subsequent task events. Process `items` in order. After each page, save `nextCursor` for that project and use it as the next `after`. Continue while `hasMore` is true, then wait for the next trigger. The default `limit` is 10 and the maximum is 20. In this example the `complete` event lists `release` in `unblocked`. Refresh the task list to check whether a lease is still active.
+
+<a id="changes"></a>
+### My tasks and project changes (v1.6.0 in development)
+
+Start a new session by asking your agent “Which tasks need me? What changed in the project while I was away? Read only.” The third call below starts with the first indexed change.
+
+```text
+team_start({"project":"atlas"})
+team_task_list({"project":"atlas","mine":true})
+team_changes({"project":"atlas","after":null,"limit":10})
+```
+
+**My tasks.** The `myTasks` section of `team_start` shows up to five of your active claims and incoming handoffs, most recently updated first. It covers the entire project even with a `feature` filter. Claim your own lease to accept a handoff.
+
+| Task list | Returns | Continue with `team_task_list` |
+| --- | --- | --- |
+| My tasks (`myTasks`) | `{items,nextBefore}` | Keep `mine: true`, pass the previous page’s numeric `nextBefore` as `before` and omit `offset` |
+| Regular tasks (`tasks`) | `{items,nextOffset}` | Keep the same filters, pass `nextOffset` as `offset` and omit `before` |
+
+A `null` pagination field marks the last page of either list. If `myTasks.nextBefore` is 42, request the next page like this.
+
+```text
+team_task_list({"project":"atlas","mine":true,"before":42})
+```
+
+New assignments or updates can move tasks to the top while you page through the list. Refresh the first page or catch up with `team_changes` and check the current status.
+
+**Keep the cursors separate.** Both cover the whole project even when the snapshot targets one feature.
+
+| Field in `team_start` | Pass as `after` to | Read from the beginning |
+| --- | --- | --- |
+| `cursor` (number) | `team_task_events` for task events only | `0` |
+| `changeCursor` (opaque string, `null` when empty) | `team_changes` for shared project changes | Omit or pass `null` as above to start with the first indexed change |
+
+`team_changes` returns `{items,nextCursor,hasMore}` in commit order. The default `limit` is 10 and the range is 1–20. Each item includes a `type`, `key`, revision, author and timestamp. A `record` identifies a spec, decision, progress or handoff note. A `memory` identifies a write or invalidation of a project or feature memory. A `task` identifies a task action, including releases after permission loss, and lists newly available tasks in `unblocked`. The response excludes bodies, personal memories, admin actions and natural expiry events.
+
+Check current records and tasks with `team_context` and `team_task_list`. To check a memory by key, call `team_memory_history` with `project`, `scope`, `key` and, for feature memories, `feature`. For keyword searches, use `query` in `team_memory_search`. Add `includeInactive: true` to see the latest revision even if it expired or was invalidated.
+
+1. **First connection.** To follow changes from now on, take a `team_start` snapshot and finish paging through each section. Save that same snapshot’s `changeCursor` even when it is `null`. Pass the saved value unchanged as `after` in `team_changes`. The index has no entries for pre-upgrade writes.
+2. **Returning to work.** Store cursors on the client separately for each server, project, member and agent. Catch up using the saved value first. Replacing it with a fresh snapshot’s cursor would skip changes made while offline.
+3. **Paging.** Save `nextCursor` only after processing the entire page successfully. Pass it as the next `after`. Continue while `hasMore` is true. Otherwise wait for the next client poll. The server does not push updates.
+4. **Invalid cursor or server rollback.** Rebuild the baseline from a new snapshot and the full lists. On older servers without `team_changes`, omit `mine` and `before` and use whichever record, memory, task and task event tools are available.
 
 <a id="audit"></a>
 ## 7. Access and audit history
@@ -280,9 +324,11 @@ Auditing starts with v1.5.0 and covers successful administration and business wr
 <a id="upgrade"></a>
 ## 8. Backups, upgrades and recovery
 
-Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
+Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants or the project change index. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
 
 1. **Back up.** Pause administrative work. Run `docker compose stop twig-team` or stop the Node server. Snapshot the entire volume or directory, including SQLite journals. Restrict access and encrypt backups because they contain plaintext records, grants and credential hashes. After a successful routine backup, run `docker compose start twig-team`. For upgrades, leave the server stopped.
-2. **Upgrade.** From the v1.1.0 release or development builds v1.2.0–v1.4.0, rebuild from the new source as in section 1, retaining the data directory or Compose project name. The new server or any admin command automatically upgrades `team.db` from schema 1–4 to 5 on first open. Existing data is preserved and local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+2. **Upgrade.** Rebuild as in section 1, keeping the target data directory or Compose project name. The new server or an admin command automatically migrates `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+   - **Stable v1.5.0** upgrades team schemas 1–4 from the v1.1.0 release or v1.2.0–v1.4.0 development builds to schema 5.
+   - **Development v1.6.0** upgrades schemas 1–5 directly to 6, preserving existing data and interfaces. The project change index starts with new writes. Existing tools still retrieve older records and task events. Keep older versions away from the upgraded database.
 3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
-4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync events from `after: 0`.
+4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. On v1.6.0, also discard pre-restore project change cursors and [rebuild the baseline](#changes).

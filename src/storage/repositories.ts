@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import type { ProjectRecords, ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
 import type {
   TeamAdminProject, TeamAdminQuery, TeamAuditData, TeamAuditEntry,
-  TeamAccess, TeamContextInput, TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemorySearchInput,
+  TeamAccess, TeamChange, TeamContextInput, TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemorySearchInput,
   TeamInvitation, TeamInvitationEvent, TeamInvitationState,
   TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
 } from "../domain/types.js";
@@ -487,9 +487,9 @@ export class TeamRepositories {
     try {
       this.db.pragma("foreign_keys = ON");
       this.write(() => {
-        const version = this.db.pragma("user_version", { simple: true });
-        if (version === 5) return;
-        if (version !== 0 && version !== 1 && version !== 2 && version !== 3 && version !== 4) throw new Error("团队数据库版本不兼容");
+        const version = this.db.pragma("user_version", { simple: true }) as number;
+        if (version === 6) return;
+        if (version < 0 || version > 6) throw new Error("团队数据库版本不兼容");
         if (version === 0) this.db.exec(`
           CREATE TABLE team_projects (project TEXT PRIMARY KEY, name TEXT NOT NULL);
           CREATE TABLE team_members (member TEXT PRIMARY KEY, token_hash TEXT UNIQUE);
@@ -567,7 +567,7 @@ export class TeamRepositories {
           CREATE UNIQUE INDEX team_invite_terminal ON team_invitation_events(invitation) WHERE action<>'create';
         `);
         // v5 从升级时开始留痕，不推断旧数据的操作者。
-        this.db.exec(`
+        if (version < 5) this.db.exec(`
           CREATE TABLE team_admin (id INTEGER PRIMARY KEY CHECK(id=1), token_hash TEXT);
           CREATE TABLE team_audit (
             id INTEGER PRIMARY KEY, file_id TEXT NOT NULL UNIQUE,
@@ -578,6 +578,34 @@ export class TeamRepositories {
           CREATE INDEX team_audit_actor ON team_audit(actor,id);
           CREATE INDEX team_audit_filter ON team_audit(project,actor,id);
           PRAGMA user_version = 5;
+        `);
+        // 旧库没有跨表写入顺序。仅为升级后的共享事件索引原行，随业务事务一起提交或回滚。
+        // 内部 id 用于排序，客户端只能看到随机游标，无法推断其他项目的活动量。
+        this.db.exec(`
+          -- 本人任务按指派人和项目定位，再按事件倒序取页。
+          DROP INDEX IF EXISTS team_tasks_assigned;
+          CREATE INDEX team_tasks_assigned ON team_tasks(assignee,project,cursor);
+          CREATE TABLE team_changes (
+            id INTEGER PRIMARY KEY, project TEXT NOT NULL REFERENCES team_projects(project),
+            cursor TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+            record_id INTEGER REFERENCES team_records(id),
+            memory_id INTEGER REFERENCES team_memories(id),
+            task_cursor INTEGER,
+            FOREIGN KEY (project,task_cursor) REFERENCES team_task_events(project,cursor),
+            CHECK ((record_id IS NOT NULL)+(memory_id IS NOT NULL)+(task_cursor IS NOT NULL)=1)
+          );
+          CREATE INDEX team_changes_recent ON team_changes(project,id);
+          CREATE TRIGGER team_record_change AFTER INSERT ON team_records BEGIN
+            INSERT INTO team_changes(project,record_id) VALUES (NEW.project,NEW.id);
+          END;
+          CREATE TRIGGER team_memory_change AFTER INSERT ON team_memories
+          WHEN NEW.scope IN ('project','feature') BEGIN
+            INSERT INTO team_changes(project,memory_id) VALUES (NEW.project,NEW.id);
+          END;
+          CREATE TRIGGER team_task_change AFTER INSERT ON team_task_events BEGIN
+            INSERT INTO team_changes(project,task_cursor) VALUES (NEW.project,NEW.cursor);
+          END;
+          PRAGMA user_version = 6;
         `);
       });
     } catch (error) {
@@ -710,6 +738,47 @@ export class TeamRepositories {
     }));
   }
 
+  changeCursor(project: string): string | null {
+    const cursor = this.db.prepare("SELECT cursor FROM team_changes WHERE project=? ORDER BY id DESC LIMIT 1")
+      .pluck().get(project) as string | undefined;
+    return cursor ?? null;
+  }
+
+  changes(project: string, after: string | null, limit: number): TeamChange[] | null {
+    const id = after === null ? 0 : this.db.prepare("SELECT id FROM team_changes WHERE project=? AND cursor=?")
+      .pluck().get(project, after) as number | undefined;
+    if (id === undefined) return null;
+
+    type Entry = Pick<TeamRecord, "key" | "revision" | "author" | "createdAt"> & (
+      | { kind: TeamRecord["kind"] }
+      | { kind: null; scope: "project" | "feature"; feature: string; invalidated: number; expiresAt: string | null }
+    );
+    type Row = { cursor: string } & ({ event: string } | ({ event: null } & Entry));
+    const rows = this.db.prepare(`SELECT c.cursor, e.event, r.kind, m.scope, m.feature, m.invalidated, m.expiresAt,
+      COALESCE(r.key,m.key) AS key, COALESCE(r.revision,m.revision) AS revision,
+      COALESCE(r.author,m.author) AS author, COALESCE(r.createdAt,m.createdAt) AS createdAt
+      FROM team_changes c
+      LEFT JOIN team_records r ON r.id=c.record_id AND r.project=c.project
+      LEFT JOIN team_memories m ON m.id=c.memory_id AND m.project=c.project AND m.scope IN ('project','feature')
+      LEFT JOIN team_task_events e ON e.project=c.project AND e.cursor=c.task_cursor
+      WHERE c.project=? AND c.id>? ORDER BY c.id LIMIT ?`).all(project, id, limit) as Row[];
+    // 白名单投影，尤其不能将任务快照中的会话、进度等字段带入变更列表。
+    return rows.map((row): TeamChange => {
+      const { cursor } = row;
+      if (row.event !== null) {
+        const { key, author, revision, createdAt, action, cursor: taskCursor, to, unblocked } =
+          JSON.parse(row.event) as TeamTaskEvent;
+        return { type: "task", cursor, key, author, revision, createdAt, action, taskCursor, ...(to && { to }), unblocked };
+      }
+      const { key, author, revision, createdAt, kind } = row;
+      const base = { cursor, key, author, revision, createdAt };
+      if (kind !== null) return { type: "record", ...base, kind };
+      const { scope, feature, invalidated, expiresAt } = row;
+      return { type: "memory", ...base, scope, ...(feature && { feature }),
+        action: invalidated ? "invalidate" : "write", ...(expiresAt && { expiresAt }) };
+    });
+  }
+
   activeRole(project: string, member: string) {
     return this.db.prepare(`SELECT role FROM team_grants JOIN team_members USING(member)
       WHERE project=? AND member=? AND token_hash IS NOT NULL`).pluck().get(project, member) as TeamRole | undefined;
@@ -729,16 +798,26 @@ export class TeamRepositories {
       .get(project, key, hash);
   }
 
-  taskHeads(input: TeamTaskListInput, offset: number, limit: number): TeamTaskHead[] {
+  taskHeads(input: TeamTaskListInput, offset: number, limit: number,
+    mine?: { member: string; now: string; before?: number }): TeamTaskHead[] {
     const { project, key } = input;
+    const filters = ["t.project=@project"];
+    if (key !== undefined) filters.push("t.key=@key");
+    if (mine?.before !== undefined) filters.push("t.cursor<@before");
+    // 先排除过期租约，防止它们占用页内名额。撤权时会同时清除 assignee。
+    if (mine) filters.push("t.assignee=@member", `(
+      (json_extract(e.event,'$.state')='handoff' AND json_extract(e.event,'$.to')=@member) OR
+      (json_extract(e.event,'$.state')='active' AND json_extract(e.event,'$.owner')=@member
+        AND t.lease_hash IS NOT NULL AND json_extract(e.event,'$.expiresAt')>@now)
+    )`);
     const rows = this.db.prepare(`SELECT e.event, t.assignee IS NOT NULL AS assigned,
       (SELECT json_group_array(d.dependency) FROM team_task_dependencies d
        JOIN team_tasks p ON p.project=d.project AND p.key=d.dependency
        WHERE d.project=t.project AND d.key=t.key AND p.done=0) AS blockers
       FROM team_tasks t JOIN team_task_events e USING(project,cursor)
-      WHERE t.project=@project ${key === undefined ? "" : "AND t.key=@key"}
+      WHERE ${filters.join(" AND ")}
       ORDER BY t.cursor DESC LIMIT @limit OFFSET @offset`)
-      .all({ project, key, offset, limit }) as { event: string; assigned: number; blockers: string }[];
+      .all({ project, key, offset, limit, ...mine }) as { event: string; assigned: number; blockers: string }[];
     return rows.map(row => ({
       event: JSON.parse(row.event), assigned: !!row.assigned, blockers: JSON.parse(row.blockers),
     }));
