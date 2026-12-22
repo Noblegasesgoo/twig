@@ -25,7 +25,6 @@ import { BranchService } from "./services/branchService.js";
 import { QualityService } from "./services/qualityService.js";
 import { HookService } from "./services/hookService.js";
 import { formatHeldAge } from "./services/featureService.js";
-import { startMcpServer } from "./mcp/server.js";
 import { registerTeamCommands } from "./teamCli.js";
 import { packageVersion } from "./version.js";
 import type { ProjectFile, QualityRunReport } from "./domain/types.js";
@@ -649,6 +648,7 @@ program
   .command("serve", { isDefault: true })
   .description("以 stdio 启动 MCP Server（供 Agent 客户端注册，默认命令）")
   .action(async () => {
+    const { startMcpServer } = await import("./mcp/server.js");
     await startMcpServer();
   });
 

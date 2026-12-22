@@ -219,6 +219,7 @@ tr.blocked td { background: rgba(248, 81, 73, 0.06); }
 .files-side select:focus { border-color: var(--blue); }
 
 /* 文件夹树 */
+#file-tree[role="alert"] { padding: 12px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.65; }
 .tree { padding: 8px 6px 0; font-size: 12.5px; }
 .tree .row {
   display: flex; align-items: center; gap: 7px; width: 100%;

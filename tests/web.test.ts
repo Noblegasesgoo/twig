@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openMemoryDb } from "../src/storage/db.js";
 import { Repositories } from "../src/storage/repositories.js";
+import { QualityService } from "../src/services/qualityService.js";
 import { FeatureService } from "../src/services/featureService.js";
 import { sha1 } from "../src/services/syncService.js";
 import { HandoffService } from "../src/services/handoffService.js";
@@ -85,6 +86,34 @@ describe("Web 看板 API", () => {
     // 防穿越：不存在的文件与目录跳出均 404
     expect((await fetch(`${base}/js/nope.js`)).status).toBe(404);
     expect((await fetch(`${base}/../secret.js`)).status).toBe(404);
+  });
+
+  it("档案选择器只返回登记名称，跳过质量复核，概览仍检测源码过期", async () => {
+    gitInitWithCommit();
+    writeFileSync(join(root, ".twig.json"), JSON.stringify({ qualityCommands: { test: "true" } }));
+    writeFileSync(join(root, "app.ts"), "a");
+    const p = repos.getProjectByRoot(realRoot)!;
+    const report = await new QualityService(repos, p).run();
+    expect(report.evidence?.state).toBe("current");
+    writeFileSync(join(root, "app.ts"), "b");
+    for (let i = 19; i > 0; i--) {
+      repos.upsertProject("缺目录 " + i, join(realRoot, String(i)), p.archiveRoot, p.specFile);
+    }
+    const history = vi.spyOn(repos, "listQualityRuns");
+    try {
+      const res = await fetch(base + "/api/projects");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      const data = await res.json();
+      expect(history).not.toHaveBeenCalled();
+      const board = await (await fetch(base + "/api/overview")).json();
+      expect(board.projects).toHaveLength(20);
+      expect(board.projects[0].quality.evidence.state).toBe("stale");
+      expect(board.projects[1].error).toContain("目录不存在");
+      expect(data).toEqual({ projects: board.projects.map(({ name }: { name: string }) => ({ name })) });
+    } finally {
+      history.mockRestore();
+    }
   });
 
   it("概览只读规范版本，无法打开规范正文时仍显示功能列表", async () => {

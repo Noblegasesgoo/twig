@@ -242,7 +242,15 @@ twig next --session A
 twig next --root . --session A --key api --path src/api --path tests/api.ts --json
 ```
 
-MCP 对应 `next_actions({root?, session_id?, feature_key?, paths?})`。`items` 数组的每一项都有 `action` 和 `revision`。若显示 `blocked`，即使持锁也要先排查阻塞。`continue` 表示自己持锁，`held` 提醒先联系持锁者。无锁时，活跃任务先复核（`review`），依赖就绪但仍排队的任务要重新开工（`restart`），其余任务先核实需求（`clarify`）或查阅完成记录（`done`）。`twig status` 分列登记会话与当前持锁者，以持锁者为准。
+**Agent 已连接本机 stdio MCP 时**，确认服务使用同一个 `TWIG_HOME`，直接在原连接上调用 `next_actions`。例如第二条命令在 `/work/app` 中等价于以下请求。
+
+```json
+{"name":"next_actions","arguments":{"root":"/work/app","session_id":"A","feature_key":"api","paths":["src/api","tests/api.ts"]}}
+```
+
+每次传目标项目的绝对路径和自己的会话 ID。切换项目或重连后重新查询。没有连接时直接用 CLI，无需另起常驻服务。远程团队项目用 `team_start` 核对成员和权限，详见[Agent 接入指南](docs/AGENT-ONBOARDING.md)。
+
+`items` 数组的每一项都有 `action` 和 `revision`。若显示 `blocked`，即使持锁也要先排查阻塞。`continue` 表示自己持锁，`held` 提醒先联系持锁者。无锁时，活跃任务先复核（`review`），依赖就绪但仍排队的任务要重新开工（`restart`），其余任务先核实需求（`clarify`）或查阅完成记录（`done`）。`twig status` 分列登记会话与当前持锁者，以持锁者为准。
 
 若 `页面 → api → 模型` 受阻，可沿链查看缺少登记、未完成或循环依赖的原因，也能看到哪些下游功能正直接等待 `api`。看板支持按功能、标题、分支或会话搜索，按建议或风险筛选，点击依赖跳转。
 
@@ -281,6 +289,8 @@ twig lock acquire --key api --session B
 交接时建议同时传入持锁会话的 `--session` 和协作视图中该功能最新的 `--revision`。未传 `revision` 的旧式 `handoff` 仍可省略会话 ID。
 
 **本地数据库升级**　停用旧进程，分别备份本地数据目录、项目与档案。v2.0.0 沿用本地库 8，可直接使用 v1.0.x、v1.1.0、v1.5.0、v1.6.0 和 v1.7.0 的本地数据库。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
+
+**看板提示个人库版本不兼容时**，先退出所有 twig 进程，确认 `TWIG_HOME`（默认 `~/.twig`），完整备份并验证数据目录、项目和档案可恢复。若 `twig doctor` 确认是库 5，核对配置后在原项目根目录运行 `twig init`，再运行 `twig doctor`。若库版本高于 8，请改用支持该库的新版 twig。回退时先停用 twig，整套恢复原备份，用原版本打开。
 
 **恢复旧版备份**　预演和恢复都必须使用创建备份的确切版本。对于 v0.9.7、v1.0.0 至 v1.1.0、v1.5.0、v1.6.0 或 v1.7.0 的明文包，请设置独立的 `TWIG_HOME`，用对应版本将备份恢复到空项目目录，停用旧版后再升级。恢复前不要运行 `twig init`，恢复不会覆盖已有文件。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
 

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TeamService } from "../src/services/teamService.js";
 import { StagedFiles } from "../src/services/stagedFiles.js";
 import { initializeTeamDatabase, TeamRepositories } from "../src/storage/repositories.js";
-import { teamDatabaseConfig } from "../src/storage/teamConnection.js";
+import { TeamConnection, teamDatabaseConfig } from "../src/storage/teamConnection.js";
 
 let dir: string;
 beforeEach(() => {
@@ -153,10 +153,13 @@ for (const kind of ["mysql", "postgresql"] as const) {
         repo.read(() => {
           const revision = () => repo.revision(project, "spec", record.key);
           expect(revision()).toBe(1);
+          expect(repo.records(record, true, 0, 1)).toEqual([first]);
           service.publish(token, update);
           expect(revision()).toBe(1);
+          expect(repo.records(record, true, 0, 1)).toEqual([first]);
         });
         expect(repo.revision(project, "spec", record.key)).toBe(2);
+        expect(repo.read(() => repo.records(record, true, 0, 1))).toMatchObject([{ revision: 2, content: "新版" }]);
         expect(() => service.publish(token, update)).toThrow("版本冲突");
         expect(archives()).toHaveLength(2);
         expect(service.publish(token, { ...record, key: record.key.trimEnd() }).revision).toBe(1);
@@ -199,6 +202,48 @@ for (const kind of ["mysql", "postgresql"] as const) {
 for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
   const raw = kind === "sqlite" ? undefined : process.env[kind === "mysql" ? "TWIG_TEST_MYSQL_URL" : "TWIG_TEST_POSTGRESQL_URL"];
   const skip = kind !== "sqlite" && (!raw || process.env.TWIG_TEST_DISPOSABLE !== "1");
+  it.skipIf(skip)(`${kind} 公开单键按修订号取最新，保留历史、分页和撤权边界`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir);
+    const project = randomUUID(), other = randomUUID(), member = randomUUID(), reader = randomUUID();
+    const key = " ?@member' 文🌱 ";
+    try {
+      const editor = service.addMember(member), token = service.addMember(reader);
+      for (const id of [project, other]) {
+        service.addProject(id, "单键查询");
+        service.grant(id, member, "editor");
+      }
+      service.grant(project, reader, "reader");
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const heads = [];
+      for (const kind of ["spec", "decision", "progress", "handoff"] as const) {
+        const query = { project, kind, key };
+        vi.setSystemTime(new Date("2026-02-01"));
+        const first = service.publish(editor, { ...query, expectedRevision: 0, content: "初版" });
+        vi.setSystemTime(new Date("2026-01-01"));
+        const last = service.publish(editor, { ...query, expectedRevision: 1, content: kind });
+        heads.unshift(last);
+        expect(service.history(token, query)).toEqual({ items: [last, first], nextOffset: null });
+        expect(service.context(token, { ...query, offset: 1 })).toEqual({ items: [], nextOffset: null });
+      }
+      const record = { project, key, kind: "spec", expectedRevision: 0, content: "其他" } as const;
+      service.publish(editor, { ...record, project: other });
+      service.publish(editor, { ...record, key: key.trimEnd() });
+      for (const head of heads) {
+        expect(service.context(token, { project, kind: head.kind, key, limit: 1 })).toEqual({ items: [head], nextOffset: null });
+      }
+      expect(service.context(token, { project, key, limit: 2 })).toEqual({ items: heads.slice(0, 2), nextOffset: 2 });
+      const query = { project, key, kind: "spec" } as const;
+      expect(service.context(token, { ...query, key: "missing" })).toEqual({ items: [], nextOffset: null });
+      expect(() => service.context(token, { ...query, project: other })).toThrow(expect.objectContaining({ code: "forbidden" }));
+      service.ungrant(project, reader);
+      expect(() => service.context(token, query)).toThrow(expect.objectContaining({ code: "forbidden" }));
+    } finally {
+      vi.useRealTimers();
+      service.close();
+    }
+  }, 30000);
+
   it.skipIf(skip)(`${kind} 跨连接范围冲突、知识导入与退役、规范提案及版本化完成审核`, () => {
     if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
     expect(teamDatabaseConfig()?.kind ?? "sqlite").toBe(kind);
@@ -222,12 +267,14 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
       expect(existsSync(join(dir, "records"))).toBe(false);
       peer.taskWrite(token, { ...legacy, action: "release", expectedRevision: 2, lease: active.lease });
       manage({ ...policy, expectedRevision: 0 });
-      const item = { kind: "api", repo: "app", source: "docs/cart.md", title: "购物车", summary: 'ListItems 🌱 GET "École"' };
+      const item = { kind: "api", repo: "app", source: "docs/cart.md", title: "购物车 · café", summary: 'ListItems 🌱 GET "École"' };
       expect(manage({ action: "compare", items: [item] })).toMatchObject([{ expectedRevision: 0 }]);
       manage({ action: "import", confirmed: true, items: [{ ...item, expectedRevision: 0 }] });
       const page = peer.knowledge(token, { project, kind: item.kind, repo: item.repo, query: "listitems" });
       expect(page.items).toMatchObject([{ ...item, revision: 1 }]);
       expect(peer.knowledge(token, { project, query: 'get "école"' }).items).toEqual(page.items);
+      expect(peer.knowledge(token, { project, query: "CAFÉ" }).items).toEqual(page.items);
+      expect(peer.knowledge(token, { project, query: "CAFE" }).items).toEqual([]);
       expect(peer.knowledge(token, { project, query: "summary" }).items).toEqual([]);
       expect(page.policy).toMatchObject({ requireScope: true, requireReview: true, revision: 1 });
       const spec = { project, key: "流程", content: "先验收再完成", expectedRevision: 0 };
@@ -282,3 +329,43 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
     }
   }, 30000);
 }
+
+it.skipIf(!process.env.TWIG_TEST_POSTGRESQL_URL || process.env.TWIG_TEST_DISPOSABLE !== "1")(
+  "PostgreSQL 缺少 Unicode 排序规则时只搜索有效知识，跨批匹配后再分页", () => {
+    vi.stubEnv("TWIG_TEAM_DATABASE_URL", process.env.TWIG_TEST_POSTGRESQL_URL);
+    // 仅屏蔽服务端的排序规则列表，所有数据读写仍走真实 PG。
+    const execute = TeamConnection.prototype.execute;
+    let probes = 0;
+    vi.spyOn(TeamConnection.prototype, "execute").mockImplementation(function(this: TeamConnection, sql, values, timeout) {
+      if (sql.includes("FROM pg_catalog.pg_collation")) {
+        probes++;
+        return { rows: [], changes: 0, lastInsertRowid: 0 };
+      }
+      return execute.call(this, sql, values, timeout);
+    });
+    const service = new TeamService(dir);
+    const project = randomUUID(), member = randomUUID();
+    try {
+      service.addProject(project, "知识检索");
+      const admin = service.adminRotate(), token = service.addMember(member);
+      service.grant(project, member, "editor");
+      service.publish(token, { project, key: "流程", kind: "spec", content: "École", expectedRevision: 0 });
+      const items = Array.from({ length: 132 }, (_, i) => ({
+        repo: "app", kind: "api", source: "api.md", title: String(i), expectedRevision: 0,
+        summary: i === 0 || i >= 130 ? "École" : "无关",
+      }));
+      for (let i = 0; i < items.length; i += 50) {
+        service.adminLibrary(admin, { project, action: "import", confirmed: true, items: items.slice(i, i + 50) });
+      }
+      expect(readdirSync(join(dir, "records"))).toHaveLength(items.length + 1);
+      expect(probes).toBe(0);
+      const query = { project, query: "éCOLE", limit: 1 };
+      const first = service.knowledge(token, query);
+      expect(first).toMatchObject({ items: [{ title: "131" }], nextOffset: 1 });
+      service.adminLibrary(admin, { project, action: "retire", key: first.items[0].key, expectedRevision: 1 });
+      expect(service.knowledge(token, query)).toMatchObject({ items: [{ title: "130" }], nextOffset: 1 });
+      expect(service.knowledge(token, { ...query, offset: 1 })).toMatchObject({ items: [{ title: "0" }], nextOffset: null });
+      expect(service.knowledge(token, { ...query, query: "summary" }).items).toEqual([]);
+      expect(probes).toBe(1);
+    } finally { service.close(); }
+  }, 30000);

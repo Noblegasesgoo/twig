@@ -1,5 +1,5 @@
 /** 档案文件视图：项目切换 + 文件夹树 + 编辑器（保存穿透：暂存 + 刷新同步基线）。 */
-import { fetchFile, fetchFileList, fetchOverview, saveFileContent } from "./api.js";
+import { fetchFile, fetchFileList, fetchProjects, saveFileContent } from "./api.js";
 import { cssId, esc, icon } from "./ui.js";
 
 let generation = 0;
@@ -19,12 +19,15 @@ export async function initFilesView(project) {
   const select = document.getElementById("file-project");
   select.innerHTML = "";
   const tree = document.getElementById("file-tree");
+  tree.removeAttribute("role");
   tree.textContent = "加载中…";
   let data;
   try {
-    data = await fetchOverview();
+    data = await fetchProjects();
   } catch (error) {
-    if (request === generation) tree.textContent = error.message;
+    if (request !== generation) return;
+    tree.setAttribute("role", "alert");
+    tree.textContent = error.message;
     return;
   }
   if (request !== generation) return;

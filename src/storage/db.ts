@@ -143,17 +143,32 @@ function homeExplicitlySet(): boolean {
   return Boolean(process.env.TWIG_HOME) || Boolean(process.env.DEVGUARD_HOME);
 }
 
-export function openDb(file?: string): Database.Database {
+export class IncompatibleSchemaError extends Error {
+  constructor(readonly version: number) {
+    super(version > schemaVersion ? "数据库版本较新，请升级 twig" : "数据库版本过旧，请备份后用 twig init 升级");
+  }
+}
+
+export function openDb(file?: string, minVersion = 0): Database.Database {
   const target = file ?? join(twigHome(), "twig.db");
   if (!file && !homeExplicitlySet()) migrateLegacyDb(target);
   const db = new Database(target);
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
+  const checkedVersion = () => {
+    const version = db.pragma("user_version", { simple: true }) as number;
+    if (version < minVersion || version > schemaVersion) {
+      if (version === 0 && db.pragma("schema_version", { simple: true }) === 0) return 0;
+      throw new IncompatibleSchemaError(version);
+    }
+    return version;
+  };
   try {
+    // Web 的旧页面可能仍会提交写请求。先检查兼容性，避免切换不兼容库的日志模式。
+    if (minVersion) checkedVersion();
+    db.pragma("journal_mode = WAL");
+    db.pragma("foreign_keys = ON");
     // 在写锁内重读版本，避免两个首次写入者重复执行 ALTER TABLE。
     db.transaction(() => {
-      const version = db.pragma("user_version", { simple: true }) as number;
-      if (version > MIGRATIONS.length) throw new Error("数据库版本较新，请升级 twig");
+      const version = checkedVersion();
       for (let i = version; i < MIGRATIONS.length; i++) {
         db.exec(MIGRATIONS[i]);
         db.pragma(`user_version = ${i + 1}`);
