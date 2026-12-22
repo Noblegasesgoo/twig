@@ -5,8 +5,8 @@ import { z } from "zod";
 import type {
   TeamContextInput, TeamHistoryInput, TeamPage, TeamPublishInput, TeamRecord, TeamTaskEvent,
   TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemoryPage, TeamMemoryRecord, TeamMemorySearchInput,
-  TeamMemoryWriteInput, TeamTaskEvents, TeamTaskEventsInput, TeamTaskListInput, TeamTaskPage,
-  TeamTaskResult, TeamTaskWriteInput, TeamStart, TeamStartInput,
+  TeamMemoryWriteInput, TeamTaskEvents, TeamTaskEventsInput, TeamTaskListInput, TeamTaskPage, TeamMyTasksPage,
+  TeamTaskResult, TeamTaskWriteInput, TeamStart, TeamStartInput, TeamChanges, TeamChangesInput,
 } from "../domain/types.js";
 import { currentTask, validTaskCommand, writeTask } from "./teamTasks.js";
 import { TeamRepositories } from "../storage/repositories.js";
@@ -64,8 +64,19 @@ export const teamInputs = {
     progress: nonblank(4096).optional().describe("更新进度和交接必填，释放或完成时可选"),
     to: id.optional().describe("交接必填，须为同项目另一位编辑"),
   }).refine(validTaskCommand),
-  taskList: z.strictObject({ project: id, key: key.optional(), ...page }),
+  taskList: z.strictObject({
+    project: id, key: key.optional(), limit: page.limit,
+    mine: z.boolean().optional().describe("仅返回本人有效领取及交给本人的待接手任务"),
+    before: z.int().positive().optional().describe("仅 mine=true 使用，续查传上页 nextBefore"),
+    offset: index.optional().describe("仅普通任务列表使用，续查传上页 nextOffset"),
+  }).refine(value => value.mine ? value.offset === undefined : value.before === undefined),
   taskEvents: z.strictObject({ project: id, after: index.optional(), limit: page.limit }),
+  changes: z.strictObject({
+    project: id,
+    after: z.string().regex(/^[0-9a-f]{32}$/).nullish()
+      .describe("上次处理完的 nextCursor 或初次快照的 changeCursor。省略或传 null 从启用变更记录时开始"),
+    limit: page.limit,
+  }),
 };
 
 function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): TeamMemoryRecord {
@@ -127,13 +138,15 @@ export class TeamService extends TeamAdmin {
       const memories = (key?: string) => page(this.repos.memories({
         project, scope: key ? "feature" : "project", feature: key,
       }, member, asOf, 0, limit + 1).map(row => memoryRecord(row, asOf)));
-      const tasks = page(this.repos.taskHeads({ project, key: feature }, 0, limit + 1).map(row => currentTask(row, asOf)));
       return {
         project, name, member, role, asOf,
         specs: records("spec"), decisions: records("decision"),
         progress: records("progress", feature), handoffs: records("handoff", feature),
         memories: memories(), featureMemories: feature ? memories(feature) : { items: [], nextOffset: null },
-        tasks, cursor: this.repos.nextTaskCursor(project) - 1,
+        tasks: page(this.repos.taskHeads({ project, key: feature }, 0, limit + 1).map(row => currentTask(row, asOf))),
+        myTasks: this.myTaskPage({ project, limit }, member, asOf),
+        cursor: this.repos.nextTaskCursor(project) - 1,
+        changeCursor: this.repos.changeCursor(project),
       };
     }));
   }
@@ -229,16 +242,37 @@ export class TeamService extends TeamAdmin {
     return lease ? { ...task, lease } : task;
   }
 
-  taskList(token: string, input: TeamTaskListInput): TeamTaskPage {
+  taskList(token: string, input: TeamTaskListInput): TeamTaskPage | TeamMyTasksPage {
     return safe(() => this.repos.read(() => {
       const member = this.member(token);
       const query = parse(teamInputs.taskList, input);
       if (!this.repos.role(query.project, member)) throw new TeamError("forbidden");
-      const { offset = 0, limit = 10 } = query;
       const now = new Date().toISOString();
+      if (query.mine) return this.myTaskPage(query, member, now);
+      const { offset = 0, limit = 10 } = query;
       const rows = this.repos.taskHeads(query, offset, limit + 1);
       return { items: rows.slice(0, limit).map(row => currentTask(row, now)),
         nextOffset: rows.length > limit ? offset + limit : null };
+    }));
+  }
+
+  private myTaskPage(query: TeamTaskListInput, member: string, now: string): TeamMyTasksPage {
+    // 租约可能在两次读取间到期。用上页末项的项目任务序号定位，避免按行数跳过仍然有效的指派。
+    const { limit = 10, before } = query;
+    const rows = this.repos.taskHeads(query, 0, limit + 1, { member, now, before });
+    return { items: rows.slice(0, limit).map(row => currentTask(row, now)),
+      nextBefore: rows.length > limit ? rows[limit - 1].event.cursor : null };
+  }
+
+  changes(token: string, input: TeamChangesInput): TeamChanges {
+    return safe(() => this.repos.read(() => {
+      const member = this.member(token);
+      const { project, after = null, limit = 10 } = parse(teamInputs.changes, input);
+      if (!this.repos.role(project, member)) throw new TeamError("forbidden");
+      const rows = this.repos.changes(project, after, limit + 1);
+      if (rows === null) throw new TeamError("invalid");
+      const items = rows.slice(0, limit);
+      return { items, nextCursor: items.at(-1)?.cursor ?? after, hasMore: rows.length > limit };
     }));
   }
 

@@ -2,9 +2,11 @@
 
 [English](TEAM.en.md) · [返回 README](../README.md)
 
-本文以 [twig v1.5.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.5.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。两版都不会自动同步本地档案、源码、聊天或锁。
+本文以稳定版 [twig v1.5.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.5.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。两版都不会自动同步本地档案、源码、聊天或锁。
 
-[部署](#deploy) → [建项目与邀请](#invite) → [成员接入](#connect) · [权限与审计](#audit) · [升级与恢复](#upgrade)
+[部署](#deploy) → [建项目与邀请](#invite) → [成员接入](#connect) · [接续项目变更](#changes) · [权限与审计](#audit) · [升级与恢复](#upgrade)
+
+**v1.6.0 开发中。** [本人任务与项目变更](#changes)需要从 `feat/v1.6.0` 构建团队服务。试用时为 Compose 指定独立项目名，或为 Node 设置独立的 `TWIG_TEAM_HOME`。管理命令也要指向同一测试目录，避免升级生产库。
 
 <a id="deploy"></a>
 ## 1. 部署团队服务器
@@ -145,7 +147,7 @@ team_start({"project":"atlas","feature":"checkout"})
 
 将任务、进度或交接记录的 `key` 原样传给 `team_start` 和功能记忆的 `feature`，例如 `api.v2`、`feature/cart` 或 `报表 导出`。服务按完整文本匹配，保留空格，斜杠只表示普通字符。键限 128 个 UTF-16 代码单元，须含非空白字符，禁止控制字符和换行。项目和成员 ID 仍沿用原有规则。
 
-每类返回 `{items,nextOffset}`。用相同筛选条件把 `nextOffset` 传给对应的 `team_context`、`team_memory_search` 或 `team_task_list` 的 `offset`，直至为 `null`。快照的 `cursor` 可作为第 6 节 `team_task_events` 的 `after`。旧服务没有 `team_start` 时按第 4 节分别读取。
+上述各类返回 `{items,nextOffset}`。用相同筛选条件把 `nextOffset` 传给对应的 `team_context`、`team_memory_search` 或 `team_task_list` 的 `offset`，直至为 `null`。v1.6.0 新增的[本人任务](#changes)单独使用 `nextBefore`。快照的数字 `cursor` 仅用于第 6 节 `team_task_events` 的 `after`。旧服务没有 `team_start` 时按第 4 节分别读取。
 
 遇到 HTTP 401，确认启动客户端时已注入有效令牌。遇到 HTTP 403，检查代理是否保留了原始 `Host`，以及外部 HTTPS 来源是否与 `TWIG_TEAM_PUBLIC_URL` 一致。若工具返回 `forbidden`，请管理员核对项目授权。
 
@@ -250,7 +252,7 @@ team_task_write({"project":"atlas","key":"refund-test","action":"complete","leas
 team_task_list({"project":"atlas","key":"release"})
 ```
 
-遇到 `conflict` 时重查列表，核对版本、依赖、持有人和租约。列表按最近写入倒序，分页同第 4 节。
+遇到 `conflict` 时重查列表，核对版本、依赖、持有人和租约。普通任务列表按最近写入倒序，分页同第 4 节。
 
 持有人或交接对象失去编辑权时，服务为每个受影响的进行中或待接手任务追加一条 `release` 事件。主机命令的作者为 `@host`，管理页面的作者为 `@admin`。任务回到 `todo`，保留进度。其他编辑者可用新 `revision` 重新领取。恢复权限不会恢复旧租约。租约自然到期时，任务也可重新领取，服务不会自动追加事件，请通过 `team_task_list` 核对。
 
@@ -260,7 +262,49 @@ team_task_list({"project":"atlas","key":"release"})
 team_task_events({"project":"atlas","after":0,"limit":10})
 ```
 
-查全部历史从 0 开始，只看快照后变更可从 `team_start` 的 `cursor` 开始。按顺序处理 `items`，每页处理完按项目保存 `nextCursor`，作为下一次的 `after`。`hasMore` 为真时继续翻页，否则等下次触发。`limit` 默认 10，最大 20。本例 `complete` 事件的 `unblocked` 包含 `release`。要确认租约是否仍有效，请重查任务列表。
+查全部任务事件从 0 开始，只看快照后任务事件可从 `team_start` 的 `cursor` 开始。按顺序处理 `items`，每页处理完按项目保存 `nextCursor`，作为下一次的 `after`。`hasMore` 为真时继续翻页，否则等下次触发。`limit` 默认 10，最大 20。本例 `complete` 事件的 `unblocked` 包含 `release`。要确认租约是否仍有效，请重查任务列表。
+
+<a id="changes"></a>
+### 本人任务与项目变更（v1.6.0 开发中）
+
+在新会话里，可以先让 Agent 只读回答「哪些任务在等我？上次离开后，项目有哪些变化？」以下示例的第三条调用从第一条已索引的变更读起。
+
+```text
+team_start({"project":"atlas"})
+team_task_list({"project":"atlas","mine":true})
+team_changes({"project":"atlas","after":null,"limit":10})
+```
+
+**本人任务。** `team_start` 的 `myTasks` 按最近变更从新到旧列出最多五项任务，仅含本人有效领取和待本人接手的交接。即使指定了 `feature`，此列表仍覆盖整个项目。接手时仍须自行领取新租约。
+
+| 任务列表 | 返回值 | 用 `team_task_list` 续查 |
+| --- | --- | --- |
+| 本人任务 `myTasks` | `{items,nextBefore}` | 保留 `mine: true`，把上页的数字 `nextBefore` 传给 `before`，不能传 `offset` |
+| 普通任务 `tasks` | `{items,nextOffset}` | 保留原筛选条件，把 `nextOffset` 传给 `offset`，省略 `before` |
+
+两种列表的翻页字段为 `null` 时即到末页。假设 `myTasks.nextBefore` 为 42，下一页这样查。
+
+```text
+team_task_list({"project":"atlas","mine":true,"before":42})
+```
+
+翻页时新指派或更新的任务可能移到列表顶部。重新查第一页或用 `team_changes` 补读，再核对当前状态。
+
+**两个游标分开保存。** 即使按功能读取快照，以下两个游标也都覆盖整个项目。
+
+| `team_start` 快照字段 | 作为 `after` 传给 | 从头查询 |
+| --- | --- | --- |
+| `cursor`（数字） | `team_task_events`，仅任务事件 | `0` |
+| `changeCursor`（不透明字符串，暂无变更为 `null`） | `team_changes`，项目共享变更 | 省略或传 `null`，从启用索引后的第一条开始，见上例 |
+
+`team_changes` 按提交顺序返回 `{items,nextCursor,hasMore}`，`limit` 默认为 10，范围 1–20。每项含类型 `type`、键 `key`、版本、作者与时间。记录（`record`）涵盖规范、决策、进度和交接。记忆（`memory`）涵盖项目或功能记忆的写入与作废。任务（`task`）含撤权导致的释放事件及依赖解除提示 `unblocked`。不含正文、个人记忆、管理操作或自然到期事件。
+
+用 `team_context` 和 `team_task_list` 复核最新记录和任务。按记忆键核对时，调用 `team_memory_history` 并传入 `project`、`scope`、`key`，功能记忆还要传 `feature`。关键词搜索用 `team_memory_search` 的 `query`，需要查看已过期或作废的最新版时加 `includeInactive: true`。
+
+1. **首次接入**　若只关注当前状态及之后的变更，用 `team_start` 建立基线，补齐各类分页后保存同一快照的 `changeCursor`，即使为 `null` 也要保存。将该值原样传给 `team_changes` 的 `after`。升级前的变更不会补录。
+2. **再次接入**　客户端在本地按服务、项目、成员和 Agent 分别保存游标。先用上次保存的值补读，直接用新快照的值覆盖会漏掉离线期间的变更。
+3. **逐页处理**　整页处理成功后才保存 `nextCursor`，下次作为 `after`。若 `hasMore` 为真，继续读取。否则等客户端下次轮询，服务器不会推送。
+4. **游标失效或服务回退**　重新读取快照和各类列表建立基线。旧服务没有 `team_changes` 时，按可用工具查询记录、记忆、任务列表和任务事件，省略 `mine` 和 `before`。
 
 <a id="audit"></a>
 ## 7. 权限与审计
@@ -280,9 +324,11 @@ team_task_events({"project":"atlas","after":0,"limit":10})
 <a id="upgrade"></a>
 ## 8. 备份、升级与恢复
 
-Compose 的 [`team-data` 命名卷](https://docs.docker.com/engine/storage/volumes/) 挂载到 `/data`。直接运行 Node 时备份整个团队目录。两者都包含 `team.db` 和追加写入的 JSON 目录 `records/`、`memories/`、`tasks/`、`invitations/`、`audit/`（有相应事件时）。仅复制 JSON 无法恢复权限。个人版 `twig backup` 不覆盖团队库。只运行一个实例，勿执行 `docker compose down -v`。
+Compose 的 [`team-data` 命名卷](https://docs.docker.com/engine/storage/volumes/) 挂载到 `/data`。直接运行 Node 时备份整个团队目录。两者都包含 `team.db` 和追加写入的 JSON 目录 `records/`、`memories/`、`tasks/`、`invitations/`、`audit/`（有相应事件时）。仅复制 JSON 无法恢复权限或项目变更索引。个人版 `twig backup` 不覆盖团队库。只运行一个实例，勿执行 `docker compose down -v`。
 
 1. **备份。** 暂停管理操作，执行 `docker compose stop twig-team` 或停止 Node 服务，快照整个卷或目录，包含 SQLite 日志文件。备份含明文记录、授权和凭据摘要，请限制访问并加密保存。常规备份成功后执行 `docker compose start twig-team`。升级时保持停服。
-2. **升级。** 从已发布的 v1.1.0 或 v1.2.0–v1.4.0 开发版升级时，按第 1 节从新源码重建，沿用原数据目录或 Compose 项目名。新版服务或管理命令首次打开 `team.db` 自动从库 1–4 升至库 5，保留原数据，个人库 `twig.db` 不受影响。核对健康状态、`twig_admin access` 和已有记录。首次启用管理页按第 2 节签发专用令牌。
+2. **升级。** 按第 1 节重建，沿用目标数据目录或 Compose 项目名。新版服务或管理命令首次打开 `team.db` 时自动迁移。个人库 `twig.db` 不受影响。核对健康状态、`twig_admin access` 和已有记录。首次启用管理页按第 2 节签发专用令牌。
+   - **稳定版 v1.5.0** 将 v1.1.0 和 v1.2.0–v1.4.0 开发版的团队库从版本 1–4 升至 5。
+   - **开发版 v1.6.0** 可将版本 1–5 直接升至 6，保留原有数据和接口。项目变更索引只记录启用后的写入，历史记录和任务事件仍可通过原工具查询。请勿用旧版打开已升级的库。
 3. **恢复或回退。** 停服并隔离网络，把可信快照恢复到空卷或空目录，确保运行账户可读写，用快照对应版本核验。回退用升级前快照，不含后续写入。异常关机后先比对数据库与记录文件，再判断残留文件是否已提交。
-4. **重新开放前。** 旧快照可能恢复已撤销的管理员或成员令牌、授权、未过期的邀请或租约。核对 `twig_admin invite list`、权限与任务状态，按需轮换或撤销。恢复后客户端应重查任务列表，从 `after: 0` 重新同步事件。
+4. **重新开放前。** 旧快照可能恢复已撤销的管理员或成员令牌、授权、未过期的邀请或租约。核对 `twig_admin invite list`、权限与任务状态，按需轮换或撤销。恢复后客户端应重查任务列表，用 `team_task_events` 从 `after: 0` 重新同步任务事件。v1.6.0 客户端还应丢弃恢复前的项目变更游标，按[首次接入](#changes)重建基线。

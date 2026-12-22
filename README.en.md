@@ -16,7 +16,7 @@ twig helps developers and AI agents pick up work from project records. Work offl
 
 **Archives travel with Git by default.** Each feature has six Markdown files. Use `twig init --archive-location twig` to keep them in `~/.twig/archives/` on your machine. Both modes keep local records separate from the team server.
 
-**Commits belong to the developer.** twig and agents only ever run `git add` — never commit / push / merge. Commit messages are written by the developer; this is a design constraint, not a temporary convention.
+**Developers control commits.** twig can create branches and agents can stage changes. Developers write commit messages, commit, push and merge.
 
 **[Team setup](#team) · [Install](#install)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
 
@@ -49,16 +49,18 @@ The demo uses a test project. The browser recording shows the Chinese interface 
 | --- | --- | --- |
 | Specs, decisions, progress and handoff notes | `team_context`, `team_history` | `team_publish` |
 | Memories and sources | `team_memory_search`, `team_memory_history` | `team_memory_write` |
-| Tasks, dependencies and changes | `team_task_list`, `team_task_events` | `team_task_write` |
+| Tasks, dependencies and task events | `team_task_list`, `team_task_events` | `team_task_write` |
 
 Personal memories live on the server. Only their authors can access them through MCP. Clients poll for task changes. Keep the `lease` returned by a claim private. After a handoff, the recipient claims a new lease. Local locks, Git worktrees and chats stay on each machine.
+
+**v1.6.0 in development.** Use `team_task_list({"project":"atlas","mine":true})` to find your active claims and incoming handoffs. Page through them using `nextBefore`. Catch up on project-wide changes with `team_changes`. See [how to resume with a cursor](docs/TEAM.en.md#changes).
 
 <a name="install"></a>
 ## 🌱 Install
 
 ### From source
 
-Use Node.js 22 or later. These commands check out v1.5.0.
+Use Node.js 22 or later. These commands check out the stable v1.5.0 release. To try v1.6.0, [build the development branch](#development).
 
 ```bash
 git clone --branch v1.5.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
@@ -124,8 +126,8 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 ## 🌳 How it works
 
 - **Four local entry points**: CLI (the default `serve` is the stdio MCP server), MCP Server (register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
-- **Single-file SQLite storage**: project registry, feature/session/decision index, spec versions, sync baselines, locks, and self-check history all live in `~/.twig/twig.db` (WAL); per-project path mapping lives in each repo's `.twig.json` (travels with Git).
-- **Write-through to the six-piece archive**: feature contract, current progress, requirements & design, decision log, session log, acceptance checklist — every write lands in both SQLite and repo Markdown files (append-only, history is never rewritten). Repo files are authoritative; the database provides versioning, indexing, and validation.
+- **Local SQLite storage** in `~/.twig/twig.db` holds the project registry, indexes, spec versions, sync baselines, locks and self-check history. Each repository configures paths and archive location in `.twig.json`. The team service uses a separate `team.db`.
+- **Each feature has six files** covering its contract, current progress, requirements and design, decision log, session log and acceptance checklist. Session and decision entries are appended to Markdown and recorded in SQLite. Progress and checklists can be updated. Files are authoritative. Keep them in Git or run `twig init --archive-location twig` to store them under `~/.twig/archives/` on this machine. If both copies have changed when switching locations, twig preserves both for a manual merge.
 - **Templates first**: spec and archive wording comes from `templates/`; spec upgrades are materialized in batch via `twig upgrade-spec --all` — never hand-edit generated artifacts.
 
 ![Dashboard (dark)](docs/images/dashboard-board.png)
@@ -139,8 +141,8 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 
 - **Separate local and team data.** The local dashboard listens on `127.0.0.1` by default. Use `twig team serve` for the separate team service and HTTPS for remote connections. Keep tokens in the client’s credential store and out of prompts and source control.
 - **Same-origin check on writes**: every dashboard POST/PUT validates that Origin/Referer points at the service itself (loopback host + matching port); malicious origins get a 403, while non-browser clients (curl, no Origin) are allowed.
-- **Input whitelists**: feature keys allow only CJK/Latin letters, digits, hyphens, and underscores (path separators, dots, and whitespace are rejected); the archive file API only serves `.md` files inside the archive root, blocking path traversal.
-- **Commit boundary**: twig and agents only run `git add`; commit / push / merge is always performed by the developer.
+- **Local input validation** limits local feature keys to Chinese characters, Latin letters, digits, hyphens and underscores. The archive file API serves only `.md` files within the archive root.
+- **Before starting**, confirm the base branch. Developers handle commits, pushes and merges.
 
 <a name="documentation"></a>
 ## 📖 Documentation
@@ -155,6 +157,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Acceptance checklist (check/append writes through to the file) | `twig update-checklist` / MCP `update_checklist` |
 | Auto reverse-sync after commit (post-commit hook runs `twig sync`, eliminating false drift alarms from forgotten syncs) | `twig hook install` (remove with `twig hook uninstall`; `twig init --hook` installs during onboarding) |
 | CI merge gate for pull requests and pushes to main | `.github/workflows/twig-check.yml` runs `dist/ci.js` against the checkout with an in-memory database. Machine-local archives fail this check. Run `twig check` on their host. |
+| Archive location (repository or local storage) | `twig init --archive-location twig` copies archives to local storage. Switching locations updates unchanged copies and keeps both versions for manual review if both changed. |
 | Dashboard operations (start feature / status transitions / archive editing) | Web dashboard in [How it works](#how-it-works) |
 | Machine migration | Use `twig backup` and `twig restore --dry-run` with the same version for one project |
 
@@ -205,9 +208,9 @@ The desktop, CLI and MCP `collaboration` tool share one registered project in on
 
 For handoffs, pass the lock holder’s `--session` and the feature’s latest `--revision` from the collaboration view. Legacy `handoff` calls without a revision can still omit the session ID.
 
-**Local database upgrade** Stop older clients and back up the data directory, project and archives separately. Version 1.5.0 can use local databases from v1.0.0 through v1.1.0 directly (schema 8). For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
+**Local database upgrade** Stop older clients and back up the data directory, project and archives separately. Stable v1.5.0 and development v1.6.0 both use local schema 8 and can open local databases from v1.0.0 through v1.1.0 directly. For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
 
-**Restore an older backup** Previews and restores both require the exact version that created the backup. For a v0.9.7 or v1.0.0–v1.1.0 plaintext backup, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading.
+**Restore an older backup** Previews and restores both require the exact version that created the backup. For a plaintext backup from v0.9.7, v1.0.0–v1.1.0 or v1.5.0, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading.
 
 ### Project migration and decision history in v0.9.7
 
@@ -264,9 +267,10 @@ Previews support `--root`, `--to` and `--force` and show target versions, change
 <a name="development"></a>
 ## 🛠️ Development
 
+To try v1.6.0, run these commands from a checkout of `feat/v1.6.0`. Use a separate test data directory for the team server and review [upgrades and recovery](docs/TEAM.en.md#upgrade) first.
+
 ```bash
-git clone https://github.com/Noblegasesgoo/twig && cd twig
-npm install
+npm ci
 npm run typecheck    # tsc --noEmit
 npm test             # vitest
 npm run build        # tsc -> dist/
@@ -280,20 +284,28 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 <a name="roadmap"></a>
 ## 🗺️ Roadmap
 
-- [x] Self-hosted team server (Docker, member authentication, project permissions and remote MCP)
-- [x] Shared memories and task handoffs (single-use invites, feature context, leases, administration and audit history)
-- [x] Reverse sync with drift hash validation (`twig sync` rebuilds the baseline after manual archive edits)
-- [x] Multi-session main-processing lock (acquire / release / force, stale-lock warnings)
-- [x] Line-level spec version diff (`twig diff-spec`)
-- [x] Web dashboard and desktop app (status overview / self-check trend chart / archive file editing)
-- [x] New-feature branch rule (confirm base branch → `<base>-<key>` temp branch + dependency queue)
-- [x] Spec upgrade assistant (new template version + materialize + diff-summary decision record, `--all` batch)
-- [x] Quality command loop (`run-quality` records results into the database, self-checks, and dashboard trends)
-- [x] Structured acceptance checklist write-back (check/append writes through to the file)
-- [x] Machine migration rebuild (`init` rescans `features/` and the dev index into the db)
-- [x] Rebrand devguard → twig (full-chain backward compatibility)
-- [x] CI merge gate (`.github/workflows/twig-check.yml`: read-only archive checks, type checking, build and tests on PR / main push, blocks on non-zero exit)
-- [x] git hook auto reverse-sync (`twig hook install`: post-commit runs `twig sync`; `init --hook` optionally installs during onboarding)
+### Released through v1.5.0
+
+| Version | Local workflow |
+| --- | --- |
+| v0.1.0–v0.3.0 | Local MCP, SQLite and Markdown archives, reverse sync and drift checks, session locks, spec diffs, branching and dependency queues |
+| v0.4.0–v0.9.2 | Web dashboard, check history, archive editing, CLI workflow and a macOS app with a bundled CLI |
+| v0.9.3–v0.9.4 | Rename from devguard to twig, batch spec upgrades and three-way merges, quality commands, acceptance checklists, index rebuilds, archive locations, post-commit sync and CI checks |
+| v0.9.5–v0.9.7 | Read-only diagnostics, evidence freshness, upgrade previews, `handoff` and `resume`, same-version backups and restores for one project, and decision history |
+| v1.0.0–v1.0.2 | Session scopes, path overlap warnings, dependency tracing, desktop handoffs and read-only next steps with `twig next` |
+
+| Version | Self-hosted team server |
+| --- | --- |
+| v1.1.0 | Single-instance deployment, member tokens, project roles and remote MCP access to shared specs, decisions, progress and handoff notes |
+| v1.5.0 | Memories with sources and visibility scopes, task dependencies and lease-based handoffs, single-use invitations, `team_start`, administration and auditing |
+
+v1.2.0–v1.4.0 were development milestones for memories, tasks and invitation-based onboarding. They shipped together in v1.5.0.
+
+### v1.6.0 in development
+
+When [resuming team work](docs/TEAM.en.md#changes), check `team_start.myTasks` for your recent tasks. Clients poll `team_changes` with a cursor to catch up on shared records, memories and tasks across the project.
+
+**Unscheduled ideas** include feature subscriptions and change alerts, plus team backup and recovery drills.
 
 ---
 

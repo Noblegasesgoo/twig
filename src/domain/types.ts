@@ -446,6 +446,8 @@ export interface TeamTaskWriteInput {
 export interface TeamTaskListInput {
   project: string;
   key?: string;
+  mine?: boolean;
+  before?: number;
   offset?: number;
   limit?: number;
 }
@@ -481,6 +483,7 @@ export interface TeamTaskEvent extends TeamTask {
 
 export type TeamTaskResult = TeamTask & { lease?: string };
 export type TeamTaskPage = { items: TeamTask[]; nextOffset: number | null };
+export type TeamMyTasksPage = { items: TeamTask[]; nextBefore: number | null };
 export type TeamTaskEvents = { items: TeamTaskEvent[]; nextCursor: number; hasMore: boolean };
 export type TeamTaskHead = { event: TeamTaskEvent; assigned: boolean; blockers: string[] };
 export type TeamTaskDependency = { key: string; done: boolean; dependents: number };
@@ -520,6 +523,27 @@ export interface TeamStartInput {
   feature?: string;
 }
 
+export interface TeamChangesInput {
+  project: string;
+  after?: string | null;
+  limit?: number;
+}
+
+/** 仅返回事件的定位信息。正文、有效性和当前指派需按键重新查询。 */
+export type TeamChange = Pick<TeamRecord, "key" | "author" | "revision" | "createdAt"> & {
+  cursor: string;
+} & (
+  | { type: "record"; kind: TeamKind }
+  | { type: "memory"; scope: "project" | "feature"; feature?: string; action: "write" | "invalidate"; expiresAt?: string }
+  | { type: "task"; action: TeamTaskAction; taskCursor: number; to?: string; unblocked: string[] }
+);
+
+export interface TeamChanges {
+  items: TeamChange[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
 export interface TeamStart extends TeamProject {
   member: string;
   role: TeamRole;
@@ -531,6 +555,8 @@ export interface TeamStart extends TeamProject {
   memories: TeamMemoryPage;
   featureMemories: TeamMemoryPage;
   tasks: TeamTaskPage;
+  myTasks: TeamMyTasksPage;
+  changeCursor: string | null;
   cursor: number;
 }
 

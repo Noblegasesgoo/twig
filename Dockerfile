@@ -15,8 +15,12 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY templates/team ./templates/team
+# A checkout created under umask 077 can leave the root-owned UI unreadable to node.
+# Only normalize public application assets. Team data stays private in /data.
+RUN chmod 0755 templates templates/team && chmod 0644 package.json templates/team/*
 USER node
-RUN node -e "new (require('better-sqlite3'))(':memory:').close()" \
+RUN test -r package.json && test -r templates/team/join.html && test -r templates/team/admin.html \
+    && node -e "new (require('better-sqlite3'))(':memory:').close()" \
     && node dist/cli.js team --help
 EXPOSE 8578
 CMD ["node", "dist/cli.js", "team", "serve"]

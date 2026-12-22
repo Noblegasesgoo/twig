@@ -91,7 +91,10 @@ try {
 
   const feature = "checkout/v2.1 退款";
   const record = { project: "atlas", kind: "handoff", key: feature };
+  const poll = (client, after, limit = 10) => invoke(client, "team_changes", { project: "atlas", after, limit });
   const writer = await connect(alice);
+  const initial = await invoke(writer, "team_start", { project: "atlas" });
+  assert.equal(initial.changeCursor, null);
   const publish = await writer.callTool({ name: "team_publish", arguments: {
     ...record, content: "已联调，下一步补退款用例", expectedRevision: 0,
   } });
@@ -109,10 +112,20 @@ try {
   const claim = { ...task, action: "claim", session: "first", expectedRevision: 1 };
   const first = await invoke(writer, "team_task_write", claim);
   assert.ok(first.lease);
+  const page = await poll(writer, initial.changeCursor, 2);
+  assert.deepEqual(page.items.map(c => [c.type, c.key]), [["record", feature], ["memory", memory.key]]);
+  assert.equal(page.items[1].scope, "feature");
+  assert.equal(page.hasMore, true);
+  assert.equal(page.nextCursor, page.items[1].cursor);
+  assert.match(page.nextCursor, /^[a-f0-9]{32}$/);
   await writer.close();
 
   await start(true);
   const reader = await connect(bob);
+  const resumed = await poll(reader, page.nextCursor);
+  assert.deepEqual(resumed.items.map(c => [c.action, c.taskCursor]), [["create", 1], ["create", 2], ["claim", 3]]);
+  assert.equal(resumed.hasMore, false);
+  assert.equal((await invoke(reader, "team_start", { project: "atlas" })).changeCursor, resumed.nextCursor);
   const read = () => reader.callTool({ name: "team_context", arguments: record });
   const { items } = JSON.parse((await read()).content[0].text);
   assert.equal(items.length, 1);
@@ -133,6 +146,9 @@ try {
   const returning = await connect(alice);
   const transfer = await invoke(returning, "team_task_write", { ...task, expectedRevision: first.revision,
     action: "handoff", to: "bob", progress: "差最后一个用例", lease: first.lease });
+  const pending = await invoke(reader, "team_start", { project: "atlas", feature: "release" });
+  assert.deepEqual(pending.myTasks, { items: [transfer], nextBefore: null });
+  assert.deepEqual(await invoke(reader, "team_task_list", { project: "atlas", mine: true }), pending.myTasks);
   const second = await invoke(reader, "team_task_write", { ...claim, session: "second", expectedRevision: transfer.revision });
   const complete = { ...task, action: "complete", expectedRevision: second.revision };
   const stale = await returning.callTool({ name: "team_task_write", arguments: { ...complete, lease: first.lease } });
@@ -143,6 +159,13 @@ try {
   assert.deepEqual(events.items.at(-1).unblocked, ["release"]);
   assert.ok(!JSON.stringify(events).includes(second.lease));
   assert.equal((await list()).items.find(t => t.key === "release").state, "todo");
+  const updates = await poll(reader, resumed.nextCursor);
+  assert.deepEqual(updates.items.map(c => c.action), ["handoff", "claim", "complete"]);
+  assert.equal(updates.items[0].to, "bob");
+  assert.equal(updates.items[0].cursor, pending.changeCursor);
+  assert.deepEqual(updates.items.at(-1).unblocked, ["release"]);
+  const feed = JSON.stringify([page, resumed, updates]);
+  assert.ok(![first.lease, second.lease, "七个工作日", "政策 P-7", "差最后一个用例", "已联调"].some(s => feed.includes(s)));
   const invite = JSON.parse(admin("invite", "create", "atlas", "carol", "--public-url", base));
   const url = new URL(invite.url);
   const code = url.hash.slice(1);
@@ -165,6 +188,8 @@ try {
   assert.equal(loaded.handoffs.items[0].author, "alice");
   assert.equal(loaded.featureMemories.items[0].source, "政策 P-7");
   assert.equal(loaded.cursor, events.nextCursor);
+  assert.equal(loaded.changeCursor, updates.nextCursor);
+  assert.deepEqual(await poll(joined, loaded.changeCursor), { items: [], nextCursor: loaded.changeCursor, hasMore: false });
   const consoleView = token => fetch(base + "/admin/data", {
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Origin: base },
     body: JSON.stringify({ project: "atlas" }),
@@ -199,14 +224,22 @@ try {
   assert.equal(released.revision, deployment.revision + 1);
   assert.equal(changes.nextCursor, before.cursor + 1);
   assert.ok(!JSON.stringify(changes).includes(deployment.lease));
+  const automatic = await poll(joined, before.changeCursor);
+  assert.deepEqual(automatic.items, [{
+    type: "task", action: "release", author: "@host", key: released.key, revision: released.revision,
+    createdAt: released.createdAt, cursor: automatic.nextCursor, taskCursor: released.cursor, unblocked: [],
+  }]);
   await joined.close();
   assert.equal((await read()).isError, true);
   assert.equal((await search()).isError, true);
+  const denied = await reader.callTool({ name: "team_changes", arguments: { project: "atlas", after: before.changeCursor } });
+  assert.equal(denied.isError, true);
+  assert.equal(JSON.parse(denied.content[0].text).code, "forbidden");
   admin("member", "revoke", "bob");
   await assert.rejects(reader.listTools(), /401|unauthorized/i);
   await reader.close();
   assert.ok(!existsSync(env.TWIG_HOME));
-  console.log("Team records, memory, tasks, onboarding, console, audit and live revocation passed:", container ? "Compose" : "CLI");
+  console.log("Team records, memory, tasks, changes, onboarding, console, audit and live revocation passed:", container ? "Compose" : "CLI");
 } finally {
   try { await stop(); }
   finally { rmSync(dir, { recursive: true, force: true }); }
