@@ -1,6 +1,6 @@
-# 团队存储、业务库与平台密钥 · v1.7.0 开发版
+# 团队存储、业务库与平台密钥 · v1.7.0
 
-[English](DATA-SOURCES.en.md) · [README](../README.md) · [稳定版 v1.6.0 部署](TEAM.md#deploy)
+[English](DATA-SOURCES.en.md) · [README](../README.md) · [稳定版 v1.7.0 部署](TEAM.md#deploy)
 
 先按目标选配置。三项可独立启用，业务库和平台密钥都需要主密钥。个人工作流仍使用 `~/.twig/twig.db`。
 
@@ -11,9 +11,9 @@
 | 代管第三方 Secret Key 或 Token | 加密保存在团队库，管理员可轮换或撤销 | [主密钥](#key) → [平台密钥](#admin) |
 
 <a id="build"></a>
-## 1. 在隔离环境构建
+## 1. 准备源码与环境
 
-生产安装与下载沿用 v1.6.0。以下命令在已有的 v1.7.0 开发工作树（`feat/v1.7.0`）根目录执行，先确认 `package.json` 版本为 `1.7.0`。新实例使用空目录、新 Compose 项目和空闲的 8578 端口，保持单实例。已有数据先[停服备份](#recovery)。
+按[部署指南](TEAM.md#deploy)检出稳定版 v1.7.0，在仓库根目录执行以下命令。新实例使用空数据目录、新 Compose 项目和空闲的 8578 端口，保持单实例。升级前先[停服备份](#recovery)，沿用原目录、项目名和配置，切勿照抄新实例路径。
 
 源码运行用 Node.js 22 和 npm。下列安装方式依赖 glibc Linux 上匹配的 `better-sqlite3` 预编译绑定，跳过安装脚本。容器部署可跳过本机编译。
 
@@ -27,9 +27,9 @@ npm ci --omit=optional --include=dev --ignore-scripts &&
 
 ```sh
 umask 077
-mkdir -p "$HOME/.config/twig-dev"
-export TWIG_TEAM_HOME="$HOME/.twig-team-dev"
-export TWIG_TEAM_PUBLIC_URL=https://twig-dev.example.com
+mkdir -p "$HOME/.config/twig-atlas"
+export TWIG_TEAM_HOME="$HOME/.twig-team-atlas"
+export TWIG_TEAM_PUBLIC_URL=https://twig-atlas.example.com
 ```
 
 **Linux 验证范围**　Ubuntu 24.04 arm64 上用默认 SQLite 验证了源码服务重启与 Compose 保卷重建。另验证了容器主密钥挂载和地址白名单。数据库叠加配置在该环境仅通过 Compose 配置检查。未验证 Linux x64 或公网 TLS。
@@ -37,7 +37,7 @@ export TWIG_TEAM_PUBLIC_URL=https://twig-dev.example.com
 <a id="storage"></a>
 ## 2. 选择团队存储
 
-**SQLite**　不设置 `TWIG_TEAM_DATABASE_URL` 和 `TWIG_TEAM_DATABASE_URL_FILE`，跳过本节余下步骤。开发版在团队库版本 6 上增加 `team_integrations` 表。首次打开也可能写库，请使用独立副本。
+**SQLite**　不设置 `TWIG_TEAM_DATABASE_URL` 和 `TWIG_TEAM_DATABASE_URL_FILE`，跳过本节余下步骤。v1.7.0 首次打开已有团队库 6 时会补建 `team_integrations` 表，库版本仍为 6。运行服务或管理命令前请先[停服并备份整个卷或目录](TEAM.md#upgrade)。
 
 **外部 SQL**　仅为专用新空库初始化一次。切换配置不会迁移 SQLite 数据或已有授权。已初始化的兼容团队库直接使用原配置启动，切勿重复建表。不要指向业务库、系统库或其他应用的库。
 
@@ -61,7 +61,7 @@ mysql < scripts/sql/mysql-database.sql
 
 ### 写入连接文件
 
-用凭据管理工具把下面**一行**写到仓库外的 `~/.config/twig-dev/team.url`，仅允许服务账号读取（`0600`）。替换主机、用户名和密码，用户名与密码中的保留字符按 URL 百分号编码。首次建表先用建表账号，启动前换回运行账号。不要把连接串写入命令历史、日志或 Git。
+用凭据管理工具把下面**一行**写到仓库外的 `~/.config/twig-atlas/team.url`，仅允许服务账号读取（`0600`）。替换主机、用户名和密码，用户名与密码中的保留字符按 URL 百分号编码。首次建表先用建表账号，启动前换回运行账号。不要把连接串写入命令历史、日志或 Git。
 
 ```text
 postgresql://twig_app:PASSWORD@team-pg.example.com:5432/twig_team?sslmode=verify-full
@@ -69,7 +69,7 @@ mysql://twig_app:PASSWORD@team-mysql.example.com:3306/twig_team?sslmode=verify-f
 ```
 
 ```sh
-export TWIG_TEAM_DATABASE_URL_FILE="$HOME/.config/twig-dev/team.url"
+export TWIG_TEAM_DATABASE_URL_FILE="$HOME/.config/twig-atlas/team.url"
 ```
 
 也可由部署系统直接注入 `TWIG_TEAM_DATABASE_URL`，两种方式只能选一种。文件最大 16 KiB。仅支持 `sslmode=verify-full` 或 `sslmode=disable`。省略时仅 `localhost`、`127.0.0.1`、`::1` 默认关闭 TLS。远端用可信证书和匹配的 DNS 名称，MySQL 完整验证要求域名。仅在可信隔离环境关闭 TLS。
@@ -80,7 +80,7 @@ export TWIG_TEAM_DATABASE_URL_FILE="$HOME/.config/twig-dev/team.url"
 首次启用密钥库时在可信主机上用 Node.js 22 生成密钥。已有密钥请复用原文件，跳过生成命令。仅保管平台密钥时可省略白名单。
 
 ```sh
-export TWIG_TEAM_MASTER_KEY_FILE="$HOME/.config/twig-dev/master.key"
+export TWIG_TEAM_MASTER_KEY_FILE="$HOME/.config/twig-atlas/master.key"
 node scripts/team-keygen.mjs "$TWIG_TEAM_MASTER_KEY_FILE"
 export TWIG_TEAM_SOURCE_ALLOW=pg.example.com:5432,mysql.example.com:3306
 ```
@@ -117,7 +117,7 @@ node dist/cli.js team serve --host 127.0.0.1 --port 8578
 将两个 `_FILE` 变量设为宿主机绝对路径。Compose 分别挂载到 `/run/secrets/team_database_url` 和 `/run/secrets/team_master_key`。先核对容器 `node` 的 UID 映射，使文件仅供对应账号读取，避免开放全局读权限。Linux 实测使用 UID 1000、权限 `0600`。
 
 ```sh
-export COMPOSE_PROJECT_NAME=twigdev
+export COMPOSE_PROJECT_NAME=twigatlas
 twig_team_compose() {
   docker compose -f compose.yaml -f compose.database.yaml -f compose.vault.yaml "$@"
 }
@@ -188,7 +188,7 @@ team_source_preview({"project":"atlas","source":"f61cab98-a30c-4df8-a9f6-25b62f4
 <a id="recovery"></a>
 ## 7. 备份与恢复
 
-暂停服务和所有管理写入。SQLite 按[稳定版备份步骤](TEAM.md#upgrade)操作。外部 SQL 需在同一停写窗口备份数据库、完整团队目录或 `team-data` 卷及部署配置。JSON 记录仍在目录内，单独恢复任何一方都不完整。加密保护备份，将主密钥及数据库凭据分开保管。个人 `twig backup` 不覆盖团队数据。
+暂停服务和所有管理写入。SQLite 按[团队备份步骤](TEAM.md#upgrade)操作。外部 SQL 需在同一停写窗口备份数据库、完整团队目录或 `team-data` 卷及部署配置。JSON 记录仍在目录内，单独恢复任何一方都不完整。加密保护备份，将主密钥及数据库凭据分开保管。个人 `twig backup` 不覆盖团队数据。
 
 隔离网络，在空库和空目录恢复同一时点的快照，使用相同版本和匹配的主密钥。不要对恢复库执行 `db init`。核对后端、项目、记录、审计、密钥库状态和授权，检查可能恢复的旧令牌及邀请，按需轮换或撤销。先用测试成员核实允许和拒绝两种预览，再开放访问并重建变更游标。
 

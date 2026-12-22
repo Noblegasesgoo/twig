@@ -1,6 +1,6 @@
-# Team storage, business data and platform secrets · v1.7.0 in development
+# Team storage, business data and platform secrets · v1.7.0
 
-[中文](DATA-SOURCES.md) · [README](../README.en.md) · [Stable v1.6.0 deployment](TEAM.en.md#deploy)
+[中文](DATA-SOURCES.md) · [README](../README.en.md) · [Stable v1.7.0 deployment](TEAM.en.md#deploy)
 
 Choose the features you need. Each works independently. Both business connections and platform secrets require a master key. Personal workflows still use `~/.twig/twig.db`.
 
@@ -11,9 +11,9 @@ Choose the features you need. Each works independently. Both business connection
 | Manage third-party Secret Keys or Tokens | Encrypted values in team storage, with rotation and revocation by admins | [Key](#key) → [Platform secrets](#admin) |
 
 <a id="build"></a>
-## 1. Build in an isolated environment
+## 1. Prepare the source and environment
 
-Use v1.6.0 for production and downloads. Run the commands below from an existing v1.7.0 development checkout (`feat/v1.7.0`). Confirm `package.json` reports `1.7.0` before installing. Use an empty directory, a new Compose project and a free port 8578. Run one instance. [Stop and back up](#recovery) before touching existing data.
+Check out stable v1.7.0 using the [deployment guide](TEAM.en.md#deploy). Run the commands below from the repository root. For a new instance, use an empty data directory, a new Compose project and a free port 8578. Run one instance. Before upgrading, [stop and back up](#recovery). Keep the original paths, project name and settings when upgrading.
 
 For a source build, use Node.js 22 and npm. The install step skips scripts and requires a matching prebuilt `better-sqlite3` binding on glibc-based Linux. Container users can skip the local build.
 
@@ -27,9 +27,9 @@ Use a fresh shell. Replace the example with your HTTPS origin. Omit `TWIG_TEAM_P
 
 ```sh
 umask 077
-mkdir -p "$HOME/.config/twig-dev"
-export TWIG_TEAM_HOME="$HOME/.twig-team-dev"
-export TWIG_TEAM_PUBLIC_URL=https://twig-dev.example.com
+mkdir -p "$HOME/.config/twig-atlas"
+export TWIG_TEAM_HOME="$HOME/.twig-team-atlas"
+export TWIG_TEAM_PUBLIC_URL=https://twig-atlas.example.com
 ```
 
 **Linux coverage.** On Ubuntu 24.04 arm64 with default SQLite, checks covered a source restart and Compose container replacement with the volume retained. Container checks also covered the master key mount and host allowlist. The database overlay only passed Compose configuration validation in that environment. Linux x64 and public TLS remain untested.
@@ -37,7 +37,7 @@ export TWIG_TEAM_PUBLIC_URL=https://twig-dev.example.com
 <a id="storage"></a>
 ## 2. Select team storage
 
-**SQLite.** Leave both `TWIG_TEAM_DATABASE_URL` and `TWIG_TEAM_DATABASE_URL_FILE` unset and skip the rest of this section. The development build adds `team_integrations` to team schema version 6. Opening the database can write to it. Use an isolated copy.
+**SQLite.** Leave both `TWIG_TEAM_DATABASE_URL` and `TWIG_TEAM_DATABASE_URL_FILE` unset and skip the rest of this section. When v1.7.0 first opens an existing schema 6 team database, it adds `team_integrations` if missing and keeps schema version 6. [Stop the service and back up the entire volume or directory](TEAM.en.md#upgrade) before running the new server or admin commands.
 
 **External SQL.** Initialize a new, dedicated empty database only once. Changing configuration does not migrate SQLite records or grants. Start an initialized, compatible team database directly with its existing configuration. Never repurpose a business, system or unrelated application database.
 
@@ -61,7 +61,7 @@ The setup account needs visibility into the entire target database and permissio
 
 ### Prepare the connection file
 
-Use a secret manager to write **one line** below to `~/.config/twig-dev/team.url` outside the checkout, readable only by the service account (`0600`). Replace the host and credentials. Percent-encode reserved characters in the username and password. Use setup credentials for initial DDL and switch to runtime credentials before startup. Keep URLs out of shell history, logs and Git.
+Use a secret manager to write **one line** below to `~/.config/twig-atlas/team.url` outside the checkout, readable only by the service account (`0600`). Replace the host and credentials. Percent-encode reserved characters in the username and password. Use setup credentials for initial DDL and switch to runtime credentials before startup. Keep URLs out of shell history, logs and Git.
 
 ```text
 postgresql://twig_app:PASSWORD@team-pg.example.com:5432/twig_team?sslmode=verify-full
@@ -69,7 +69,7 @@ mysql://twig_app:PASSWORD@team-mysql.example.com:3306/twig_team?sslmode=verify-f
 ```
 
 ```sh
-export TWIG_TEAM_DATABASE_URL_FILE="$HOME/.config/twig-dev/team.url"
+export TWIG_TEAM_DATABASE_URL_FILE="$HOME/.config/twig-atlas/team.url"
 ```
 
 Alternatively, inject `TWIG_TEAM_DATABASE_URL` directly. Set only one variable. The file limit is 16 KiB. The only supported options are `sslmode=verify-full` and `sslmode=disable`. Without an option TLS defaults off only for `localhost`, `127.0.0.1` and `::1`. Use a trusted certificate and matching DNS name for remote connections. MySQL full verification requires a DNS name. Disable TLS only in a trusted, isolated environment.
@@ -80,7 +80,7 @@ Alternatively, inject `TWIG_TEAM_DATABASE_URL` directly. Set only one variable. 
 On first use, generate the key on a trusted host with Node.js 22. If a key exists, reuse that file and skip generation. Omit the allowlist when storing only platform secrets.
 
 ```sh
-export TWIG_TEAM_MASTER_KEY_FILE="$HOME/.config/twig-dev/master.key"
+export TWIG_TEAM_MASTER_KEY_FILE="$HOME/.config/twig-atlas/master.key"
 node scripts/team-keygen.mjs "$TWIG_TEAM_MASTER_KEY_FILE"
 export TWIG_TEAM_SOURCE_ALLOW=pg.example.com:5432,mysql.example.com:3306
 ```
@@ -117,7 +117,7 @@ Use Docker Engine 28+ and Compose. This example enables both SQL and the vault. 
 Set both `_FILE` variables to absolute host paths. Compose mounts the files at `/run/secrets/team_database_url` and `/run/secrets/team_master_key`. Check the UID mapping for the container’s `node` user. Grant access to that account only. The Linux check used UID 1000 and mode `0600`.
 
 ```sh
-export COMPOSE_PROJECT_NAME=twigdev
+export COMPOSE_PROJECT_NAME=twigatlas
 twig_team_compose() {
   docker compose -f compose.yaml -f compose.database.yaml -f compose.vault.yaml "$@"
 }
@@ -188,7 +188,7 @@ The list exposes only granted source IDs, names and table/column lists. Preview 
 <a id="recovery"></a>
 ## 7. Back up and recover
 
-Stop the server and all admin writes. For SQLite, follow the [stable backup procedure](TEAM.en.md#upgrade). For external SQL, back up the database, the entire team directory or `team-data` volume and deployment settings during the same pause. JSON records still live in the directory. Recovery needs both copies. Encrypt backups and protect the master key and database credentials separately. Personal `twig backup` excludes team data.
+Stop the server and all admin writes. For SQLite, follow the [team backup procedure](TEAM.en.md#upgrade). For external SQL, back up the database, the entire team directory or `team-data` volume and deployment settings during the same pause. JSON records still live in the directory. Recovery needs both copies. Encrypt backups and protect the master key and database credentials separately. Personal `twig backup` excludes team data.
 
 Isolate the network. Restore matching snapshots into an empty database and directory with the same version and original key. Skip `db init` on restored databases. Verify the backend, projects, records, audits, vault status and grants. Check restored tokens and invitations and rotate or revoke as needed. Test both allowed and denied previews with a test member before reopening access and rebuilding change cursors.
 

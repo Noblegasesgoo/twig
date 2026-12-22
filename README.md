@@ -20,7 +20,7 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 
 **[团队接入](#team) · [安装](#install) · [Linux 服务](#linux)** · **[快速上手](#quick-start)** · **[架构](#how-it-works)** · **[安全](#security)** · **[文档](#documentation)** · **[开发](#development)** · **[路线图](#roadmap)**
 
-**版本选择**　生产部署和 macOS 下载请用下方的稳定版 v1.6.0。要试用开发中的 v1.7.0，请从独立工作树构建，参阅[团队数据库、业务库和平台密钥指南](docs/DATA-SOURCES.md)。
+**稳定版 v1.7.0**　[下载 macOS 应用](#macos)或[从源码部署](#install)。团队服务默认用 SQLite，新实例也可选 MySQL 或 PostgreSQL。详见[团队存储、业务库只读预览与平台密钥](docs/DATA-SOURCES.md)。
 
 <a name="team"></a>
 ## 🤝 自托管团队服务
@@ -39,7 +39,7 @@ ming 把退款通知的去重任务交给 ling。ling 的 Agent 读取项目约�
 
 ### 接入你的项目
 
-1. 管理员按[部署指南](docs/TEAM.md)部署 v1.6.0 并配置 HTTPS。升级前先[停服并备份整个团队数据目录](docs/TEAM.md#upgrade)。用指南中的 `twig_admin admin rotate` 在服务主机生成专用令牌，打开 `http://127.0.0.1:8578/admin` 建项目、发邀请。只把每位新成员的邀请链接私下发给本人。
+1. 管理员按[部署指南](docs/TEAM.md)部署 v1.7.0 并配置 HTTPS。升级前先[停服并完整备份](docs/TEAM.md#upgrade)。首次启用管理页时，在服务主机用指南中的 `twig_admin admin rotate` 生成专用令牌。打开 `http://127.0.0.1:8578/admin` 建项目、发邀请。只把每位新成员的邀请链接私下发给本人。
 2. 成员在浏览器核对域名、项目、身份和权限，确认后把令牌保存到密码管理器，以 `TWIG_TEAM_TOKEN` 注入客户端。无需本地 `twig init`。
 3. **只把页面上的接入语句交给 Agent。邀请链接和令牌都要保密。** 按客户端要求确认配置、授权或重启。以下示例需替换域名和项目。
 
@@ -53,27 +53,32 @@ ming 把退款通知的去重任务交给 ling。ling 的 Agent 读取项目约�
 | 规范、决策、进度与交接记录 | `team_context`、`team_history` | `team_publish` |
 | 记忆与出处 | `team_memory_search`、`team_memory_history` | `team_memory_write` |
 | 任务、依赖与任务事件 | `team_task_list`、`team_task_events` | `team_task_write` |
+| [业务库授权与只读预览](docs/DATA-SOURCES.md#agent) | `team_sources`、`team_source_preview` | — |
 
 个人记忆存于服务器，仅作者可通过 MCP 访问。任务变更由客户端主动轮询。领取后请私密保存租约 `lease`，交接时接收人自行领取新租约。本机任务锁、Git 工作区和聊天记录不会自动上传。
 
-**在 v1.6.0 接续工作。** `team_start` 的 `myTasks` 列出你已领取且租约有效的任务，以及等你接手的任务。用 `team_task_list({"project":"atlas","mine":true})` 刷新列表，翻页时把 `nextBefore` 传给 `before`。用 `team_changes` 补读整个项目的共享记录、记忆和任务变更。详见[游标与接续示例](docs/TEAM.md#changes)。
+管理员按项目授权业务库的表和列。项目内所有 `reader` 和 `editor` 均可预览授权列，每次最多 20 行。没有逐行授权，也不接受任意 SQL。平台密钥仅由管理员管理，成员无法通过 MCP 取值。
+
+**接续工作。** `team_start` 的 `myTasks` 列出你已领取且租约有效的任务，以及等你接手的任务。用 `team_task_list({"project":"atlas","mine":true})` 刷新列表，翻页时把 `nextBefore` 传给 `before`。用 `team_changes` 补读整个项目的共享记录、记忆和任务变更。详见[游标与接续示例](docs/TEAM.md#changes)。
 
 <a name="install"></a>
 ## 🌱 安装
 
 ### 获取源码
 
-以下命令检出稳定版 v1.6.0。部署 Linux 团队服务或安装本机 CLI 时，先进入含 `compose.yaml` 的仓库根目录。
+以下命令检出稳定版 v1.7.0。部署 Linux 团队服务或安装本机 CLI 时，先进入含 `compose.yaml` 的仓库根目录。
 
 ```sh
-git clone --branch v1.6.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v1.7.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
 <a name="linux"></a>
 ### Linux 团队服务器
 
-在仓库根目录任选一种方式启动单个实例。将域名换成实际的 HTTPS 域名，仅在本机测试可省略 `export`。已有团队库请先[停服并备份整个卷或目录](docs/TEAM.md#upgrade)。本版不提供 Linux 桌面安装包。
+以下命令用默认 SQLite 启动单个实例。已有团队库请先[停服并备份整个卷或目录](docs/TEAM.md#upgrade)。如需外部团队库或密钥库，请按[配置指南](docs/DATA-SOURCES.md#build)启动。切换后端不会自动迁移数据或授权。
+
+在仓库根目录任选一种方式。将域名换成实际的 HTTPS 域名，仅在本机测试可省略 `export`。本版不提供 Linux 桌面安装包。
 
 **Docker Compose**　使用 Docker Engine 28+ 和 Compose，无需在宿主机安装 Node.js。数据保存在 `team-data` 卷，重新部署时沿用原 Compose 项目名。
 
@@ -108,16 +113,17 @@ curl -fsS http://127.0.0.1:8578/healthz
 npm ci && npm run build && node dist/cli.js --version
 ```
 
+<a name="macos"></a>
 ### macOS 桌面端
 
-v1.6.0 内置 CLI，无需另装 Node.js。在本机打开应用可使用个人看板。要给团队部署共享服务，请参阅[服务器部署指南](docs/TEAM.md#deploy)。
+v1.7.0 内置 CLI，无需另装 Node.js。在本机打开应用可使用个人看板。要给团队部署共享服务，请参阅[服务器部署指南](docs/TEAM.md#deploy)。
 
 | 架构 | 下载 |
 | --- | --- |
-| Apple Silicon（M 系列） | [twig-1.6.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.6.0/twig-1.6.0-arm64-mac.zip) |
-| Intel | [twig-1.6.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.6.0/twig-1.6.0-x64-mac.zip) |
+| Apple Silicon（M 系列） | [twig-1.7.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.7.0/twig-1.7.0-arm64-mac.zip) |
+| Intel | [twig-1.7.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.7.0/twig-1.7.0-x64-mac.zip) |
 
-核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v1.6.0)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
+核对[发布页](https://github.com/Noblegasesgoo/twig/releases/tag/v1.7.0)的 SHA-256 后，解压并将 `twig.app` 拖入「应用程序」。两种架构的应用均采用临时签名（ad hoc），没有 Developer ID 签名，也未经 Apple 公证。若 Gatekeeper 拦截，请仅在确认来源可信后按「隐私与安全性」中的提示操作。
 
 > 📣 本框架原名 **devguard**，旧命令 / 环境变量 / 配置文件在过渡期内全部兼容（打弃用提示），`twig init` 会自动迁移 `.devguard.json` → `.twig.json`。
 
@@ -164,7 +170,7 @@ Claude Code 使用项目的 `.mcp.json` 文件。
 ## 🌳 架构
 
 - **本地模式的四个入口**：CLI（默认 `serve` 即 stdio MCP Server）、MCP Server（Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
-- **本地 SQLite 库** `~/.twig/twig.db` 保存项目登记、索引、规范版本、同步基线、锁和自检历史。各仓库在 `.twig.json` 中配置路径和档案位置。稳定版自托管团队服务单独使用 `team.db`。
+- **本地 SQLite 库** `~/.twig/twig.db` 保存项目登记、索引、规范版本、同步基线、锁和自检历史。各仓库在 `.twig.json` 中配置路径和档案位置。自托管团队服务默认使用独立的 `team.db`。
 - **每项功能有六份档案**，分别记录功能契约、当前进度、需求与方案、决策、会话和验收清单。会话和决策追加到 Markdown 并写入 SQLite，进度与清单可以更新。内容以文件为准。档案默认放在仓库中，也可以用 `twig init --archive-location twig` 集中存放于 `~/.twig/archives/`。切换位置时，若两边都有改动，系统会保留两份并提示人工合并。
 - **模板先行**：规范与六件套措辞统一来自 `templates/`，规范升级走 `twig upgrade-spec --all` 批量物化，不手工改生成产物。
 
@@ -178,6 +184,7 @@ Claude Code 使用项目的 `.mcp.json` 文件。
 ## 🔒 安全
 
 - **区分个人与团队数据。** 本地看板默认仅监听 `127.0.0.1`。团队服务使用独立的 `twig team serve`，跨机器接入需通过 HTTPS。令牌请放在客户端的凭据配置中，避免写进提示词或仓库。
+- **保护密钥。** 业务库与平台密钥需要[主密钥](docs/DATA-SOURCES.md#key)。将主密钥与数据备份分开保管。只允许受信的业务库地址，使用专用只读账号。
 - **写路由同源校验**：看板所有 POST/PUT 统一校验 Origin/Referer 必须指向本服务自身（回环主机 + 端口一致），恶意来源 403；无 Origin 的 curl 等非浏览器客户端放行。
 - **本地功能标识**只允许中英文、数字、连字符与下划线。档案文件 API 仅接受档案目录内的 `.md` 文件。
 - **开发者**在开工前确认源分支，并负责提交、推送与合并。
@@ -188,7 +195,7 @@ Claude Code 使用项目的 `.mcp.json` 文件。
 | 目标 | 入口 |
 | --- | --- |
 | 自托管团队服务与成员接入 | [部署、授权、邀请与成员接入](docs/TEAM.md) |
-| v1.7.0 开发版 | [MySQL 与 PostgreSQL、业务库只读预览、平台密钥](docs/DATA-SOURCES.md) |
+| 团队存储与凭据 | [MySQL 与 PostgreSQL、业务库只读预览、平台密钥](docs/DATA-SOURCES.md) |
 | 团队运维 | [权限与审计](docs/TEAM.md#audit) · [升级与恢复](docs/TEAM.md#upgrade) |
 | 开工新功能（分支规则 / 依赖排队 / 交接自检） | [快速上手](#quick-start) + [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) |
 | 多项目批量升级规范 | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
@@ -247,9 +254,9 @@ twig lock acquire --key api --session B
 
 交接时建议同时传入持锁会话的 `--session` 和协作视图中该功能最新的 `--revision`。未传 `revision` 的旧式 `handoff` 仍可省略会话 ID。
 
-**本地数据库升级**　停用旧进程，分别备份本地数据目录、项目与档案。v1.6.0 沿用本地库 8，可直接使用 v1.0.x、v1.1.0 和 v1.5.0 的本地数据库。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
+**本地数据库升级**　停用旧进程，分别备份本地数据目录、项目与档案。v1.7.0 沿用本地库 8，可直接使用 v1.0.x、v1.1.0、v1.5.0 和 v1.6.0 的本地数据库。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
 
-**恢复旧版备份**　预演和恢复都必须使用创建备份的确切版本。对于 v0.9.7、v1.0.0 至 v1.1.0 或 v1.5.0 的明文包，请设置独立的 `TWIG_HOME`，用对应版本将备份恢复到空项目目录，停用旧版后再升级。恢复前不要运行 `twig init`，恢复不会覆盖已有文件。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
+**恢复旧版备份**　预演和恢复都必须使用创建备份的确切版本。对于 v0.9.7、v1.0.0 至 v1.1.0、v1.5.0 或 v1.6.0 的明文包，请设置独立的 `TWIG_HOME`，用对应版本将备份恢复到空项目目录，停用旧版后再升级。恢复前不要运行 `twig init`，恢复不会覆盖已有文件。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
 
 ### v0.9.7 · 单项目迁移与决策追溯
 
@@ -318,14 +325,14 @@ npm run dev -- status   # tsx 直跑 CLI
 
 构建后执行 `node scripts/verify-team.mjs`，用临时数据验证管理页、审计、邀请、首次读取、本人任务、项目变更分页、跨进程交接、记忆可见性、任务租约、重启与撤权。若本机的 8578 端口空闲且 Docker 可用，执行 `node scripts/verify-team.mjs --docker`，验证容器重建后仍能读取记录。该脚本会单独创建测试卷并在结束时清理。
 
-开发中的 v1.7.0 另有[实库测试](docs/DATA-SOURCES.md#tests)。仅使用专用、可丢弃的空库，测试会写入数据并轮换管理员令牌。
+验证 MySQL 或 PostgreSQL 时，请参阅[实库测试](docs/DATA-SOURCES.md#tests)。仅使用专用、可丢弃的空库，测试会写入数据并轮换管理员令牌。
 
 分层纪律：`mcp/` 与 `web/` 只做协议，业务在 `services/`，数据访问在 `storage/`，跨层使用 `domain/` 纯类型——详见 [AGENTS.md](AGENTS.md)。
 
 <a name="roadmap"></a>
 ## 🗺️ 路线图
 
-### 已发布 · 截至 v1.6.0
+### 已发布 · 截至 v1.7.0
 
 | 版本 | 本地工作流 |
 | --- | --- |
@@ -340,13 +347,9 @@ npm run dev -- status   # tsx 直跑 CLI
 | v1.1.0 | 单实例部署、成员令牌与项目权限，远程 MCP 共享规范、决策、进度与交接记录 |
 | v1.5.0 | 有出处的分层记忆、任务依赖与租约交接、一次性邀请、`team_start`、管理看板与审计 |
 | v1.6.0 | [本人任务与项目变更](docs/TEAM.md#changes)，通过 `team_start` 查看 `myTasks`，用 `team_changes` 按游标补读 |
+| v1.7.0 | [团队存储与凭据管理](docs/DATA-SOURCES.md)，可选 MySQL 或 PostgreSQL、按项目授权业务库只读预览、录入与轮换平台密钥 |
 
 v1.2.0–v1.4.0 是记忆、任务和邀请接入的开发阶段，随 v1.5.0 一并交付。
-
-### 开发中 · v1.7.0
-
-- 团队记录默认保存在 SQLite，也可为新实例选择独立的 MySQL 或 PostgreSQL。
-- 管理员可在管理页录入和轮换平台密钥，按项目授予业务表列的只读权限。成员用 `team_sources` 查授权，用 `team_source_preview` 预览少量数据。[从源码试用](docs/DATA-SOURCES.md#build)
 
 **后续候选（未排期）**　按功能订阅与变化提醒、团队备份恢复演练。
 

@@ -2,21 +2,21 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-This guide covers the stable release of [twig v1.6.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.6.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
+This guide covers the stable release of [twig v1.7.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.7.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
 
 **Upgrading from v1.5.0?** The change index starts at upgrade time. Use `team_start` to read existing data before polling `team_changes`.
 
-**Testing v1.7.0 in development?** See [team storage, business data and platform secrets](DATA-SOURCES.en.md) for a separate build, SQL setup in an empty database, credential mounts and read-only grants. The v1.6.0 release below predates these features.
+**Choose storage.** The examples below use the default SQLite backend. A new instance can use a dedicated empty MySQL or PostgreSQL database. Switching backends does not migrate data or grants. For external team storage, read-only business data previews or platform secrets, follow the [configuration guide](DATA-SOURCES.en.md).
 
 <a id="deploy"></a>
 ## 1. Deploy the team server on Linux
 
-Download the [v1.6.0 source](https://github.com/Noblegasesgoo/twig/tree/v1.6.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
+Download the [v1.7.0 source](https://github.com/Noblegasesgoo/twig/tree/v1.7.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
 ```sh
-git clone --branch v1.6.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v1.7.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -69,7 +69,7 @@ twig.example.com {
 <a id="invite"></a>
 ## 2. Create a project and invite members
 
-Use a private terminal on the host, the same OS account and team directory as the server, and the function matching your deployment. Avoid screen recordings, shared terminals and CI logs.
+In a private terminal on the host, choose the function matching your deployment. Use the server’s account, team directory and database settings. Omitting the external database settings opens SQLite. For [Compose overlays](DATA-SOURCES.en.md#start), keep the project name and replace `docker compose` below with `twig_team_compose`. Avoid screen recordings, shared terminals and CI logs.
 
 ```sh
 # Docker Compose
@@ -297,7 +297,7 @@ team_task_events({"project":"atlas","after":0,"limit":10})
 Start at 0 for all task events or at the `cursor` from `team_start` for subsequent task events. Process `items` in order. After each page, save `nextCursor` for that project and use it as the next `after`. Continue while `hasMore` is true, then wait for the next trigger. The default `limit` is 10 and the maximum is 20. In this example the `complete` event lists `release` in `unblocked`. Refresh the task list to check whether a lease is still active.
 
 <a id="changes"></a>
-### My tasks and project changes (v1.6.0)
+### My tasks and project changes (since v1.6.0)
 
 Start a new session by asking your agent “Which tasks need me? What changed in the project while I was away? Read only.” The third call below starts with the first indexed change.
 
@@ -349,22 +349,22 @@ The admin token covers the entire instance. Use it only on the admin page. Keep 
 | 成员与邀请 (Members and invitations) | Create or revoke pending invitations, grant or change roles, remove one project grant or revoke a member’s token across all projects. Check the scope before confirming. Restore a member’s token access on the host with `twig_admin member rotate <member>`. |
 | 审计记录 (Audit history) | Filter by project or exact actor, newest first, 25 per page. Select all projects for instance-wide actions. |
 
-The page reads via `POST /admin/data` and writes via `POST /admin/action`. Both require an admin Bearer token and a JSON body. On HTTP 401, check whether the admin token has been rotated or revoked.
+The page reads via `POST /admin/data` and writes via `POST /admin/action`. Storage, business data and platform secrets use `POST /admin/integrations`. All three require an admin Bearer token and a JSON body. On HTTP 401, check whether the admin token has been rotated or revoked.
 
 Auditing starts with v1.5.0 and covers successful administration and business writes. It does not reconstruct earlier history. Host commands appear as `@host` and web administration as `@admin`. Web administrators share one credential, so the audit cannot identify an individual administrator. Member actions, including invitation redemption, use the member ID. Audit entries exclude bodies, personal memory keys, invitation codes, leases, tokens and credential hashes.
 
-In the development build, 团队存储 shows the active backend, 业务库 manages project grants and 平台密钥 manages instance credentials. Both project roles can read granted columns. See [admin actions and audit scope](DATA-SOURCES.en.md#admin).
+团队存储 shows the active backend. 平台密钥 manages instance credentials. Members cannot retrieve secrets through MCP. 业务库 grants access by project. Both `reader` and `editor` members can list grants with `team_sources` and preview authorized columns with `team_source_preview`. See [admin actions and audit scope](DATA-SOURCES.en.md#admin).
 
 <a id="upgrade"></a>
 ## 8. Backups, upgrades and recovery
 
+**Check the backend first.** The steps below cover SQLite. For external SQL, [back up the database, full team directory or volume and deployment settings](DATA-SOURCES.en.md#recovery) during the same pause in writes. With either backend, keep the master key and database credentials separate from data backups.
+
 Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants or the project change index. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
 
 1. **Back up.** Pause administrative work. Run `docker compose stop twig-team` or stop the Node server. Snapshot the entire volume or directory, including SQLite journals. Restrict access and encrypt backups because they contain plaintext records, grants and credential hashes. After a successful routine backup, run `docker compose start twig-team`. For upgrades, leave the server stopped.
-2. **Upgrade.** Rebuild as in section 1, keeping the target data directory or Compose project name. The new server or an admin command automatically migrates `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
-   - **v1.6.0** upgrades team schemas 1–5 directly to schema 6, preserving existing data and interfaces. This covers v1.1.0, the v1.2.0–v1.4.0 development builds and v1.5.0 (schema 5).
+2. **Upgrade.** Rebuild from the v1.7.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+   - **v1.7.0** upgrades SQLite team schemas 1–5 to schema 6. This covers v1.1.0, the v1.2.0–v1.4.0 development builds and v1.5.0. Upgrading a v1.6.0 database in place preserves grants and project change cursors. The first open adds the `team_integrations` table if missing and keeps schema version 6.
    - The project change index starts with new writes. Existing tools still retrieve older records and task events. Keep older versions away from the upgraded database.
 3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
-4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. On v1.6.0, also discard pre-restore project change cursors and [rebuild the baseline](#changes).
-
-**v1.7.0 development build.** With an external team database, [back up the database and team directory together and protect the master key separately](DATA-SOURCES.en.md#recovery).
+4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. Clients with `team_changes` should also discard pre-restore project change cursors and [rebuild the baseline](#changes).
