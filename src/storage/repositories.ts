@@ -1,5 +1,6 @@
-import type Database from "better-sqlite3";
+import Database from "better-sqlite3";
 import type { ProjectRecords, ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
+import type { TeamAccess, TeamContextInput, TeamProject, TeamRecord, TeamRole } from "../domain/types.js";
 
 // v6：历史物化快照保持不变，升级基线与位置切换时的共同副本独立保存。
 export const BASELINE_MIGRATION = `
@@ -470,4 +471,126 @@ function mapFeature(row: Record<string, unknown>): Feature {
     dependsOn,
     updatedAt: row.updated_at as string,
   };
+}
+
+/** 仅供独立 team.db 使用，绝不进入本地库的迁移或项目导出。 */
+export class TeamRepositories {
+  private readonly db: Database.Database;
+
+  constructor(file: string) {
+    this.db = new Database(file);
+    try {
+      this.db.pragma("foreign_keys = ON");
+      this.write(() => {
+        const version = this.db.pragma("user_version", { simple: true });
+        if (version === 1) return;
+        if (version !== 0) throw new Error("团队数据库版本不兼容");
+        this.db.exec(`
+          CREATE TABLE team_projects (project TEXT PRIMARY KEY, name TEXT NOT NULL);
+          CREATE TABLE team_members (member TEXT PRIMARY KEY, token_hash TEXT UNIQUE);
+          CREATE TABLE team_grants (
+            project TEXT NOT NULL REFERENCES team_projects(project),
+            member TEXT NOT NULL REFERENCES team_members(member),
+            role TEXT NOT NULL CHECK (role IN ('reader','editor')),
+            PRIMARY KEY (member,project)
+          );
+          CREATE TABLE team_records (
+            id INTEGER PRIMARY KEY, file_id TEXT NOT NULL UNIQUE,
+            project TEXT NOT NULL REFERENCES team_projects(project),
+            kind TEXT NOT NULL, key TEXT NOT NULL, revision INTEGER NOT NULL,
+            content TEXT NOT NULL, author TEXT NOT NULL REFERENCES team_members(member),
+            createdAt TEXT NOT NULL,
+            UNIQUE (project,kind,key,revision)
+          );
+          CREATE INDEX team_recent ON team_records(project,id);
+          PRAGMA user_version = 1;
+        `);
+      });
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  read<T>(fn: () => T): T {
+    return this.db.transaction(fn).deferred();
+  }
+
+  write<T>(fn: () => T): T {
+    return this.db.transaction(fn).immediate();
+  }
+
+  addProject(project: string, name: string) {
+    return this.db.prepare("INSERT OR IGNORE INTO team_projects(project,name) VALUES (?,?)").run(project, name).changes;
+  }
+
+  addMember(member: string, hash: string) {
+    return this.db.prepare("INSERT OR IGNORE INTO team_members(member,token_hash) VALUES (?,?)").run(member, hash).changes;
+  }
+
+  setToken(member: string, hash: string | null) {
+    return this.db.prepare("UPDATE team_members SET token_hash=? WHERE member=?").run(hash, member).changes;
+  }
+
+  authenticate(hash: string): string | null {
+    const member = this.db.prepare("SELECT member FROM team_members WHERE token_hash=?").pluck().get(hash);
+    return typeof member === "string" ? member : null;
+  }
+
+  grant(project: string, member: string, role: TeamRole) {
+    return this.db.prepare(`INSERT INTO team_grants(project,member,role)
+      SELECT project, member, ? FROM team_projects CROSS JOIN team_members WHERE project=? AND member=?
+      ON CONFLICT(member,project) DO UPDATE SET role=excluded.role`).run(role, project, member).changes;
+  }
+
+  ungrant(project: string, member: string) {
+    return this.db.prepare("DELETE FROM team_grants WHERE project=? AND member=?").run(project, member).changes;
+  }
+
+  access(): TeamAccess {
+    const members = this.db.prepare("SELECT member, token_hash IS NOT NULL AS active FROM team_members ORDER BY member")
+      .all() as { member: string; active: number }[];
+    return {
+      members: members.map(({ member, active }) => ({ member, active: !!active })),
+      projects: this.db.prepare("SELECT project,name FROM team_projects ORDER BY project").all() as TeamProject[],
+      grants: this.db.prepare("SELECT project,member,role FROM team_grants ORDER BY project,member").all() as TeamAccess["grants"],
+    };
+  }
+
+  projects(member: string) {
+    return this.db.prepare(`SELECT project,name,role FROM team_projects JOIN team_grants USING(project)
+      WHERE member=? ORDER BY project`).all(member) as (TeamProject & { role: TeamRole })[];
+  }
+
+  role(project: string, member: string) {
+    return this.db.prepare("SELECT role FROM team_grants WHERE project=? AND member=?")
+      .pluck().get(project, member) as TeamRole | undefined;
+  }
+
+  revision(project: string, kind: TeamRecord["kind"], key: string) {
+    return this.db.prepare(`SELECT COALESCE(MAX(revision),0) FROM team_records
+      WHERE project=? AND kind=? AND key=?`).pluck().get(project, kind, key) as number;
+  }
+
+  append(record: TeamRecord, fileId: string) {
+    this.db.prepare(`INSERT INTO team_records(file_id,project,kind,key,revision,content,author,createdAt)
+      VALUES (@fileId,@project,@kind,@key,@revision,@content,@author,@createdAt)`).run({ ...record, fileId });
+  }
+
+  records(input: TeamContextInput, latest: boolean, offset: number, limit: number) {
+    const { project, kind, key } = input;
+    // 同一键按版本而非时间判断最新。事件序号只用于稳定排序，不向成员暴露跨项目活动量。
+    const filters = ["r.project=@project"];
+    if (kind !== undefined) filters.push("r.kind=@kind");
+    if (key !== undefined) filters.push("r.key=@key");
+    if (latest) filters.push(`NOT EXISTS (SELECT 1 FROM team_records n
+      WHERE n.project=r.project AND n.kind=r.kind AND n.key=r.key AND n.revision>r.revision)`);
+    return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records r
+      WHERE ${filters.join(" AND ")} ORDER BY id DESC LIMIT @limit OFFSET @offset`)
+      .all({ project, kind, key, offset, limit }) as TeamRecord[];
+  }
 }

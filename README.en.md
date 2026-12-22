@@ -1,4 +1,4 @@
-# twig 🌿 — A local dev-workflow framework where your agents sprout and grow
+# twig 🌿 — Local development workflows and self-hosted team collaboration
 
 [中文 README](README.md) · English (current)
 
@@ -10,15 +10,24 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Noblegasesgoo/twig?style=flat-square" alt="license MIT"></a>
 </div>
 
-twig is a **local dev-workflow framework**: a project is a branch, and your agents sprout and grow on it. It brings an archive-driven, confirmation-gated, evidence-verified workflow to any local coding agent (Kimi Code, Claude Code, …) through **CLI + MCP Server + Web dashboard + Desktop app** — new features branch off a confirmed base branch, dependent tasks queue automatically, handoff requires a self-check, and commits are always made by the developer.
+twig helps developers and AI agents pick up work from project records. Work offline to manage specs, track dependencies and check handoffs. Teams can share specs, decisions, progress and handoffs by project on their own server.
 
-**Your data stays local.** All state lives in a single SQLite file on your machine (`~/.twig/twig.db`); no external service is ever required. If the service is down, agents simply read the archive files in the repo and backfill later — twig is an enhancement, not a hard dependency.
+**Local by default.** The CLI, stdio MCP server, dashboard and desktop app share a local SQLite database (`~/.twig/twig.db`). They work offline.
 
-**The archive lives in your repo.** Each feature's working archive (six Markdown files) travels with Git, and repo files are the single shared memory — handoffs no longer depend on chat context or one agent's private memory.
+**Archives travel with Git by default.** Each feature has six Markdown files. Use `twig init --archive-location twig` to keep them in `~/.twig/archives/` on your machine. Both modes keep local records separate from the team server.
 
 **Commits belong to the developer.** twig and agents only ever run `git add` — never commit / push / merge. Commit messages are written by the developer; this is a design constraint, not a temporary convention.
 
-**[Install](#install)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
+**[Team setup](#team) · [Install](#install)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
+
+<a name="team"></a>
+## 🤝 Self-hosted team server (v1.1.0 source build)
+
+Follow the [deployment guide](docs/TEAM.en.md) to run `docker compose up -d --build --wait`, configure HTTPS, create a project and issue each member a token and a project role. Once you configure the `/mcp` URL and credentials in a compatible remote MCP client, try this prompt.
+
+> Open the atlas project in twig. Read its current specs, progress and handoffs. Suggest what I can do next. Keep this read-only.
+
+Use `team_projects` to list project access, `team_context` for current records and `team_history` for previous revisions. Editors can use `team_publish` to share approved text. Reread the record if the revision has changed. The server stores its own data. Local locks, Git worktrees and chats stay on each machine.
 
 <a name="install"></a>
 ## 🌱 Install
@@ -30,7 +39,7 @@ git clone https://github.com/Noblegasesgoo/twig ~/projects/twig && cd ~/projects
 npm install && npm run build
 ```
 
-Desktop app (non-developers / no Node needed — the CLI is built into the `.app`):
+The published v1.0.2 desktop app includes the local CLI. Use the source build above for the team service.
 
 | Architecture | Download |
 | --- | --- |
@@ -85,7 +94,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 <a name="how-it-works"></a>
 ## 🌳 How it works
 
-- **Four entries, one service**: CLI (the default `serve` is the stdio MCP server), MCP Server (register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
+- **Four local entry points**: CLI (the default `serve` is the stdio MCP server), MCP Server (register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
 - **Single-file SQLite storage**: project registry, feature/session/decision index, spec versions, sync baselines, locks, and self-check history all live in `~/.twig/twig.db` (WAL); per-project path mapping lives in each repo's `.twig.json` (travels with Git).
 - **Write-through to the six-piece archive**: feature contract, current progress, requirements & design, decision log, session log, acceptance checklist — every write lands in both SQLite and repo Markdown files (append-only, history is never rewritten). Repo files are authoritative; the database provides versioning, indexing, and validation.
 - **Templates first**: spec and archive wording comes from `templates/`; spec upgrades are materialized in batch via `twig upgrade-spec --all` — never hand-edit generated artifacts.
@@ -99,7 +108,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 <a name="security"></a>
 ## 🔒 Security
 
-- **Data never leaves your machine**: all state lives in a local SQLite file; the dashboard listens on `127.0.0.1` only by default and is never exposed.
+- **Separate local and team data.** The local dashboard listens on `127.0.0.1` by default. Use `twig team serve` for the separate team service and HTTPS for remote connections. Keep tokens in the client’s credential store and out of prompts and source control.
 - **Same-origin check on writes**: every dashboard POST/PUT validates that Origin/Referer points at the service itself (loopback host + matching port); malicious origins get a 403, while non-browser clients (curl, no Origin) are allowed.
 - **Input whitelists**: feature keys allow only CJK/Latin letters, digits, hyphens, and underscores (path separators, dots, and whitespace are rejected); the archive file API only serves `.md` files inside the archive root, blocking path traversal.
 - **Commit boundary**: twig and agents only run `git add`; commit / push / merge is always performed by the developer.
@@ -109,6 +118,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 
 | Goal | Entry point |
 | --- | --- |
+| Deploy a team server and connect members | [Deployment, access and two-client handoff](docs/TEAM.en.md) |
 | Start a new feature (branch rules / dependency queue / handoff self-check) | [Quick start](#quick-start) + [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) |
 | Batch-upgrade the spec across projects | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
 | Quality evidence (quality commands recorded and shown in self-checks and trends) | `twig run-quality` / MCP `run_quality` |
@@ -165,9 +175,9 @@ The desktop, CLI and MCP `collaboration` tool share one registered project in on
 
 For handoffs, pass the lock holder’s `--session` and the feature’s latest `--revision` from the collaboration view. Legacy `handoff` calls without a revision can still omit the session ID.
 
-**Upgrade** Stop older clients and back up the data directory, project and archives separately. v1.0.2 can use a v1.0.0 or v1.0.1 database directly (schema 8). For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
+**Upgrade** Stop older clients and back up the data directory, project and archives separately. v1.1.0 can use local databases from v1.0.0 through v1.0.2 directly (schema 8). For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
 
-**Restore an older backup** Previews and restores both require the exact version that created the backup. For a v0.9.7, v1.0.0 or v1.0.1 plaintext backup, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading to v1.0.2.
+**Restore an older backup** Previews and restores both require the exact version that created the backup. For a v0.9.7 or v1.0.0–v1.0.2 plaintext backup, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading to v1.1.0.
 
 ### Project migration and decision history in v0.9.7
 
@@ -233,13 +243,14 @@ npm run build        # tsc -> dist/
 npm run dev -- status   # run the CLI via tsx
 ```
 
+After building, run `node scripts/verify-team.mjs` to test cross-process handoff, restart and revocation with temporary data. With Docker running and port 8578 free, run `node scripts/verify-team.mjs --docker` to check that the records survive container replacement. The script creates and removes its own test volume.
+
 Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives in `services/`, all SQL is centralized in `storage/repositories.ts`, and only pure types from `domain/types.ts` cross layers — see [AGENTS.md](AGENTS.md).
 
 <a name="roadmap"></a>
 ## 🗺️ Roadmap
 
-Done:
-
+- [x] Self-hosted team server (Docker, member authentication, project permissions and remote MCP)
 - [x] Reverse sync with drift hash validation (`twig sync` rebuilds the baseline after manual archive edits)
 - [x] Multi-session main-processing lock (acquire / release / force, stale-lock warnings)
 - [x] Line-level spec version diff (`twig diff-spec`)

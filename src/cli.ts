@@ -26,6 +26,7 @@ import { QualityService } from "./services/qualityService.js";
 import { HookService } from "./services/hookService.js";
 import { formatHeldAge } from "./services/featureService.js";
 import { startMcpServer } from "./mcp/server.js";
+import { registerTeamCommands } from "./teamCli.js";
 import { packageVersion } from "./version.js";
 import type { ProjectFile, QualityRunReport } from "./domain/types.js";
 import { assertArchiveLocation, checkSession } from "./domain/types.js";
@@ -74,7 +75,8 @@ function writeAgentsEntry(root: string, archiveDir: string, dgPath: string): str
 }
 
 const program = new Command();
-program.name("twig").description("树枝状本地开发工作流框架：接入任意开发 Agent，让项目在其上发芽生长，数据全部本地").version(packageVersion());
+program.name("twig").description("树枝（twig）本地开发工作流与可选的自托管团队服务").version(packageVersion());
+registerTeamCommands(program);
 
 program.command("backup")
   .description("导出单项目私有记录与 Markdown，不含源码或 Git")

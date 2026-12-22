@@ -12,6 +12,7 @@ const releases = [
   ["c4c7847fce71755371c1d591fb9146ee6602084f", 7, "project"],
   ["9ed29eeaae39753f3321cd9b7e9840dc2eef07fe", 8, "project"],
   ["52744f691b425a140ce86da216d9a71f6b43f26c", 8, "twig"],
+  ["a82929f817afb743a9c706b76b6646448357b2af", 8, "project"],
 ];
 
 // 包括项目配置、档案、SQLite 主文件及可能存在的 WAL/SHM。
@@ -31,7 +32,7 @@ for (const [commit, schema, location] of releases) {
     execFileSync("tar", ["-x", "-C", old], { input });
     symlinkSync(resolve("node_modules"), join(old, "node_modules"), "dir");
     const version = JSON.parse(readFileSync(join(old, "package.json"))).version;
-    const hasBackup = ["0.9.7", "1.0.0", "1.0.1"].includes(version);
+    const hasBackup = ["0.9.7", "1.0.0", "1.0.1", "1.0.2"].includes(version);
     const scope = "src/private-v100-scope";
     let root = join(dir, "repo"), home = join(dir, "home");
     const call = (source, args, code = 0) => {
