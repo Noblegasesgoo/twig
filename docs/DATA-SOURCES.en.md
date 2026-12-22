@@ -1,8 +1,8 @@
-# Team storage, business data and platform secrets · v2.0.0
+# Team storage, business data and platform secrets · v2.0.1
 
-[中文](DATA-SOURCES.md) · [README](../README.en.md) · [Stable v2.0.0 deployment](TEAM.en.md#deploy)
+[中文](DATA-SOURCES.md) · [README](../README.en.md) · [Stable v2.0.1 deployment](TEAM.en.md#deploy)
 
-> **Existing team database?** [Stop the service and take a backup](#recovery) first. Team SQLite upgrades to schema 7 on first open. For MySQL or PostgreSQL, follow the [upgrade steps](#upgrade) to move from schema 1 to 2. Skip initialization.
+> **Existing team database?** [Stop the service and take a backup](#recovery) first. No migration is needed from v2.0.0. Team SQLite schemas 1–6 upgrade to 7 on first open. For MySQL or PostgreSQL schema 1, follow the [upgrade steps](#upgrade) to reach schema 2. Skip initialization.
 
 Choose the features you need. Each works independently. Both business connections and platform secrets require a master key. Personal workflows still use `~/.twig/twig.db`.
 
@@ -15,7 +15,7 @@ Choose the features you need. Each works independently. Both business connection
 <a id="build"></a>
 ## 1. Prepare the source and environment
 
-Check out stable v2.0.0 using the [deployment guide](TEAM.en.md#deploy). Run the commands below from the repository root. For a new instance, use an empty data directory, a new Compose project and a free port 8578. Run one instance. Before upgrading, [stop and back up](#recovery). Keep the original paths, project name and settings when upgrading.
+Check out stable v2.0.1 using the [deployment guide](TEAM.en.md#deploy). Run the commands below from the repository root. For a new instance, use an empty data directory, a new Compose project and a free port 8578. Run one instance. Before upgrading, [stop and back up](#recovery). Keep the original paths, project name and settings when upgrading.
 
 For a source build, use Node.js 22 and npm. The install step skips scripts and requires a matching prebuilt `better-sqlite3` binding on glibc-based Linux. Container users can skip the local build.
 
@@ -39,7 +39,7 @@ export TWIG_TEAM_PUBLIC_URL=https://twig-atlas.example.com
 <a id="storage"></a>
 ## 2. Select team storage
 
-**SQLite.** Leave both `TWIG_TEAM_DATABASE_URL` and `TWIG_TEAM_DATABASE_URL_FILE` unset and skip the rest of this section. [Stop the service and back up the entire volume or directory](TEAM.en.md#upgrade) before running the new server or admin commands. On first open, v2.0.0 migrates older team databases to schema 7.
+**SQLite.** Leave both `TWIG_TEAM_DATABASE_URL` and `TWIG_TEAM_DATABASE_URL_FILE` unset and skip the rest of this section. [Stop the service and back up the entire volume or directory](TEAM.en.md#upgrade) before running the new server or admin commands. On first open, v2.0.1 migrates team schemas 1–6 to 7.
 
 **External SQL.** Initialize a new, dedicated empty database only once. For existing team databases, follow the [upgrade steps](#upgrade). Changing configuration does not migrate SQLite records or grants. Never repurpose a business, system or unrelated application database.
 
@@ -60,6 +60,8 @@ mysql < scripts/sql/mysql-database.sql
 ```
 
 The setup account needs visibility into the entire target database and permission to create tables, indexes and foreign keys. PostgreSQL also needs object creation in `public`. After initialization, use a runtime account limited to that database, with connection and schema access, `SELECT/INSERT/UPDATE/DELETE` on team tables and `USAGE` on required sequences. Withhold database creation and business data privileges.
+
+**PostgreSQL knowledge search.** For keyword queries, `team_knowledge` uses `pg_unicode_fast` or `und-x-icu` for case conversion when available. If neither collation is available, the server reads eligible active entries in batches of up to 128 within one transaction snapshot. It applies pagination after matching across batches. Rare matches or large offsets can require scanning every candidate.
 
 ### Prepare the connection file
 
@@ -195,7 +197,9 @@ Stop the server and all admin writes. For SQLite, follow the [team backup proced
 <a id="upgrade"></a>
 ### Upgrade an existing MySQL or PostgreSQL team database
 
-1. Keep the service and admin processes stopped. Verify the backup is restorable. Use the v2.0.0 checkout with the original team directory, connection file, keys and runtime account. Confirm the target is the original dedicated team database. Skip `db init`.
+Follow these steps for schema 1. If `team_meta.schema_version` is already 2, as in v2.0.0, keep the backup and deployment settings and skip the migration command.
+
+1. Keep the service and admin processes stopped. Verify the backup is restorable. Use the v2.0.1 checkout with the original team directory, connection file, keys and runtime account. Confirm the target is the original dedicated team database. Skip `db init`.
 2. For Node, build as in section 1 and run `node dist/cli.js team db upgrade`. For Compose, keep the original project name and overlays. Define `twig_team_compose` and rebuild as in section 4, then run `twig_team_compose run --rm --no-deps twig-team node dist/cli.js team db upgrade`.
 3. The command updates `team_meta.schema_version` from 1 to 2. It can run again at version 2. On failure, keep the server stopped and check the connection and backup. On success, start one new instance as in section 4 and verify the backend, projects, grants, tasks and change cursors. Keep older instances disconnected.
 

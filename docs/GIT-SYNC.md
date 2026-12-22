@@ -1,6 +1,6 @@
 # 关联本地 Git 提交与持续接续团队项目
 
-此页适用于 [v2.0.0](TEAM-V2.md)。下文用 `twig` 代表 CLI。使用[源码构建](../README.md#install)时，在 twig 仓库根目录用 `node dist/cli.js` 替代。使用 [macOS 桌面端](../README.md#macos)时，可用 `/Applications/twig.app/Contents/Resources/twig-cli` 替代。只读取团队上下文无需 Git，也无需在目标项目初始化 twig。
+此页适用于 [v2.0.1](TEAM-V2.md)。下文用 `twig` 代表 CLI。使用[源码构建](../README.md#install)时，在 twig 仓库根目录用 `node dist/cli.js` 替代。使用 [macOS 桌面端](../README.md#macos)时，可用 `/Applications/twig.app/Contents/Resources/twig-cli` 替代。只读取团队上下文无需 Git，也无需在目标项目初始化 twig。
 
 ## 一句话接入
 
