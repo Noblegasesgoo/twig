@@ -89,22 +89,23 @@ try {
   assert.equal(JSON.parse(access).grants.length, 2);
   assert.ok(!access.includes(alice) && !access.includes(bob));
 
-  const record = { project: "atlas", kind: "handoff", key: "checkout" };
+  const feature = "checkout/v2.1 退款";
+  const record = { project: "atlas", kind: "handoff", key: feature };
   const writer = await connect(alice);
   const publish = await writer.callTool({ name: "team_publish", arguments: {
     ...record, content: "已联调，下一步补退款用例", expectedRevision: 0,
   } });
   assert.ok(!publish.isError);
-  const memory = { project: "atlas", scope: "feature", feature: "checkout", key: "退款时限" };
+  const memory = { project: "atlas", scope: "feature", feature, key: "退款时限" };
   const remember = (scope, fields = {}) => writer.callTool({ name: "team_memory_write", arguments: {
     project: "atlas", scope, key: "退款时限", content: "七个工作日", source: "政策 P-7", expectedRevision: 0, ...fields,
   } });
   assert.ok(!(await remember("feature", memory)).isError);
   assert.ok(!(await remember("personal")).isError);
-  const task = { project: "atlas", key: "checkout" };
+  const task = { project: "atlas", key: feature };
   const create = { ...task, action: "create", title: "核对退款", expectedRevision: 0 };
   await invoke(writer, "team_task_write", create);
-  await invoke(writer, "team_task_write", { ...create, key: "release", title: "部署", dependsOn: ["checkout"] });
+  await invoke(writer, "team_task_write", { ...create, key: "release", title: "部署", dependsOn: [feature] });
   const claim = { ...task, action: "claim", session: "first", expectedRevision: 1 };
   const first = await invoke(writer, "team_task_write", claim);
   assert.ok(first.lease);
@@ -120,13 +121,13 @@ try {
   const search = () => reader.callTool({ name: "team_memory_search", arguments: { project: "atlas", query: "P-7" } });
   const matches = JSON.parse((await search()).content[0].text).items;
   assert.equal(matches.length, 1);
-  assert.equal(matches[0].feature, "checkout");
+  assert.equal(matches[0].feature, feature);
   assert.equal(matches[0].content, "七个工作日");
   assert.equal(matches[0].status, "active");
   const list = () => invoke(reader, "team_task_list", { project: "atlas" });
   const { items: tasks } = await list();
   assert.equal(tasks.find(t => t.key === task.key).owner, "alice");
-  assert.deepEqual(tasks.find(t => t.key === "release").blockedBy, ["checkout"]);
+  assert.deepEqual(tasks.find(t => t.key === "release").blockedBy, [feature]);
   assert.ok(!JSON.stringify(tasks).includes(first.lease));
   admin("grant", "atlas", "bob", "editor");
   const returning = await connect(alice);
@@ -157,14 +158,13 @@ try {
   assert.equal(accepted.status, 200);
   const joined = await connect((await accepted.json()).token);
   assert.equal((await redeem()).status, 400);
-  const loaded = await invoke(joined, "team_start", { project: "atlas", feature: "checkout" });
+  const loaded = await invoke(joined, "team_start", { project: "atlas", feature });
   assert.equal(loaded.member, "carol");
   assert.equal(loaded.role, "reader");
   assert.equal(loaded.tasks.items[0].state, "done");
   assert.equal(loaded.handoffs.items[0].author, "alice");
   assert.equal(loaded.featureMemories.items[0].source, "政策 P-7");
   assert.equal(loaded.cursor, events.nextCursor);
-  await joined.close();
   const consoleView = token => fetch(base + "/admin/data", {
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Origin: base },
     body: JSON.stringify({ project: "atlas" }),
@@ -184,7 +184,22 @@ try {
   assert.ok(![adminKey, alice, bob, code, first.lease, second.lease].some(secret => JSON.stringify(overview).includes(secret)));
   admin("admin", "revoke");
   assert.equal((await consoleView(adminKey)).status, 401);
+
+  // Carol polls from her last snapshot while a separate CLI process removes Bob's grant.
+  const deployment = await invoke(reader, "team_task_write", { ...claim, key: "release", session: "deploy" });
+  const before = await invoke(joined, "team_start", { project: "atlas", feature: "release" });
+  assert.equal(before.tasks.items[0].owner, "bob");
   admin("ungrant", "atlas", "bob");
+  const changes = await invoke(joined, "team_task_events", { project: "atlas", after: before.cursor });
+  assert.equal(changes.items.length, 1);
+  const [released] = changes.items;
+  assert.equal(released.key, "release");
+  assert.equal(released.action, "release");
+  assert.equal(released.state, "todo");
+  assert.equal(released.revision, deployment.revision + 1);
+  assert.equal(changes.nextCursor, before.cursor + 1);
+  assert.ok(!JSON.stringify(changes).includes(deployment.lease));
+  await joined.close();
   assert.equal((await read()).isError, true);
   assert.equal((await search()).isError, true);
   admin("member", "revoke", "bob");

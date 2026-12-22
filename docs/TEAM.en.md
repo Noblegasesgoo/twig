@@ -143,6 +143,8 @@ team_start({"project":"atlas","feature":"checkout"})
 
 Start with the first call to verify the project, member, role and snapshot time `asOf`. It returns up to five items each for specs, decisions, progress, handoffs, active project memories and tasks. It excludes personal memories. The second call adds active memories for that feature and limits progress, handoffs and tasks to the matching key. Specs and decisions remain project-wide.
 
+Pass the exact task, progress or handoff `key` as `feature` in `team_start` and feature memory calls. Keys such as `api.v2`, `feature/cart` and `报表 导出` work across these tools. Matching preserves spaces and treats slashes literally. Keys must contain a non-whitespace character, fit within 128 UTF-16 code units and exclude control characters and line breaks. Project and member IDs keep their existing rules.
+
 Each section returns `{items,nextOffset}`. Pass each `nextOffset` as `offset` to `team_context`, `team_memory_search` or `team_task_list` with the same filters until it is `null`. Use the snapshot’s `cursor` as `after` in `team_task_events` (section 6). On older servers without `team_start`, follow section 4 to read the records separately.
 
 For HTTP 401, check that the client started with a valid token. For HTTP 403, check that the proxy preserves the original `Host` and the external HTTPS origin matches `TWIG_TEAM_PUBLIC_URL`. If a tool returns `forbidden`, ask the administrator to check your project role.
@@ -248,7 +250,9 @@ team_task_write({"project":"atlas","key":"refund-test","action":"complete","leas
 team_task_list({"project":"atlas","key":"release"})
 ```
 
-On `conflict`, reread the list and check the revision, dependencies, owner and lease. If the lease expires or the owner or recipient loses edit access, an eligible editor can claim the task again. The list shows the most recently written tasks first and uses the pagination in section 4.
+On `conflict`, reread the list and check the revision, dependencies, owner and lease. The list shows the most recently written tasks first and uses the pagination in section 4.
+
+When an owner or handoff recipient loses edit access, the server appends one `release` event per affected active or pending handoff task. The author is `@host` for a host command and `@admin` for the admin page. Each task returns to `todo` with its progress intact. Another editor can claim it using the new `revision`. Restoring access does not revive an old lease. Natural lease expiry also makes the task available, but emits no event. Check `team_task_list` to confirm availability.
 
 **Check for changes on demand.** Poll project events when a user requests a refresh or a client schedule triggers one. The server does not push notifications.
 

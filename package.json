@@ -84,5 +84,11 @@
     "tsx": "^4.19.0",
     "typescript": "^5.5.0",
     "vitest": "^2.1.0"
+  },
+  "overrides": {
+    "@electron/rebuild": {
+      ".": "3.7.2",
+      "@electron/node-gyp": "10.2.0-electron.2"
+    }
   }
 }

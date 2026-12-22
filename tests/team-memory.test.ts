@@ -89,6 +89,24 @@ it("同键在不同项目、功能和个人下独立计数，检索及历史均�
   expect(files()).toHaveLength(7);
 });
 
+it("功能标识按字面值分项目存储，路径片段不参与归档命名", () => {
+  service.addProject("other", "另一个项目");
+  service.grant("other", "alice", "editor");
+  const feature = "../../" + "x".repeat(122);
+  const identity = { ...entry, scope: "feature", feature } as const;
+  const first = service.memoryWrite(alice, { ...initial, ...identity });
+  const other = service.memoryWrite(alice, { ...initial, ...identity, project: "other" });
+  service.close();
+  service = new TeamService(dir);
+  expect(service.memoryHistory(bob, identity).items).toEqual([first]);
+  expect(service.memorySearch(alice, { project: "other", feature }).items).toEqual([other]);
+  expect(service.start(bob, { project, feature }).featureMemories.items).toEqual([first]);
+  const archived = files();
+  expect(archived).toHaveLength(2);
+  expect(archived).toEqual(expect.arrayContaining([first, other]));
+  expect(readdirSync(root)).toEqual(["team"]);
+});
+
 it("三种操作都按当前令牌和项目鉴权，降权后可读但不能写自己的记忆", () => {
   const mine = service.memoryWrite(alice, { ...initial, ...personal });
   const admin = new TeamService(dir);
@@ -156,7 +174,7 @@ it("键、正文、出处按字面子串检索，SQL 通配符与引号没有特
 it("拒绝伪造身份、无效层级、遗漏出处、错误时间及缺少原记录或原因的作废", () => {
   for (const change of [
     { author: "bob" }, { owner: "bob" }, { project: "" }, { scope: "team" as never }, { feature: "wrong" },
-    { scope: "feature" as const }, { scope: "feature" as const, feature: "../" },
+    { scope: "feature" as const },
     { scope: "personal" as const, feature: "x" }, { key: "a\nb" }, { key: "\uD800" },
     { content: undefined }, { source: undefined }, { source: " " }, { source: "a\0b" },
     { content: "a".repeat(16385) }, { source: "a".repeat(2049) }, { reason: "a".repeat(2049) },
@@ -167,6 +185,13 @@ it("拒绝伪造身份、无效层级、遗漏出处、错误时间及缺少原�
     { scope: "project" as const, feature: "x" }, { query: " " }, { query: "a".repeat(257) },
     { offset: -1 }, { limit: 21 }, { author: "bob" },
   ]) fails("invalid", () => service.memorySearch(alice, { project, ...filter }));
+  for (const feature of ["", "   ", "a".repeat(129), "a\nb", "a\0b", "a\u007fb", "a\u2028b", "\uD800"]) {
+    const identity = { ...entry, scope: "feature", feature } as const;
+    fails("invalid", () => service.memoryWrite(alice, { ...initial, ...identity }));
+    fails("invalid", () => service.memorySearch(alice, { project, feature }));
+    fails("invalid", () => service.memoryHistory(alice, identity));
+    fails("invalid", () => service.start(alice, { project, feature }));
+  }
   fails("invalid", () => service.memoryHistory(alice, { ...entry, scope: "feature" }));
   fails("invalid", () => service.memoryHistory(alice, { ...personal, feature: "x" }));
   expect(readdirSync(dir).sort()).toEqual(["audit", "team.db"]);

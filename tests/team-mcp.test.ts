@@ -189,6 +189,27 @@ describe("团队记忆 MCP 双客户端", () => {
     });
   });
 
+  it("任务、进度和交接的键可原样用于功能记忆和接入快照", async () => {
+    const [writer, reader] = await Promise.all([connect(alice), connect(bob)]);
+    for (const key of ["api.v2", "feature/cart", "报表 导出"]) {
+      const progress = await call(writer, "team_publish", { ...update, key });
+      const handoff = await call(writer, "team_publish", { ...update, key, kind: "handoff" });
+      const task = await call(writer, "team_task_write", {
+        ...project, key, action: "create", title: "联调", expectedRevision: 0,
+      });
+      const filter = { ...project, feature: key };
+      const identity = { ...entry, ...filter, scope: "feature" };
+      const memory = await call(writer, "team_memory_write", { ...identity, ...draft });
+      expect(memory).toMatchObject({ ...identity, revision: 1 });
+      expect((await call(reader, "team_memory_search", filter)).items).toEqual([memory]);
+      expect((await call(reader, "team_memory_history", identity)).items).toEqual([memory]);
+      expect(await call(reader, "team_start", filter)).toMatchObject({
+        progress: { items: [progress] }, handoffs: { items: [handoff] },
+        tasks: { items: [task] }, featureMemories: { items: [memory] },
+      });
+    }
+  });
+
   it("功能记忆按 feature 区分，过期或作废后不会重新显示旧版", async () => {
     const [a, b] = await Promise.all([connect(alice), connect(bob)]);
     const feature = { ...entry, scope: "feature", feature: "signup" };
