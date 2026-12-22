@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import type {
-  TeamAdminOverview, TeamAdminResult, TeamAuditData, TeamInvitation, TeamInvitationEvent,
+  TeamAdminOverview, TeamAdminResult, TeamAdminTask, TeamTaskHead, TeamAuditData, TeamInvitation, TeamInvitationEvent,
   TeamInvitationState, TeamInvitationSummary, TeamInviteInput, TeamRole, TeamTaskEvent,
 } from "../domain/types.js";
 import type { TeamRepositories } from "../storage/repositories.js";
@@ -14,6 +14,9 @@ const messages = {
   unauthorized: "团队令牌无效或已撤销",
   forbidden: "没有该项目的操作权限",
   conflict: "项目或成员已存在，或记录版本冲突，请刷新后重试",
+  upgrade_required: "外部团队库仍为 v1，请停服备份后运行 twig team db upgrade",
+  scope_required: "请先读取项目规范，按约定仓库名声明任务文件范围",
+  review_required: "规范需通过 team_propose 送审。任务需先提交进度并由管理员核验当前版本后完成",
   locked: "密钥库不可用，请联系管理员检查主密钥",
   unavailable: "数据源不可用，请管理员核对连接与授权",
   internal: "团队服务存储异常",
@@ -144,6 +147,12 @@ export abstract class TeamAdmin {
     if (!secretFormat.safeParse(token).success || !this.repos.matchesAdmin(digest(token))) throw new TeamError("unauthorized");
   }
 
+  protected adminTask(row: TeamTaskHead, asOf: string): TeamAdminTask {
+    const { key, title, revision, state, author, createdAt, blockedBy, progress, owner, to, scope, expiresAt, progressRevision } = currentTask(row, asOf);
+    return { key, title, revision, state, author, createdAt, blockedBy, ...(scope && { scope }),
+      ...(progressRevision && { progressRevision }), ...(expiresAt && { expiresAt }), ...(progress && { progress }), ...(owner && { owner }), ...(to && { to }) };
+  }
+
   adminOverview(token: string, input: unknown): TeamAdminOverview {
     return safe(() => this.repos.read(() => {
       this.requireAdmin(token);
@@ -159,11 +168,7 @@ export abstract class TeamAdmin {
       return {
         asOf, projects, members, grants, invitations,
         tasks: {
-          items: tasks.slice(0, 20).map(row => {
-            const { key, title, revision, state, author, createdAt, blockedBy, progress, owner, to } = currentTask(row, asOf);
-            return { key, title, revision, state, author, createdAt, blockedBy,
-              ...(progress && { progress }), ...(owner && { owner }), ...(to && { to }) };
-          }),
+          items: tasks.slice(0, 20).map(row => this.adminTask(row, asOf)),
           nextOffset: tasks.length > 20 ? taskOffset + 20 : null,
         },
         audit: { items: audit.slice(0, 25), nextBefore: audit.length > 25 ? audit[24].id : null },

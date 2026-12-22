@@ -361,3 +361,34 @@ aside :focus-visible { outline-color: var(--bud); }
   .done { --color: #45ae90; }
   .todo { --color: #798e87; }
 }
+
+#tabs { overflow-x: auto; gap: clamp(12px, 2vw, 28px); }
+#tabs button { white-space: nowrap; }
+.review-panel { background: var(--cloud); padding: 16px 20px; border-radius: 12px; }
+.review-panel summary { color: var(--pine); font-size: 16px; font-weight: 600; }
+.review-panel p, .review-panel code { display: block; margin: 14px 0; overflow-wrap: anywhere; }
+.review-panel input, .review-panel textarea, .leaf input { margin: 8px 0; }
+.review-panel textarea {
+  width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 7px;
+  display: block; padding: 10px; font: inherit; background: var(--cloud); color: var(--ink);
+}
+.review-panel .tick { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.tick input { width: 18px; height: 18px; min-height: 0; flex-shrink: 0; accent-color: var(--jade); }
+.book-search, .repo-rule { display: grid; align-items: center; gap: 10px; grid-template-columns: 1fr 140px auto; margin: 12px 0; }
+.repo-rule { grid-template-columns: minmax(105px, 24%) 1fr auto; }
+.preview-list { max-height: 42vh; overflow: auto; overscroll-behavior: contain; }
+.leaf {
+  position: relative; border-left: 2px solid var(--line); margin-left: 7px; padding: 12px 8px 12px 23px;
+  overflow-wrap: anywhere; min-width: 0;
+}
+.leaf::before { content: ""; display: block; position: absolute; top: 20px; left: -2px; width: 13px; height: 8px;
+  border-radius: 9px 1px; background: var(--jade); }
+.leaf h3 { margin: 4px 0; }
+.leaf p { white-space: pre-wrap; margin: 6px 0; }
+.leaf + .leaf { border-top: 1px solid var(--line); }
+@media (max-width: 600px) {
+  .review-panel { padding: 14px; }
+  .book-search, .repo-rule { grid-template-columns: 1fr auto; }
+  .book-search input, .repo-rule input { grid-column: 1/-1; }
+  .leaf { padding-left: 17px; }
+}

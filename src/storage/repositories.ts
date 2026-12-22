@@ -7,7 +7,7 @@ import type {
   TeamAdminProject, TeamAdminQuery, TeamAuditData, TeamAuditEntry,
   TeamAccess, TeamChange, TeamContextInput, TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemorySearchInput,
   TeamInvitation, TeamInvitationEvent, TeamInvitationState,
-  TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
+  TeamLibraryKind, TeamStoredRecord, TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
 } from "../domain/types.js";
 
 // v6：历史物化快照保持不变，升级基线与位置切换时的共同副本独立保存。
@@ -487,13 +487,17 @@ const teamTables = [
   "team_admin", "team_audit", "team_changes", "team_integrations",
 ];
 
+export class TeamUpgradeRequired extends Error {
+  constructor() { super("外部团队库仍为 v1，请停服备份后运行 twig team db upgrade"); }
+}
+
 class SqlTeamDatabase {
   private connection?: TeamConnection;
   private deadline = Infinity;
   private closed = false;
 
-  constructor(readonly config: TeamSqlConfig, initialize = false) {
-    this.open(initialize);
+  constructor(readonly config: TeamSqlConfig, initialize = false, upgrade = false) {
+    this.open(initialize, upgrade);
   }
 
   private execute(sql: string, values: Parameter[] = []) {
@@ -511,7 +515,7 @@ class SqlTeamDatabase {
     }
   }
 
-  private open(initialize: boolean) {
+  private open(initialize: boolean, upgrade = false) {
     if (this.closed) throw new Error("团队数据库已关闭");
     this.connection = new TeamConnection(this.config);
     const pg = this.config.kind === "postgresql";
@@ -544,6 +548,8 @@ class SqlTeamDatabase {
       if (teamTables.some(name => !tables.rows.some(row => row.table_name === name))) {
         throw new Error("团队数据库表不完整，请先在专用空库执行 twig team db init");
       }
+      // Existing tables are unchanged. Fence older servers before storing restricted record kinds.
+      if (upgrade) this.execute("UPDATE team_meta SET schema_version=2 WHERE id=1 AND schema_version=1");
       this.checkVersion(false);
     } catch (error) {
       this.disconnect();
@@ -563,7 +569,9 @@ class SqlTeamDatabase {
 
   private checkVersion(lock: boolean) {
     const sql = "SELECT schema_version FROM team_meta WHERE id=1" + (lock ? " FOR UPDATE" : "");
-    if (this.execute(sql).rows[0]?.schema_version !== 1) throw new Error("团队数据库版本不兼容");
+    const version = this.execute(sql).rows[0]?.schema_version;
+    if (version === 1) throw new TeamUpgradeRequired();
+    if (version !== 2) throw new Error("团队数据库版本不兼容");
   }
 
   transaction<T>(fn: () => T, write: boolean): T {
@@ -617,10 +625,10 @@ class SqlTeamDatabase {
   }
 }
 
-export function initializeTeamDatabase() {
+export function initializeTeamDatabase(upgrade = false) {
   const config = teamDatabaseConfig();
   if (!config) throw new Error("请指定 TWIG_TEAM_DATABASE_URL 或 TWIG_TEAM_DATABASE_URL_FILE 指向专用空库");
-  const db = new SqlTeamDatabase(config, true);
+  const db = new SqlTeamDatabase(config, !upgrade, upgrade);
   db.close();
   return config.kind;
 }
@@ -637,16 +645,29 @@ export class TeamRepositories {
     const db = this.db = new Database(file);
     try {
       db.pragma("foreign_keys = ON");
+      // SQLite 内置 lower 仅处理 ASCII。
+      db.function("team_lower", { deterministic: true, directOnly: true }, (value: string | null) => value?.toLowerCase() ?? null);
       this.write(() => {
         const version = db.pragma("user_version", { simple: true }) as number;
-        // 独立的扩展表不改变 v6 核心表，旧版仍可读写团队数据。
-        if (version < 0 || version > 6) throw new Error("团队数据库版本不兼容");
-        db.exec(`
+        // 旧版的读取接口无法区分内部审核记录。升级后拒绝旧服务重新打开。
+        if (version < 0 || version > 7) throw new Error("团队数据库版本不兼容");
+        // v6 早期版本可缺少扩展表。v7 缺表可能是恢复不完整，不能用空表掩盖丢失的凭据。
+        if (version < 7) db.exec(`
           CREATE TABLE IF NOT EXISTS team_integrations (
             id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision>0)
           );
         `);
-        if (version === 6) return;
+        if (version >= 6) {
+          // SQLite 依靠触发器维护变更流。缺少触发器时写入仍能成功，却不会通知其他成员。
+          const schema = new Set(db.prepare("SELECT type || ':' || name FROM sqlite_schema").pluck().all());
+          if (teamTables.some(name => name !== "team_meta" && !schema.has("table:" + name)) ||
+            ["team_record_change", "team_memory_change", "team_task_change"].some(name => !schema.has("trigger:" + name))) {
+            throw new Error("团队数据库结构不完整，请检查备份");
+          }
+          db.prepare("SELECT project FROM team_projects LIMIT 0").all();
+          if (version === 6) db.pragma("user_version = 7");
+          return;
+        }
         if (version === 0) db.exec(`
           CREATE TABLE team_projects (project TEXT PRIMARY KEY, name TEXT NOT NULL);
           CREATE TABLE team_members (member TEXT PRIMARY KEY, token_hash TEXT UNIQUE);
@@ -762,7 +783,7 @@ export class TeamRepositories {
           CREATE TRIGGER team_task_change AFTER INSERT ON team_task_events BEGIN
             INSERT INTO team_changes(project,task_cursor) VALUES (NEW.project,NEW.cursor);
           END;
-          PRAGMA user_version = 6;
+          PRAGMA user_version = 7;
         `);
       });
     } catch (error) {
@@ -818,7 +839,7 @@ export class TeamRepositories {
       .run(project, randomBytes(16).toString("hex"), Number(id));
   }
 
-  private eventField(field: "state" | "to" | "owner" | "expiresAt") {
+  private eventField(field: "state" | "to" | "owner" | "expiresAt" | "scope") {
     if (this.storageKind() === "postgresql") return `(e.event::json->>'${field}')`;
     const json = `json_extract(e.event,'$.${field}')`;
     return this.storageKind() === "mysql" ? `json_unquote(${json})` : json;
@@ -856,7 +877,7 @@ export class TeamRepositories {
   }
 
   access(): TeamAccess {
-    const members = this.db.prepare("SELECT member, token_hash IS NOT NULL AS active FROM team_members ORDER BY member")
+    const members = this.db.prepare("SELECT member, token_hash IS NOT NULL AS active FROM team_members WHERE member<>'@admin' ORDER BY member")
       .all() as { member: string; active: number }[];
     return {
       members: members.map(({ member, active }) => ({ member, active: !!active })),
@@ -875,12 +896,16 @@ export class TeamRepositories {
       .pluck().get(project, member) as TeamRole | undefined;
   }
 
-  revision(project: string, kind: TeamRecord["kind"], key: string) {
+  revision(project: string, kind: TeamStoredRecord["kind"], key: string) {
     return this.db.prepare(`SELECT COALESCE(MAX(revision),0) FROM team_records
       WHERE project=? AND kind=? AND key=?`).pluck().get(project, kind, key) as number;
   }
 
-  append(record: TeamRecord, fileId: string) {
+  append(record: TeamStoredRecord, fileId: string) {
+    // Non-login author for admin-reviewed records. @ is outside the member ID grammar.
+    if (record.author === "@admin" && !this.memberExists("@admin")) {
+      this.db.prepare("INSERT INTO team_members(member,token_hash) VALUES ('@admin',NULL)").run();
+    }
     const row = this.db.prepare(`INSERT INTO team_records(file_id,project,kind,key,revision,content,author,createdAt)
       VALUES (@fileId,@project,@kind,@key,@revision,@content,@author,@createdAt)${this.returningId()}`).run({ ...record, fileId });
     this.trackChange(record.project, "record_id", row.lastInsertRowid);
@@ -889,7 +914,7 @@ export class TeamRepositories {
   records(input: TeamContextInput, latest: boolean, offset: number, limit: number) {
     const { project, kind, key } = input;
     // 同一键按版本而非时间判断最新。事件序号只用于稳定排序，不向成员暴露跨项目活动量。
-    const filters = ["r.project=@project"];
+    const filters = ["r.project=@project", "r.kind IN ('spec','decision','progress','handoff')"];
     if (kind !== undefined) filters.push("r.kind=@kind");
     if (key !== undefined) filters.push("r.key=@key");
     if (latest) filters.push(`NOT EXISTS (SELECT 1 FROM team_records n
@@ -897,6 +922,40 @@ export class TeamRepositories {
     return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records r
       WHERE ${filters.join(" AND ")} ORDER BY id DESC LIMIT @limit OFFSET @offset`)
       .all({ project, kind, key, offset, limit }) as TeamRecord[];
+  }
+
+  // Match only current revisions, then filter. Tombstones must never uncover older content.
+  library(project: string, kind: TeamLibraryKind, options: {
+    key?: string; contains?: string[]; query?: string; offset?: number; limit?: number;
+  } = {}) {
+    const { key, contains = [], query, limit = 1, offset = 0 } = options;
+    const find = this.storageKind() === "postgresql" ? "strpos" : "instr";
+    const filters = ["r.project=@project", "r.kind=@kind", `NOT EXISTS (SELECT 1 FROM team_records n
+      WHERE n.project=r.project AND n.kind=r.kind AND n.key=r.key AND n.revision>r.revision)`];
+    if (key !== undefined) filters.push("r.key=@key");
+    const params: Record<string, string | number> = { project, kind, limit, offset };
+    if (key !== undefined) params.key = key;
+    contains.forEach((text, i) => {
+      filters.push(`${find}(r.content,@part${i})>0`);
+      params["part" + i] = text;
+    });
+    if (query) {
+      // 只搜索实际字段值，避免命中 JSON 属性名或漏掉引号、换行等转义字符。
+      const engine = this.storageKind();
+      const lower = engine === "sqlite" ? "team_lower" : "lower";
+      const matches = ["title", "summary", "source", "repo", "kind"].map(field => {
+        const json = `json_extract(r.content,'$.${field}')`;
+        const value = engine === "postgresql" ? `(r.content::json->>'${field}')`
+          : engine === "mysql" ? `json_unquote(${json})` : json;
+        return `${find}(${lower}(${value}),${lower}(@query))>0`;
+      });
+      // 同表中规范等记录存的是纯文本，不能依赖 WHERE 谓词的求值顺序。
+      filters.push(`(CASE WHEN r.kind='knowledge' THEN (${matches.join(" OR ")}) ELSE FALSE END)`);
+      params.query = query;
+    }
+    return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records r
+      WHERE ${filters.join(" AND ")} ORDER BY r.id DESC LIMIT @limit OFFSET @offset`)
+      .all(params) as TeamStoredRecord[];
   }
 
   appendMemory(event: TeamMemoryEvent, fileId: string) {
@@ -957,7 +1016,7 @@ export class TeamRepositories {
     if (id === undefined) return null;
 
     type Entry = Pick<TeamRecord, "key" | "revision" | "author" | "createdAt"> & (
-      | { kind: TeamRecord["kind"] }
+      | { kind: TeamStoredRecord["kind"] }
       | { kind: null; scope: "project" | "feature"; feature: string; invalidated: number; expiresAt: string | null }
     );
     type Row = { cursor: string } & ({ event: string } | ({ event: null } & Entry));
@@ -1030,6 +1089,25 @@ export class TeamRepositories {
     return rows.map(row => ({
       event: JSON.parse(row.event), assigned: !!row.assigned, blockers: JSON.parse(row.blockers ?? "[]"),
     }));
+  }
+
+  // 仅扫描仍有效的租约。使用当前事件游标分批取回，避免列表翻页上限漏掉老任务。
+  *activeLeases(project: string, now: string, withScope: boolean): Generator<TeamTaskEvent> {
+    const limit = 64;
+    let after = 0;
+    const statement = this.db.prepare(`SELECT e.event FROM team_tasks t JOIN team_task_events e USING(project,cursor)
+      WHERE t.project=@project AND t.cursor>@after AND t.assignee IS NOT NULL AND t.lease_hash IS NOT NULL
+        AND ${this.eventField("expiresAt")}>@now AND ${this.eventField("scope")} IS ${withScope ? "NOT " : ""}NULL
+      ORDER BY t.cursor LIMIT @limit`).pluck();
+    for (;;) {
+      const rows = statement.all({ project, after, now, limit }) as string[];
+      for (const row of rows) {
+        const event: TeamTaskEvent = JSON.parse(row);
+        after = event.cursor;
+        yield event;
+      }
+      if (rows.length < limit) return;
+    }
   }
 
   taskDependencies(project: string, keys: string[]): TeamTaskDependency[] {
@@ -1161,7 +1239,7 @@ export class TeamRepositories {
     ), totals AS (
       SELECT project,state,COUNT(*) AS count FROM task_states GROUP BY project,state
     ), records AS (
-      SELECT project,COUNT(*) AS count FROM (SELECT project,kind,key FROM team_records GROUP BY project,kind,key) AS record_keys
+      SELECT project,COUNT(*) AS count FROM (SELECT project,kind,key FROM team_records WHERE kind IN ('spec','decision','progress','handoff') GROUP BY project,kind,key) AS record_keys
       GROUP BY project
     ), memories AS (
       SELECT project,COUNT(*) AS count FROM team_memories m

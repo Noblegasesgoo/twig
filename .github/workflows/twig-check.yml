@@ -30,5 +30,7 @@ jobs:
       - run: npm test
       - name: 团队服务跨进程交接和撤权
         run: node scripts/verify-team.mjs
+      - name: 四成员范围、知识、审核与依赖联调
+        run: node scripts/verify-collaboration.mjs
       - name: 容器重建后保留团队数据
         run: node scripts/verify-team.mjs --docker

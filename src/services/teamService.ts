@@ -6,14 +6,15 @@ import type {
   TeamContextInput, TeamHistoryInput, TeamPage, TeamPublishInput, TeamRecord, TeamTaskEvent,
   TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemoryPage, TeamMemoryRecord, TeamMemorySearchInput,
   TeamMemoryWriteInput, TeamTaskEvents, TeamTaskEventsInput, TeamTaskListInput, TeamTaskPage, TeamMyTasksPage,
-  TeamTaskResult, TeamTaskWriteInput, TeamStart, TeamStartInput, TeamChanges, TeamChangesInput,
+  TeamTaskCheck, TeamTaskCheckInput, TeamTaskResult, TeamTaskWriteInput, TeamStart, TeamStartInput, TeamChanges, TeamChangesInput,
 } from "../domain/types.js";
-import { currentTask, validTaskCommand, writeTask } from "./teamTasks.js";
+import { scopeConflicts, taskScope } from "./teamScopes.js";
+import { claimable, currentTask, validTaskCommand, writeTask } from "./teamTasks.js";
 import { teamDatabaseConfig } from "../storage/teamConnection.js";
-import { TeamRepositories } from "../storage/repositories.js";
+import { TeamRepositories, TeamUpgradeRequired } from "../storage/repositories.js";
 import { checkedPath } from "./dataPaths.js";
 import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
-import { TeamIntegrations } from "./teamIntegrations.js";
+import { TeamLibrary } from "./teamLibrary.js";
 
 export { TeamError };
 const kind = z.enum(["spec", "decision", "progress", "handoff"]);
@@ -55,11 +56,13 @@ export const teamInputs = {
     includeInactive: z.boolean().optional().describe("同时返回已过期和已作废的最新版本"), ...page,
   }).refine(value => !value.feature || !value.scope || value.scope === "feature"),
   memoryHistory: z.strictObject({ ...memoryKey, ...page }).refine(validScope),
+  taskCheck: z.strictObject({ project: id, key, scope: taskScope.optional() }),
   taskWrite: z.strictObject({
     project: id, key, action: z.enum(["create", "claim", "renew", "progress", "release", "handoff", "complete"]),
     expectedRevision: index.describe("创建传 0，其他动作传最新版本号"),
     title: nonblank(256).optional().describe("创建必填"),
     dependsOn: z.array(key).max(32).optional().describe("仅创建时可指定同项目的已有任务"),
+    scope: taskScope.optional(),
     session: key.optional().describe("领取时必填，须使用可共享的会话标识"),
     lease: nonblank(128).optional().describe("除创建、领取外必填。不得写入进度或其他共享字段"),
     ttlSeconds: z.int().min(30).max(3600).optional().describe("领取或续租时可设，默认 900 秒"),
@@ -86,7 +89,7 @@ function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): 
   return { ...event, status: invalidated ? "invalidated" : expired ? "expired" : "active" };
 }
 
-export class TeamService extends TeamIntegrations {
+export class TeamService extends TeamLibrary {
   protected readonly repos: TeamRepositories;
   protected readonly dir: string;
 
@@ -97,7 +100,13 @@ export class TeamService extends TeamIntegrations {
     const config = teamDatabaseConfig();
     this.repos = safe(() => {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-      if (config) return new TeamRepositories(config);
+      if (config) {
+        try { return new TeamRepositories(config); }
+        catch (error) {
+          if (error instanceof TeamUpgradeRequired) throw new TeamError("upgrade_required");
+          throw error;
+        }
+      }
       const file = checkedPath(join(this.dir, "team.db"));
       const st = lstatSync(file, { throwIfNoEntry: false });
       if (st && (!st.isFile() || st.nlink !== 1)) throw new TeamError("internal");
@@ -115,7 +124,7 @@ export class TeamService extends TeamIntegrations {
     return safe(() => this.repos.authenticate(digest(token)));
   }
 
-  private member(token: string) {
+  protected member(token: string) {
     const member = this.authenticate(token);
     if (!member) throw new TeamError("unauthorized");
     return member;
@@ -144,6 +153,7 @@ export class TeamService extends TeamIntegrations {
       }, member, asOf, 0, limit + 1).map(row => memoryRecord(row, asOf)));
       return {
         project, name, member, role, asOf,
+        knowledge: this.knowledgePage({ project, limit }),
         specs: records("spec"), decisions: records("decision"),
         progress: records("progress", feature), handoffs: records("handoff", feature),
         memories: memories(), featureMemories: feature ? memories(feature) : { items: [], nextOffset: null },
@@ -178,6 +188,7 @@ export class TeamService extends TeamIntegrations {
     return this.appendFile(token, "records", (author, fileId) => {
       const { project, kind, key, content, expectedRevision } = parse(teamInputs.publish, input);
       if (this.repos.role(project, author) !== "editor") throw new TeamError("forbidden");
+      if (kind === "spec" && this.policy(project).requireReview) throw new TeamError("review_required");
       if (this.repos.revision(project, kind, key) !== expectedRevision) throw new TeamError("conflict");
       const record = { project, kind, key, content, revision: expectedRevision + 1, author, createdAt: new Date().toISOString() };
       this.repos.append(record, fileId);
@@ -232,11 +243,40 @@ export class TeamService extends TeamIntegrations {
     });
   }
 
+  taskCheck(token: string, input: TeamTaskCheckInput): TeamTaskCheck {
+    return safe(() => this.repos.read(() => {
+      const member = this.member(token);
+      const { project, key, scope: proposed } = parse(teamInputs.taskCheck, input);
+      const role = this.repos.role(project, member);
+      if (!role) throw new TeamError("forbidden");
+      const [head] = this.repos.taskHeads({ project, key }, 0, 1);
+      if (!head) throw new TeamError("invalid");
+      const now = new Date().toISOString();
+      const task = currentTask(head, now);
+      const limit = 20;
+      const scope = proposed ?? task.scope ?? [];
+      const conflicts = scopeConflicts(this.repos, project, scope, now, limit + 1, key);
+      const policy = this.policy(project);
+      const scopeAllowed = this.allowedScope(policy, scope);
+      const gate = policy.requireReview && task.state === "active" ? this.taskGate(project, key) : undefined;
+      return {
+        key, revision: task.revision, state: task.state, blockedBy: task.blockedBy, scope,
+        conflicts: conflicts.slice(0, limit), hasMoreConflicts: conflicts.length > limit,
+        ...(policy.revision && { scopeAllowed }),
+        ...(gate && { review: !gate.revision ? "pending" as const
+          : gate.stale || gate.taskRevision !== task.revision || gate.policyRevision !== policy.revision ? "stale" as const
+          : gate.approve ? "approved" as const : "rejected" as const }),
+        canClaim: scopeAllowed && role === "editor" && claimable(task, member) && !conflicts.length,
+      };
+    }));
+  }
+
   taskWrite(token: string, input: TeamTaskWriteInput): TeamTaskResult {
     let lease: string | undefined;
     const event = this.appendFile(token, "tasks", (author, fileId) => {
       const query = parse(teamInputs.taskWrite, input);
       if (this.repos.role(query.project, author) !== "editor") throw new TeamError("forbidden");
+      this.checkGate(query);
       const change = writeTask(this.repos, query, author, fileId);
       if (typeof change === "string") throw new TeamError(change);
       lease = change.lease;

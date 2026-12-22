@@ -6,6 +6,8 @@
   const roles = { reader: "只读", editor: "可编辑" };
   const inviteState = { pending: "待领取", redeemed: "已领取", revoked: "已撤销", expired: "已过期", conflict: "身份冲突" };
   const actions = {
+    "knowledge.import": "审核入库", "knowledge.retire": "停用知识", "policy.update": "修改项目规范",
+    "spec.propose": "提交规范", "spec.approve": "通过规范", "spec.reject": "驳回规范", "gate.review": "核验任务",
     "admin.rotate": "签发管理员令牌", "admin.revoke": "吊销管理员令牌", "project.add": "新建项目",
     "member.add": "创建成员", "member.rotate": "换发成员令牌", "member.revoke": "吊销成员令牌",
     grant: "设置权限", ungrant: "移除权限", "invite.create": "邀请成员", "invite.revoke": "撤销邀请",
@@ -23,7 +25,7 @@
   const firstPage = { project: "", tab: "overview", actor: "", history: [], offset: 0 };
   let page = firstPage;
   let data;
-  let integrations;
+  let integrations, library;
   let token = "";
   let inviteUrl = "";
   let request;
@@ -51,7 +53,7 @@
 
   function signOut(message = "") {
     request?.abort();
-    request = data = integrations = pending = undefined;
+    request = data = library = integrations = pending = undefined;
     token = inviteUrl = "";
     page = firstPage;
     closeEditor();
@@ -90,6 +92,15 @@
         if (!response.ok || result.code) throw new Error(integrationError(result.code, body.action));
         return result;
       }
+      if (path === "library" && !response.ok) {
+        const error = await response.json();
+        if (request !== controller) return;
+        if (error.code === "scope_required") throw new Error(body.action === "policy"
+          ? "仍有任务未声明范围。请先让持有人释放或交接，再启用严格范围。" : "任务范围不符合当前项目规范。");
+        throw new Error(response.status === 409
+          ? "记录已变动，请刷新后重新核对版本。" : response.status === 403 ? "提案人已失去编辑权限，请驳回后重新提交。"
+          : "请检查仓库别名、必填项、敏感字段和批次大小。");
+      }
       if (response.status === 409) throw new Error("项目、成员或邀请状态冲突。请刷新后核对，已有成员请直接授权。");
       if (response.status === 400) throw new Error("无法处理这些参数。请核对项目、成员、权限或筛选条件。");
       if (!response.ok) throw new TypeError();
@@ -98,7 +109,7 @@
     } catch (error) {
       if (request !== controller) return;
       if (error.constructor === Error) throw error;
-      const writing = path === "action" || (path === "integrations" && !["list", "catalog"].includes(body.action));
+      const writing = (path === "library" && !["list", "compare"].includes(body.action)) || path === "action" || (path === "integrations" && !["list", "catalog"].includes(body.action));
       throw new Error(writing
         ? "未确认操作结果。请取消并刷新，核对状态后再决定是否重试。"
         : "暂时无法连接管理服务。请检查网络和服务器后重试。");
@@ -121,6 +132,12 @@
       if (!result) return;
       const config = settings[next.tab] ? await post("integrations", { action: "list" }) : undefined;
       if (settings[next.tab] && !config) return;
+      const shared = next.project && ["library", "govern"].includes(next.tab);
+      const details = shared ? await post("library", { action: "list", project: next.project,
+        query: next.search || undefined, kind: next.kind || undefined, offset: next.bookOffset || 0,
+        taskOffset: next.offset || 0, proposalOffset: next.proposalOffset || 0 }) : undefined;
+      if (shared && !details) return;
+      library = details;
       const changed = page.project !== next.project || page.tab !== next.tab;
       data = result;
       integrations = config;
@@ -160,6 +177,7 @@
       if (page.tab === tab.id) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
+    $("library").hidden = $("govern").hidden = !current;
     $("tabs").hidden = $("invite").hidden = !!integrations;
     $("add-integration").hidden = !integrations || page.tab === "storage";
     $("title").textContent = settings[page.tab] || current?.name || "全部项目";
@@ -182,7 +200,9 @@
     $("project-select").value = integrations ? "@settings" : page.project;
     for (const tab of $("tabs").children) tab.setAttribute("aria-pressed", String(page.tab === tab.id));
     $("content").replaceChildren();
-    if (integrations) renderSettings();
+    if (page.tab === "library") renderLibrary();
+    else if (page.tab === "govern") renderGovernance();
+    else if (integrations) renderSettings();
     else if (page.tab === "audit") renderAudit();
     else if (page.tab === "members") renderMembers();
     else renderOverview(current);
@@ -272,6 +292,11 @@
       const info = node("div");
       info.append(node("h3", task.title), node("small", task.key + " · v" + task.revision));
       if (task.blockedBy.length) info.append(node("p", "等待 " + task.blockedBy.join("、"), "blocked"));
+      if (task.scope) info.append(node("p", task.scope.join("、"), "muted"));
+      if (task.expiresAt) {
+        const soon = Date.parse(task.expiresAt) - Date.parse(data.asOf) <= 300000;
+        info.append(node("p", (soon ? "即将到期 " : "租约到期 ") + date(task.expiresAt), soon ? "blocked" : "muted"));
+      }
       if (task.progress) {
         const detail = node("details");
         detail.append(node("summary", "查看进度"), node("p", task.progress));
@@ -347,6 +372,244 @@
     more.disabled = next == null;
     nav.append(previous, node("span", "第 " + (index + 1) + " 页"), more);
     $("content").append(nav);
+  }
+
+  const categories = { stack: "技术栈", rule: "规则", archive: "历史档案", api: "接口", table: "数据表", impact: "影响分析" };
+
+  async function libraryAction(command, success) {
+    if (!token || request) return;
+    const origin = page;
+    $("message").textContent = "正在核对…";
+    $("workspace").inert = $("refresh").disabled = true;
+    try {
+      const body = { project: page.project, ...command };
+      if (new TextEncoder().encode(JSON.stringify(body)).length > 256 * 1024) throw new Error("这批内容超过 256 KiB，请减少条目。");
+      const result = await post("library", body);
+      if (!result || origin !== page) return;
+      $("message").textContent = "";
+      if (typeof success === "function") success(result);
+      else await load({ ...page, bookOffset: 0, proposalOffset: 0 }, success);
+    } catch (e) {
+      $("message").textContent = e.message;
+      $("message").scrollIntoView({ block: "nearest" });
+    } finally {
+      $("workspace").inert = $("refresh").disabled = false;
+    }
+  }
+
+  function check(label, checked = false) {
+    const wrap = node("label", undefined, "tick");
+    const input = node("input");
+    input.type = "checkbox";
+    input.checked = checked;
+    wrap.append(input, label);
+    return wrap;
+  }
+
+  function shelf(item) {
+    const entry = node("div", undefined, "leaf");
+    entry.append(node("small", categories[item.kind] + "  /  " + item.repo + "  /  " + item.source),
+      node("h3", item.title), node("p", item.summary));
+    return entry;
+  }
+
+  function scanPreview() {
+    const box = node("details", undefined, "review-panel");
+    const file = node("input");
+    file.type = "file";
+    file.accept = ".json,application/json";
+    file.setAttribute("aria-label", "选择本地扫描预览");
+    const area = node("div");
+    box.append(node("summary", "导入本地扫描结果"), node("p", "在本机运行以下命令，按需增加 --query 缩小范围。文件先在浏览器内预览，仅勾选项会发送至当前服务器。"),
+      node("code", "twig team scan backend=./server frontend=./web --json > preview.json"), file, area);
+    file.onchange = async () => {
+      area.replaceChildren();
+      const selected = file.files[0];
+      if (!selected) return;
+      try {
+        if (selected.size > 16 * 1024 * 1024) throw new Error();
+        const report = JSON.parse(await selected.text());
+        if (file.files[0] !== selected || !area.isConnected) return;
+        if (report.version !== 1 || report.preview !== true || !Array.isArray(report.items) ||
+          !report.items.every(x => x && Object.hasOwn(categories, x.kind) &&
+            ["repo","title","summary","source"].every(k => typeof x[k] === "string"))) throw new Error();
+        const entries = report.items.map(({ kind, repo, title, summary, source }) => ({ kind, repo, title, summary, source }));
+        if (!entries.length) return area.append(node("p", "这次扫描没有匹配条目。"));
+        const selectedItems = new Set();
+        const filter = node("input");
+        filter.type = "search";
+        filter.placeholder = "过滤本地预览";
+        filter.setAttribute("aria-label", filter.placeholder);
+        const list = node("div", undefined, "preview-list");
+        const comparison = node("div");
+        const count = node("p", "", "muted");
+        const compare = button("发送选中项并核对版本", () => {
+          const items = [...selectedItems];
+          libraryAction({ action: "compare", items }, rows => {
+            comparison.replaceChildren(node("h3", "即将共享到 " + page.project));
+            const updates = items.map((item, i) => {
+              const { prior, expectedRevision } = rows[i];
+              const row = shelf(item);
+              row.append(node("strong", prior?.active ? "替换第 " + expectedRevision + " 版" : prior ? "重新启用" : "新增"));
+              if (prior?.active) row.append(node("p", "原文  " + prior.summary, "muted"));
+              comparison.append(row);
+              return { ...item, expectedRevision };
+            });
+            comparison.append(button("确认共享 " + items.length + " 条", () =>
+              libraryAction({ action: "import", confirmed: true, items: updates }, "已将选中条目写入团队知识库。"), "primary"));
+            comparison.scrollIntoView({ block: "nearest" });
+          });
+        }, "secondary");
+        function sync() {
+          comparison.replaceChildren();
+          count.textContent = "共 " + entries.length + " 条，已选 " + selectedItems.size + " 条。每批最多 50 条，请排除凭据和个人信息。";
+          compare.disabled = !selectedItems.size || selectedItems.size > 50;
+        }
+        filter.oninput = () => {
+          list.replaceChildren();
+          const q = filter.value.toLowerCase().trim();
+          const matches = entries.filter(item => Object.values(item).join(" ").toLowerCase().includes(q));
+          for (const item of matches.slice(0, 100)) {
+            const row = shelf(item);
+            const mark = check("选取", selectedItems.has(item));
+            mark.onchange = e => { if (e.target.checked) selectedItems.add(item); else selectedItems.delete(item); sync(); };
+            row.append(mark);
+            list.append(row);
+          }
+          if (matches.length > 100) list.append(node("p", "仅展示前 100 个匹配项，请继续筛选。"));
+          if (!matches.length) list.append(node("p", "没有匹配条目。"));
+        };
+        sync();
+        filter.oninput();
+        area.append(filter, list, count, compare, comparison);
+      } catch { area.textContent = "请选择有效的 twig team scan JSON 文件，大小不超过 16 MiB。"; }
+    };
+    return box;
+  }
+
+  function renderLibrary() {
+    const content = $("content");
+    const form = node("form", undefined, "book-search");
+    const search = node("input");
+    search.type = "search";
+    search.value = page.search || "";
+    search.placeholder = "查接口、表名、来源或规则";
+    search.setAttribute("aria-label", search.placeholder);
+    const kind = node("select");
+    kind.setAttribute("aria-label", "知识类型");
+    kind.append(new Option("全部类型", ""));
+    for (const [value, title] of Object.entries(categories)) kind.append(new Option(title, value));
+    kind.value = page.kind || "";
+    form.append(search, kind, node("button", "搜索", "primary"));
+    form.onsubmit = e => { e.preventDefault(); load({ ...page, search: search.value.trim(), kind: kind.value, bookOffset: 0 }); };
+    content.append(scanPreview(), node("h2", "已审核的知识"), form);
+    if (!library.items.length) empty("没有匹配的知识。可更换关键词，或从上方导入扫描预览。");
+    for (const item of library.items) {
+      const row = shelf(item);
+      row.append(node("small", "第 " + item.revision + " 版 · " + date(item.createdAt)),
+        button("停用", () => {
+          if (confirm("停用「" + item.title + "」？成员将无法在当前知识库检索到它，历史仍保留。"))
+            libraryAction({ action: "retire", key: item.key, expectedRevision: item.revision }, "已停用该条目。");
+        }, "quiet danger"));
+      content.append(row);
+    }
+    const n = page.bookOffset || 0;
+    pager("books", n / 10, library.nextOffset, forward => load({ ...page, bookOffset: n + (forward ? 10 : -10) }));
+  }
+
+  function renderGovernance() {
+    const content = $("content");
+    const p = library.policy;
+    const panel = node("details", undefined, "review-panel");
+    panel.open = !p.revision;
+    panel.append(node("summary", "项目规范 · " + (p.requireScope ? "须声明范围" : "范围可选") + " · " +
+      (p.requireReview ? "须审核" : "自由提交")));
+    const base = node("textarea");
+    base.rows = 4;
+    base.value = p.standard;
+    base.placeholder = "所有仓库共同遵循的开发步骤与验收标准";
+    base.setAttribute("aria-label", "项目基线");
+    const repos = node("div");
+    function addRepo(name = "", standard = "") {
+      const row = node("div", undefined, "repo-rule");
+      const alias = node("input");
+      alias.value = name;
+      alias.placeholder = "仓库别名";
+      alias.setAttribute("aria-label", "仓库别名");
+      const extra = node("textarea");
+      extra.placeholder = "补充规范（可选）";
+      extra.setAttribute("aria-label", extra.placeholder);
+      extra.value = standard;
+      row.append(alias, extra, button("移除", () => row.remove(), "quiet danger"));
+      repos.append(row);
+    }
+    for (const name of p.repositories) addRepo(name, p.overrides.find(x => x.repo === name)?.standard);
+    const scope = check("领取任务必须声明文件范围（至少登记一个仓库）", p.requireScope);
+    const review = check("发布规范和完成任务前须由管理员审核", p.requireReview);
+    panel.append(node("p", "项目基线对所有仓库生效。补充规范只能增加要求。变更策略将使旧的任务验收失效。"),
+      base, repos, button("添加仓库", () => addRepo(), "secondary"), scope, review,
+      button("保存项目规范", () => {
+        const entries = Array.from(repos.children, row => ({ repo: row.querySelector("input").value.trim(),
+          standard: row.querySelector("textarea").value.trim() }));
+        const names = entries.map(x => x.repo);
+        if (names.some(name => !/^[a-z0-9_-]{1,64}$/.test(name)) || new Set(names).size !== names.length ||
+          (scope.firstChild.checked && !names.length)) {
+          $("message").textContent = "请填写唯一仓库别名，只使用小写字母、数字、下划线和短横线。强制声明时需至少一个仓库。";
+          return;
+        }
+        libraryAction({ action: "policy", expectedRevision: p.revision, standard: base.value.trim(),
+          repositories: names, overrides: entries.filter(x => x.standard), requireScope: scope.firstChild.checked,
+          requireReview: review.firstChild.checked }, "已保存规范，成员接续任务时可读取。");
+      }, "primary"));
+    content.append(panel, node("h2", "待审核的规范"));
+    if (!library.proposals.length) empty("暂无待审提案。编辑可用 team_propose 提交规范。");
+    for (const proposal of library.proposals) {
+      const { draft, prior, key, revision } = proposal;
+      const row = node("div", undefined, "leaf");
+      const stale = (prior?.revision ?? 0) !== draft.expectedRevision;
+      const review = approve => libraryAction({ action: "review", key, policyRevision: p.revision, expectedRevision: revision, approve },
+        approve ? "已发布规范。" : "已驳回提案。");
+      const ok = button("批准发布", () => review(true), "secondary");
+      ok.disabled = stale;
+      row.append(node("small", proposal.author + " · " + date(proposal.createdAt)), node("h3", draft.key),
+        node("p", "原文  " + (prior?.content ?? "尚未发布"), "muted"), node("p", "提案  " + draft.content));
+      if (stale) row.append(node("p", "原文已更新，请驳回后重新提交。", "blocked"));
+      row.append(ok, button("驳回", () => review(false), "quiet danger"));
+      content.append(row);
+    }
+    const n = page.proposalOffset || 0;
+    pager("drafts", n / 10, library.nextProposalOffset, forward => load({ ...page, proposalOffset: n + (forward ? 10 : -10) }));
+    content.append(node("h2", "任务验收"), node("p", "请核对测试记录再放行。提交进度、续租、重新领取或规范变更后需再次验收。", "muted"));
+    if (!library.tasks.length) empty("该项目暂无任务。");
+    for (const task of library.tasks) {
+      const row = node("div", undefined, "leaf");
+      row.append(node("small", status[task.state] + " · " + (task.owner || task.to || task.author) + " · " + task.key),
+        node("h3", task.title), node("p", task.progress || "尚未提交进度"));
+      if (task.blockedBy.length) row.append(node("p", "等待 " + task.blockedBy.join("、"), "blocked"));
+      if (task.gate) {
+        const g = task.gate;
+        const current = !g.stale && g.taskRevision === task.revision && g.policyRevision === p.revision;
+        row.append(node("p", task.scope?.join("、") || "未声明范围", "muted"),
+          node("small", "租约到期 " + date(task.expiresAt)));
+        if (g.revision) row.append(node("p", (current ? g.approve ? "已通过" : "已退回" : "验收已过期") + " · " + g.evidence));
+        const evidence = node("input");
+        evidence.placeholder = "核验依据或退回原因";
+        evidence.setAttribute("aria-label", task.title + " 的核验依据");
+        const decide = approve => {
+          if (!evidence.value.trim()) return evidence.focus();
+          libraryAction({ action: "gate", key: task.key, expectedRevision: g.revision, approve,
+            taskRevision: task.revision, policyRevision: p.revision, specStamp: library.specStamp, evidence: evidence.value.trim() }, "已记录本次核验。");
+        };
+        const ok = button("通过验收", () => decide(true), "secondary");
+        ok.disabled = !task.progressRevision || !task.scopeAllowed;
+        if (task.progress && !task.progressRevision) row.append(node("p", "以上为历史进度，请当前负责人提交新的进度。", "blocked"));
+        if (!task.scopeAllowed) row.append(node("p", "范围不符合当前规范，请释放后重新领取。", "blocked"));
+        row.append(evidence, ok, button("退回", () => decide(false), "quiet danger"));
+      }
+      content.append(row);
+    }
+    pager("checks", page.offset / 20, library.nextTaskOffset, forward =>
+      load({ ...page, offset: page.offset + (forward ? 20 : -20) }));
   }
 
   function renderAudit() {

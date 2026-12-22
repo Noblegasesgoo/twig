@@ -163,4 +163,4 @@ CREATE TABLE team_integrations (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 -- Only mark the schema usable after all tables and indexes exist.
-INSERT INTO team_meta(id,schema_version) VALUES (1,1);
+INSERT INTO team_meta(id,schema_version) VALUES (1,2);

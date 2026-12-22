@@ -64,13 +64,13 @@ function checkIntegrations(repo: TeamRepositories) {
   expect(repo.read(() => repo.integration(id))).toBeUndefined();
 }
 
-it("SQLite v6 已有库补扩展表，保留旧版本号和业务数据", () => {
+it("SQLite v6 已有库补扩展表并升级到 v7，保留业务数据", () => {
   const file = join(dir, "team.db");
   const repo = new TeamRepositories(file);
   repo.write(() => repo.addProject("existing", "旧项目"));
   repo.close();
   const legacy = new Database(file);
-  legacy.exec("DROP TABLE team_integrations");
+  legacy.exec("DROP TABLE team_integrations; PRAGMA user_version=6");
   legacy.close();
   const reopened = new TeamRepositories(file);
   try {
@@ -79,7 +79,7 @@ it("SQLite v6 已有库补扩展表，保留旧版本号和业务数据", () => 
     checkIntegrations(reopened);
   } finally { reopened.close(); }
   const check = new Database(file, { readonly: true });
-  try { expect(check.pragma("user_version", { simple: true })).toBe(6); }
+  try { expect(check.pragma("user_version", { simple: true })).toBe(7); }
   finally { check.close(); }
 });
 
@@ -192,5 +192,93 @@ for (const kind of ["mysql", "postgresql"] as const) {
         } finally { service.adminRevoke(); }
       } finally { service.close(); }
     } finally { repo.close(); }
+  }, 30000);
+}
+
+// 同一套用例在 SQLite 上始终运行。外部引擎必须和上面的集成测试一样显式指定一次性库。
+for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
+  const raw = kind === "sqlite" ? undefined : process.env[kind === "mysql" ? "TWIG_TEST_MYSQL_URL" : "TWIG_TEST_POSTGRESQL_URL"];
+  const skip = kind !== "sqlite" && (!raw || process.env.TWIG_TEST_DISPOSABLE !== "1");
+  it.skipIf(skip)(`${kind} 跨连接范围冲突、知识导入与退役、规范提案及版本化完成审核`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    expect(teamDatabaseConfig()?.kind ?? "sqlite").toBe(kind);
+    const service = new TeamService(dir);
+    const peer = new TeamService(dir);
+    const project = randomUUID(), member = randomUUID();
+    const error = (code: string) => expect.objectContaining({ name: "TeamError", code });
+    try {
+      service.addProject(project, "合成场景");
+      const token = service.addMember(member);
+      service.grant(project, member, "editor");
+      const admin = service.adminRotate();
+      const manage = (input: Record<string, unknown>) => service.adminLibrary(admin, { project, ...input });
+      const policy = { action: "policy", requireScope: true, requireReview: true,
+        repositories: ["app"], standard: "先测试", overrides: [{ repo: "app", standard: "检查页面" }] };
+      const legacy = { project, key: "legacy" };
+      service.taskWrite(token, { ...legacy, action: "create", expectedRevision: 0, title: "旧任务" });
+      const active = peer.taskWrite(token, { ...legacy, action: "claim", expectedRevision: 1, session: "old" });
+      expect(() => manage({ ...policy, expectedRevision: 0 })).toThrow(error("scope_required"));
+      expect(peer.knowledge(token, { project }).policy.revision).toBe(0);
+      expect(existsSync(join(dir, "records"))).toBe(false);
+      peer.taskWrite(token, { ...legacy, action: "release", expectedRevision: 2, lease: active.lease });
+      manage({ ...policy, expectedRevision: 0 });
+      const item = { kind: "api", repo: "app", source: "docs/cart.md", title: "购物车", summary: 'ListItems 🌱 GET "École"' };
+      expect(manage({ action: "compare", items: [item] })).toMatchObject([{ expectedRevision: 0 }]);
+      manage({ action: "import", confirmed: true, items: [{ ...item, expectedRevision: 0 }] });
+      const page = peer.knowledge(token, { project, kind: item.kind, repo: item.repo, query: "listitems" });
+      expect(page.items).toMatchObject([{ ...item, revision: 1 }]);
+      expect(peer.knowledge(token, { project, query: 'get "école"' }).items).toEqual(page.items);
+      expect(peer.knowledge(token, { project, query: "summary" }).items).toEqual([]);
+      expect(page.policy).toMatchObject({ requireScope: true, requireReview: true, revision: 1 });
+      const spec = { project, key: "流程", content: "先验收再完成", expectedRevision: 0 };
+      expect(() => peer.publish(token, { ...spec, kind: "spec" })).toThrow(error("review_required"));
+      const proposal = peer.propose(token, spec);
+      expect(service.context(token, { project }).items).toEqual([]);
+      expect(manage({ action: "list" })).toMatchObject({ proposals: [proposal] });
+      manage({ action: "review", policyRevision: 1, key: proposal.key, expectedRevision: proposal.revision, approve: true });
+      expect(peer.context(token, { project }).items).toMatchObject([{ kind: "spec", content: spec.content, author: member }]);
+
+      const task = { project, key: "购物车" };
+      const create = { ...task, action: "create", expectedRevision: 0, title: "联调" } as const;
+      service.taskWrite(token, create);
+      service.taskWrite(token, { ...create, key: "other" });
+      const claim = { ...task, action: "claim", session: "client", expectedRevision: 1 } as const;
+      expect(peer.taskCheck(token, task).canClaim).toBe(false);
+      expect(() => peer.taskWrite(token, claim)).toThrow(error("scope_required"));
+      const scope = ["app/购物车/src"];
+      const { lease } = service.taskWrite(token, { ...claim, scope });
+      const other = { ...claim, key: "other", scope: ["app/购物车/SRC/view.ts"] };
+      expect(peer.taskCheck(token, { project, key: other.key, scope: other.scope }).conflicts)
+        .toMatchObject([{ key: task.key, owner: member, path: scope[0] }]);
+      expect(() => peer.taskWrite(token, other)).toThrow(error("conflict"));
+      const progress = peer.taskWrite(token, { ...task, action: "progress", lease, expectedRevision: 2, progress: "已测" });
+      const complete = { ...task, action: "complete", lease, expectedRevision: progress.revision } as const;
+      expect(() => service.taskWrite(token, complete)).toThrow(error("review_required"));
+      const { specStamp } = manage({ action: "list" }) as { specStamp: string };
+      expect(specStamp).toHaveLength(64);
+      const gate = { action: "gate", key: task.key, specStamp, approve: true, evidence: "验收通过", taskRevision: progress.revision };
+      manage({ ...gate, policyRevision: 1, expectedRevision: 0 });
+      manage({ ...policy, standard: "新版要求", expectedRevision: 1 });
+      expect(() => peer.taskWrite(token, complete)).toThrow(error("review_required"));
+      manage({ ...gate, policyRevision: 2, expectedRevision: 1 });
+      expect(peer.taskWrite(token, complete).state).toBe("done");
+      expect(service.taskWrite(token, other).scope).toEqual(other.scope);
+      manage({ action: "retire", key: page.items[0].key, expectedRevision: 1 });
+      expect(peer.knowledge(token, { project }).items).toEqual([]);
+      expect(peer.knowledge(token, { project, query: "listitems" }).items).toEqual([]);
+
+      const archives = (folder: string) => readdirSync(join(dir, folder)).map(file =>
+        JSON.parse(readFileSync(join(dir, folder, file), "utf8")));
+      expect(archives("records").map(r => r.kind).sort()).toEqual([
+        "gate", "gate", "knowledge", "knowledge", "policy", "policy", "proposal", "proposal", "spec",
+      ]);
+      expect(archives("tasks").sort((a, b) => a.cursor - b.cursor)).toEqual(peer.taskEvents(token, { project }).items);
+      expect(existsSync(join(dir, "team.db"))).toBe(kind === "sqlite");
+      service.revoke(member);
+      service.adminRevoke();
+    } finally {
+      peer.close();
+      service.close();
+    }
   }, 30000);
 }

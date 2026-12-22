@@ -1,3 +1,6 @@
+import { registerTeamScan } from "./teamScanCli.js";
+import { registerTeamWatch } from "./teamWatchCli.js";
+import { registerTeamGit } from "./teamGitCli.js";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
@@ -8,6 +11,10 @@ export function registerTeamCommands(program: Command): void {
   const team = program.command("team")
     .description("管理独立的团队数据库与远程 MCP 服务")
     .option("--data-dir <dir>", "团队数据目录（TWIG_TEAM_HOME，默认 ~/.twig-team）");
+
+  registerTeamScan(team);
+  registerTeamGit(team);
+  registerTeamWatch(team);
 
   async function withTeam(action: (service: TeamService) => void | Promise<void>) {
     const dir: string = team.opts().dataDir ?? process.env.TWIG_TEAM_HOME ?? join(homedir(), ".twig-team");
@@ -21,8 +28,13 @@ export function registerTeamCommands(program: Command): void {
     }
   }
 
-  team.command("db").description("配置独立 MySQL 或 PostgreSQL 团队库")
-    .command("init").description("仅在 TWIG_TEAM_DATABASE_URL 或其 _FILE 指向的专用空库建表")
+  const db = team.command("db").description("配置独立 MySQL 或 PostgreSQL 团队库");
+  db.command("upgrade").description("停服备份后，将已配置的外部团队库从 v1 升至 v2，禁止旧服务接入")
+    .action(async () => {
+      const { initializeTeamDatabase } = await import("./storage/repositories.js");
+      console.log(`已核对 ${initializeTeamDatabase(true)} 团队库 v2`);
+    });
+  db.command("init").description("仅在 TWIG_TEAM_DATABASE_URL 或其 _FILE 指向的专用空库建表")
     .action(async () => {
       const { initializeTeamDatabase } = await import("./storage/repositories.js");
       console.log(`已初始化 ${initializeTeamDatabase()} 团队数据库`);
