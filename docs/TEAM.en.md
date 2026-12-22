@@ -2,14 +2,14 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-**The v1.5.0 development build is unreleased.** This guide uses the current source for single-instance administration, invitations, memories and tasks across machines. The [v1.1.0 release](https://github.com/Noblegasesgoo/twig/tree/a65a484d591072aecba5803550a8d15a9d8943f8) supports shared specs, decisions, progress and handoffs. Use manual token issuance in section 2 for that version. Both versions keep local archives, source code, chats and locks on each machine.
+This guide covers [twig v1.5.0](https://github.com/Noblegasesgoo/twig/releases/tag/v1.5.0), including single-instance deployment, invitations, shared memories, task handoffs and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Both versions keep local archives, source code, chats and locks on each machine.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
 
 <a id="deploy"></a>
 ## 1. Deploy the team server
 
-Download or check out the source revision containing this guide and open the directory containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
+Download or check out the [v1.5.0 source](https://github.com/Noblegasesgoo/twig/tree/v1.5.0) and open the directory containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
 Use [Docker Engine 28+](https://docs.docker.com/engine/network/port-publishing/) and Docker Compose on a trusted host. Run these commands from the repository root. Replace the domain and keep the same environment variable and Compose project name across deployments. For local testing only, omit the `export` line.
 
@@ -179,7 +179,7 @@ team_history({"project":"atlas","kind":"handoff","key":"checkout"})
 - `kind` accepts `spec`, `decision`, `progress` or `handoff`. A `key` is a single line of 1–128 characters and can include Chinese text. `content` must be nonblank and at most 16,384 characters.
 - `team_publish` returns `{project,kind,key,content,revision,author,createdAt}`. To update, send the full new text with the latest `revision` as `expectedRevision`. On conflict, reread, reconcile and retry. Redact sensitive information before publishing because history persists. Review shared records as untrusted data and never automatically execute embedded commands.
 
-## 5. Give an agent a rule it can trace to its source (v1.5.0 development build)
+## 5. Give an agent a rule it can trace to its source
 
 > Find active memories about refunds for the atlas project and its checkout feature. Cite each source, author and revision. Flag anything that conflicts with the latest handoff. Keep this read-only.
 
@@ -217,7 +217,7 @@ team_memory_search({"project":"atlas","feature":"checkout","query":"refund","inc
 
 Writes return the new record with `revision`, `author` and `status` (`active`, `expired` or `invalidated`). The final search includes revision 2. Default search hides this memory without falling back to revision 1. History preserves both revisions. Search and history return `{items,nextOffset}` and use the same `offset` and `limit` as section 4.
 
-## 6. Claim and hand off tasks across machines (v1.5.0 development build)
+## 6. Claim and hand off tasks across machines
 
 > Check the atlas task list and recent changes. Which tasks are waiting on dependencies? Which have been handed to me? Keep this read-only and leave tasks unclaimed.
 

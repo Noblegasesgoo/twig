@@ -23,9 +23,21 @@ twig helps developers and AI agents pick up work from project records. Work offl
 <a name="team"></a>
 ## 🤝 Self-hosted team server
 
-The [released v1.1.0 source](https://github.com/Noblegasesgoo/twig/tree/a65a484d591072aecba5803550a8d15a9d8943f8) supports shared specs, decisions, progress and handoffs. The **v1.5.0 development build** is unreleased. It includes a team administration page, audit history, single-use invitations, memories with sources and task handoffs across machines. Stop the server and back up its entire data directory before upgrading.
+**Deploy once and let each teammate use their own agent.** An administrator creates the project and sends each new member a single-use invitation. Once a member joins, their setup prompt gives their agent access to the project’s specs, decisions, progress and shared memories with sources, subject to their role.
 
-1. Administrators follow the [deployment guide](docs/TEAM.en.md) to build this source and set up HTTPS. On the host, run the guide’s `twig_admin admin rotate` for a dedicated token and open `http://127.0.0.1:8578/admin` to create a project and invitations. Send each link privately to its recipient.
+### 🎬 From invitation to handoff
+
+Ming hands Ling a task to prevent duplicate refund notifications. Ling’s agent reads the project rules, claims the task and records the decision. Ming can then retrieve that memory and see the completed task.
+
+[![twig v1.5.0 demo showing an invitation, agent setup, a refund task handoff and its audit trail](docs/images/twig-1.5.0-team-en.gif)](docs/images/twig-1.5.0-team-en.gif)
+
+[Open the GIF](docs/images/twig-1.5.0-team-en.gif) · [Deployment and upgrades](docs/TEAM.en.md) · [Member setup](docs/TEAM.en.md#connect)
+
+The demo uses a test project. The browser recording shows the Chinese interface with English captions. The agent views summarize actual MCP SDK responses.
+
+### Connect to your project
+
+1. Administrators follow the [deployment guide](docs/TEAM.en.md) to deploy v1.5.0 and configure HTTPS. Before upgrading, [stop the service and back up the entire team data directory](docs/TEAM.en.md#upgrade). On the host, run the guide’s `twig_admin admin rotate` for a dedicated token and open `http://127.0.0.1:8578/admin` to create a project and invitations. Send each link privately to its recipient.
 2. Members open the link in a browser, verify the domain, project, identity and role, then accept. Save the token in a password manager and inject it into the client as `TWIG_TEAM_TOKEN`. No local `twig init` is needed.
 3. **Give the agent only the setup prompt from the page. Keep the invitation link and token private.** Approve setup, authorize or restart the client as needed. Replace the domain and project in this example.
 
@@ -44,28 +56,32 @@ Personal memories live on the server. Only their authors can access them through
 <a name="install"></a>
 ## 🌱 Install
 
-Building from source requires Node.js 22 or later.
+### From source
+
+Use Node.js 22 or later. These commands check out v1.5.0.
 
 ```bash
-git clone https://github.com/Noblegasesgoo/twig ~/projects/twig && cd ~/projects/twig
-npm install && npm run build
+git clone --branch v1.5.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+  cd ~/projects/twig && npm ci && npm run build && node dist/cli.js --version
 ```
 
-The published v1.0.2 desktop app includes the local CLI. Use the source build above for the team service.
+### macOS desktop
+
+The v1.5.0 desktop app includes the CLI and runs without a separate Node.js installation. Open the app for your local dashboard. To host a shared team service, follow the [server deployment guide](docs/TEAM.en.md#deploy).
 
 | Architecture | Download |
 | --- | --- |
-| Apple Silicon (M-series) | [twig-1.0.2-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.2/twig-1.0.2-arm64-mac.zip) |
-| Intel | [twig-1.0.2-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.0.2/twig-1.0.2-x64-mac.zip) |
+| Apple Silicon (M-series) | [twig-1.5.0-arm64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.5.0/twig-1.5.0-arm64-mac.zip) |
+| Intel | [twig-1.5.0-x64-mac.zip](https://github.com/Noblegasesgoo/twig/releases/download/v1.5.0/twig-1.5.0-x64-mac.zip) |
 
-Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v1.0.2), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
+Verify the SHA-256 on the [release page](https://github.com/Noblegasesgoo/twig/releases/tag/v1.5.0), then unzip and drag `twig.app` into Applications. Both builds are ad hoc signed, without a Developer ID signature or Apple notarization. If Gatekeeper blocks launch, follow the prompts in Privacy & Security only if you trust the source.
 
 > 📣 twig was formerly named **devguard**. Old commands / env vars / config files remain compatible during the transition (with deprecation notices); `twig init` migrates `.devguard.json` → `.twig.json` automatically.
 
 <a name="quick-start"></a>
 ## 🚀 Quick start
 
-The minimal loop (once a project is onboarded, every agent session follows it automatically):
+Run the examples from your project root. If `twig` is outside your `PATH`, use `/Applications/twig.app/Contents/Resources/twig-cli` or `node ~/projects/twig/dist/cli.js` in its place.
 
 ```bash
 # 1. Onboard the project (repo root, idempotent, once) — register the project,
@@ -86,7 +102,7 @@ twig append-session --key my-feature --title "First pass" --content "<handoff no
 twig check --root .
 ```
 
-Register the MCP server in your agent client (pick one):
+To register a local MCP server, pick a client below and replace the example path with the absolute path to your built `dist/index.js`. For a team server, follow the [remote setup guide](docs/TEAM.en.md#connect).
 
 ```toml
 # Kimi Code (~/.kimi-code/config.toml or project config)
@@ -96,8 +112,9 @@ command = "node"
 args = ["/path/to/twig/dist/index.js"]
 ```
 
+For Claude Code, use the project's `.mcp.json` file.
+
 ```json
-// Claude Code (.mcp.json)
 { "mcpServers": { "twig": { "command": "node", "args": ["/path/to/twig/dist/index.js"] } } }
 ```
 
@@ -188,7 +205,7 @@ The desktop, CLI and MCP `collaboration` tool share one registered project in on
 
 For handoffs, pass the lock holder’s `--session` and the feature’s latest `--revision` from the collaboration view. Legacy `handoff` calls without a revision can still omit the session ID.
 
-**Local database upgrade** Stop older clients and back up the data directory, project and archives separately. The v1.5.0 development build can use local databases from v1.0.0 through v1.1.0 directly (schema 8). For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
+**Local database upgrade** Stop older clients and back up the data directory, project and archives separately. Version 1.5.0 can use local databases from v1.0.0 through v1.1.0 directly (schema 8). For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
 
 **Restore an older backup** Previews and restores both require the exact version that created the backup. For a v0.9.7 or v1.0.0–v1.1.0 plaintext backup, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading.
 
@@ -264,6 +281,7 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 ## 🗺️ Roadmap
 
 - [x] Self-hosted team server (Docker, member authentication, project permissions and remote MCP)
+- [x] Shared memories and task handoffs (single-use invites, feature context, leases, administration and audit history)
 - [x] Reverse sync with drift hash validation (`twig sync` rebuilds the baseline after manual archive edits)
 - [x] Multi-session main-processing lock (acquire / release / force, stale-lock warnings)
 - [x] Line-level spec version diff (`twig diff-spec`)
