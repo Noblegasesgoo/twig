@@ -1,4 +1,4 @@
-# twig 🌿 — 本地开发约束框架：让 Agent 在树枝上发芽生长
+# twig 🌿 — 本地开发工作流与自托管团队协作
 
 [English README](README.en.md) · 中文文档（当前）
 
@@ -10,15 +10,24 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Noblegasesgoo/twig?style=flat-square" alt="license MIT"></a>
 </div>
 
-twig（树枝）是一个**本地开发约束框架**：项目是一根树枝，Agent 们在上面发芽、长出枝叶。它把「档案驱动、确认门禁、证据验收」的开发工作流，以 **CLI + MCP Server + Web 看板 + 桌面应用**四种形态接入任意本地开发 Agent（Kimi Code、Claude Code 等）——新需求按确认的源分支自动拉临时分支，有依赖自动排队，交接前强制自检，commit 永远由开发者本人执行。
+twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人可以离线维护规范、跟踪任务依赖并检查交接质量。团队可以在自己的服务器上按项目共享规范、决策、进度和交接。
 
-**数据全在本地。** 所有状态只存开发者本机的 SQLite 单文件（`~/.twig/twig.db`），不依赖任何外部服务；服务挂了 Agent 直接读仓库档案，恢复后补登记——twig 是增强，不是硬依赖。
+**默认在本机运行。** 本地状态存放在 `~/.twig/twig.db`，不需要连接服务器。CLI、stdio MCP、Web 看板和桌面应用共用本地工作流。
 
-**档案留在仓库（默认）。** 每个功能的过程档案（六件套 Markdown）随 Git 走，仓库文件是唯一共享记忆；新 Agent、新机器、新 Session 接力时不再依赖聊天上下文。项目也可以选择把档案交给 twig 集中托管（`twig init --archive-location twig`，存 `~/.twig/archives/`、不进仓库），两种形态同一套目录结构与命令。
+**档案默认随 Git 共享。** 每个功能有六份 Markdown 档案。也可以用 `twig init --archive-location twig` 将档案保存在本机的 `~/.twig/archives/`。两种模式都不会自动上传到团队服务器。
 
 **提交权归开发者。** twig 与 Agent 全程只执行 `git add`，绝不 commit / push / 合并——提交描述由开发者本人编写，这是设计约束而非临时约定。
 
-**[安装](#install)** · **[快速上手](#quick-start)** · **[架构](#how-it-works)** · **[安全](#security)** · **[文档](#documentation)** · **[开发](#development)** · **[路线图](#roadmap)**
+**[团队接入](#team) · [安装](#install)** · **[快速上手](#quick-start)** · **[架构](#how-it-works)** · **[安全](#security)** · **[文档](#documentation)** · **[开发](#development)** · **[路线图](#roadmap)**
+
+<a name="team"></a>
+## 🤝 自托管团队服务（v1.1.0 源码版）
+
+管理员按[团队部署指南](docs/TEAM.md)运行 `docker compose up -d --build --wait`，配置 HTTPS，创建项目，发放个人令牌并分配只读或编辑权限。成员在支持远程 MCP 的客户端配置 `/mcp` 和凭据后，可以用下面这句话开始工作。
+
+> 接入 twig 的 atlas 项目，读取当前规范、最新进度和交接，列出我下一步能做什么。先只读，不改文件。
+
+Agent 通过 `team_projects` 查看授权，通过 `team_context` 和 `team_history` 读取记录。编辑者可以用 `team_publish` 提交经确认的内容，版本冲突时先重读。服务端有独立数据目录，不共享本机任务锁、Git 工作区或聊天记录。
 
 <a name="install"></a>
 ## 🌱 安装
@@ -30,7 +39,7 @@ git clone https://github.com/Noblegasesgoo/twig ~/projects/twig && cd ~/projects
 npm install && npm run build
 ```
 
-桌面端（非开发者 / 不想装 Node，CLI 内置于 `.app`）：
+桌面端下载为已发布的 v1.0.2，内置本地 CLI。运行团队服务请使用上方的源码版。
 
 | 架构 | 下载 |
 | --- | --- |
@@ -82,7 +91,7 @@ args = ["/path/to/twig/dist/index.js"]
 <a name="how-it-works"></a>
 ## 🌳 架构
 
-- **四个入口，同一套服务**：CLI（默认 `serve` 即 stdio MCP Server）、MCP Server（Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
+- **本地模式的四个入口**：CLI（默认 `serve` 即 stdio MCP Server）、MCP Server（Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
 - **SQLite 单文件存储**：项目登记、功能/会话/决策索引、规范版本、同步基线、锁、自检历史全部在 `~/.twig/twig.db`（WAL）；项目路径映射在各仓库的 `.twig.json`（随 Git 走）。
 - **档案六件套写入穿透**：功能契约、当前进度、需求与方案、决策记录、会话记录、验收清单——任何写操作同时落 SQLite 与 Markdown 文件（追加写，不改历史），文件是权威，库做版本化、索引与校验；文件载体默认在仓库内（随 Git 走），也可选 twig 托管集中存放于 `~/.twig/archives/`（`.twig.json` 的 `archiveLocation` 或 `twig init --archive-location twig`，切换时自动复制档案，只更新未修改的旧副本，双方改动冲突时保留两份并提示人工合并）。
 - **模板先行**：规范与六件套措辞统一来自 `templates/`，规范升级走 `twig upgrade-spec --all` 批量物化，不手工改生成产物。
@@ -96,7 +105,7 @@ args = ["/path/to/twig/dist/index.js"]
 <a name="security"></a>
 ## 🔒 安全
 
-- **数据不出本机**：所有状态只存本地 SQLite；看板默认只监听 `127.0.0.1`，不对外暴露。
+- **区分个人与团队数据。** 本地看板默认仅监听 `127.0.0.1`。团队服务使用独立的 `twig team serve`，跨机器接入需通过 HTTPS。令牌请放在客户端的凭据配置中，避免写进提示词或仓库。
 - **写路由同源校验**：看板所有 POST/PUT 统一校验 Origin/Referer 必须指向本服务自身（回环主机 + 端口一致），恶意来源 403；无 Origin 的 curl 等非浏览器客户端放行。
 - **输入白名单**：功能 key 只允许中英文、数字、连字符与下划线（拒绝路径分隔符、点号与空白）；档案文件 API 仅放行档案目录内 `.md`，防路径穿越。
 - **提交权边界**：twig 与 Agent 只执行 `git add`，commit / push / 合并永远由开发者本人执行。
@@ -106,6 +115,7 @@ args = ["/path/to/twig/dist/index.js"]
 
 | 目标 | 入口 |
 | --- | --- |
+| 自托管团队服务与成员接入 | [部署、授权与双客户端交接](docs/TEAM.md) |
 | 开工新功能（分支规则 / 依赖排队 / 交接自检） | [快速上手](#quick-start) + [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) |
 | 多项目批量升级规范 | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
 | 质量证据（质量命令执行入库，进自检与看板趋势） | `twig run-quality` / MCP `run_quality` |
@@ -163,9 +173,9 @@ twig lock acquire --key api --session B
 
 交接时建议同时传入持锁会话的 `--session` 和协作视图中该功能最新的 `--revision`。未传 `revision` 的旧式 `handoff` 仍可省略会话 ID。
 
-**旧版升级**　停用旧进程，分别备份本地数据目录、项目与档案。v1.0.2 可直接沿用 v1.0.0 和 v1.0.1 的数据库（库 8）。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
+**旧版升级**　停用旧进程，分别备份本地数据目录、项目与档案。v1.1.0 可直接沿用 v1.0.0 至 v1.0.2 的本地数据库（库 8）。v0.9.5（库 6）和 v0.9.6/7（库 7）可先只读查看协作与接续，库 6 没有交接基线。核对路径后在原项目执行 `twig init`，首次写入升级到库 8。勿让旧进程继续写入。
 
-**恢复旧版备份**　预演和恢复都必须使用创建备份的确切版本。对于 v0.9.7、v1.0.0 或 v1.0.1 的明文包，请设置独立的 `TWIG_HOME`，用对应版本将备份恢复到空项目目录，再停用旧版并升级到 v1.0.2。恢复前不要运行 `twig init`，恢复不会覆盖已有文件。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
+**恢复旧版备份**　预演和恢复都必须使用创建备份的确切版本。对于 v0.9.7 或 v1.0.0 至 v1.0.2 的明文包，请设置独立的 `TWIG_HOME`，用对应版本将备份恢复到空项目目录，再停用旧版并升级到 v1.1.0。恢复前不要运行 `twig init`，恢复不会覆盖已有文件。详见[接入与升级说明](docs/AGENT-ONBOARDING.md)。
 
 ### v0.9.7 · 单项目迁移与决策追溯
 
@@ -231,13 +241,14 @@ npm run build        # tsc 产出 dist/
 npm run dev -- status   # tsx 直跑 CLI
 ```
 
+构建后执行 `node scripts/verify-team.mjs`，用临时数据验证跨进程交接、重启与撤权。若本机的 8578 端口空闲且 Docker 可用，执行 `node scripts/verify-team.mjs --docker`，验证容器重建后仍能读取记录。该脚本会单独创建测试卷并在结束时清理。
+
 分层纪律：`mcp/` 与 `web/` 只做协议，业务在 `services/`，SQL 集中在 `storage/repositories.ts`，跨层只传 `domain/types.ts` 纯类型——详见 [AGENTS.md](AGENTS.md)。
 
 <a name="roadmap"></a>
 ## 🗺️ 路线图
 
-已完成：
-
+- [x] 自托管团队服务（Docker、成员认证、项目权限、远程 MCP）
 - [x] 反向同步与漂移哈希校验（人工改档案后 `twig sync` 重建基线）
 - [x] 多 Session 并发主处理锁（acquire / release / force，僵尸锁超阈值告警）
 - [x] 规范版本行级 diff（`twig diff-spec`）

@@ -327,3 +327,49 @@ export function assertSessionId(session: string) {
     throw new Error("请填写有效会话 ID，不能含首尾空格或控制字符");
   }
 }
+
+/** 团队服务独立部署。只共享显式发布的记录，不携带本机路径和会话。 */
+export type TeamKind = "spec" | "decision" | "progress" | "handoff";
+export type TeamRole = "reader" | "editor";
+export interface TeamProject {
+  project: string;
+  name: string;
+}
+
+export interface TeamAccess {
+  projects: TeamProject[];
+  members: { member: string; active: boolean }[];
+  grants: { project: string; member: string; role: TeamRole }[];
+}
+
+export interface TeamContextInput {
+  project: string;
+  kind?: TeamKind;
+  key?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface TeamHistoryInput extends TeamContextInput {
+  kind: TeamKind;
+  key: string;
+}
+
+export interface TeamPublishInput {
+  project: string;
+  kind: TeamKind;
+  key: string;
+  content: string;
+  expectedRevision: number;
+}
+
+export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
+  revision: number;
+  author: string;
+  createdAt: string;
+}
+
+export interface TeamPage {
+  items: TeamRecord[];
+  nextOffset: number | null;
+}

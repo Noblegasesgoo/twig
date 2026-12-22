@@ -1,0 +1,6 @@
+# Send only compiler inputs, never a local archive, database, or credentials.
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/**/*.ts

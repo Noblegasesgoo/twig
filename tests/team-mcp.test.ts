@@ -1,0 +1,211 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { request, type OutgoingHttpHeaders } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { TeamService } from "../src/services/teamService.js";
+import { startTeamServer } from "../src/mcp/teamServer.js";
+
+let dir: string;
+let service: TeamService;
+let server: Awaited<ReturnType<typeof startTeamServer>>;
+let base: string;
+let alice: string;
+let bob: string;
+const clients: Client[] = [];
+const record = { project: "demo", kind: "progress", key: "注册流程" };
+const update = { ...record, content: "已完成表单", expectedRevision: 0 };
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "twig-team-mcp-"));
+  service = new TeamService(dir);
+  alice = service.addMember("alice");
+  bob = service.addMember("bob");
+  service.addProject("demo", "示例");
+  service.addProject("private", "私有");
+  service.grant("demo", "alice", "editor");
+  service.grant("private", "alice", "editor");
+  service.grant("demo", "bob", "reader");
+  server = await startTeamServer(service, { port: 0, publicUrl: "https://twig.example.com" });
+  base = "http://127.0.0.1:" + server.port;
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(clients.splice(0).map(client => client.close()));
+  await server?.close();
+  service?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function connect(token: string) {
+  const client = new Client({ name: "twig-team-test", version: "1" });
+  clients.push(client);
+  const transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
+    requestInit: { headers: { Authorization: "Bearer " + token } },
+  });
+  await client.connect(transport);
+  expect(transport.sessionId).toBeUndefined();
+  return client;
+}
+
+async function call(client: Client, name: string, args: Record<string, unknown> = {}, error = false) {
+  const response = await client.callTool({ name, arguments: args });
+  expect(!!response.isError).toBe(error);
+  expect(response.content).toEqual([{ type: "text", text: expect.any(String) }]);
+  return JSON.parse((response.content as { text: string }[])[0].text);
+}
+
+describe("团队 MCP 双客户端", () => {
+  it("仅公开团队工具，进度与交接由授权成员显式发布，读者可接续查看历史", async () => {
+    const [writer, reader] = await Promise.all([connect(alice), connect(bob)]);
+    const { tools } = await reader.listTools();
+    expect(tools.map(t => t.name)).toEqual(["team_projects", "team_context", "team_history", "team_publish"]);
+    expect(tools.every(t => t.inputSchema.additionalProperties === false)).toBe(true);
+    expect(tools.map(t => t.annotations?.readOnlyHint)).toEqual([true, true, true, false]);
+    await expect(reader.callTool({ name: "get_spec", arguments: { root: dir } })).rejects.toThrow();
+    expect(await call(reader, "team_projects")).toEqual([{ project: "demo", name: "示例", role: "reader" }]);
+    expect(await call(reader, "team_context", { project: "private" }, true)).toMatchObject({ code: "forbidden" });
+    expect(await call(reader, "team_publish", update, true)).toMatchObject({ code: "forbidden" });
+    expect(await call(reader, "team_context", record)).toEqual({ items: [], nextOffset: null });
+
+    const first = await call(writer, "team_publish", update);
+    expect(first).toMatchObject({ ...record, content: update.content, revision: 1, author: "alice" });
+    const files = readdirSync(join(dir, "records"));
+    expect(files).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(dir, "records", files[0]), "utf8"))).toEqual(first);
+    expect(await call(reader, "team_context", record)).toMatchObject({ items: [first] });
+    const handoff = await call(writer, "team_publish", { ...update, kind: "handoff", content: "下一步联调" });
+    expect(await call(reader, "team_context", { project: "demo", kind: "handoff" })).toMatchObject({ items: [handoff] });
+
+    service.grant("demo", "bob", "editor");
+    const second = await call(reader, "team_publish", { ...update, content: "联调通过", expectedRevision: first.revision });
+    expect(second).toMatchObject({ revision: 2, author: "bob" });
+    expect(await call(writer, "team_publish", update, true)).toMatchObject({ code: "conflict" });
+    expect(await call(writer, "team_context", record)).toEqual({ items: [second], nextOffset: null });
+    expect(await call(writer, "team_history", { ...record, limit: 1 })).toEqual({ items: [second], nextOffset: 1 });
+    expect(await call(writer, "team_history", { ...record, offset: 1 })).toEqual({ items: [first], nextOffset: null });
+  });
+
+  it("并行请求隔离身份和权限，已连接客户端立即受撤权、轮换和吊销约束", async () => {
+    const [a, b] = await Promise.all([connect(alice), connect(bob)]);
+    service.grant("demo", "bob", "editor");
+    const writes = await Promise.all([a, b].map((client, i) => call(client, "team_publish", { ...update, key: String(i) })));
+    expect(writes.map(w => w.author)).toEqual(["alice", "bob"]);
+    const results = await Promise.all([a, b].map(client => client.callTool({ name: "team_publish", arguments: update })));
+    expect(results.filter(r => r.isError)).toHaveLength(1);
+    expect((await call(a, "team_history", record)).items).toHaveLength(1);
+
+    // 与管理 CLI 一样，独立连接修改权限，服务端无需重启。
+    const admin = new TeamService(dir);
+    try {
+      admin.ungrant("demo", "bob");
+    } finally {
+      admin.close();
+    }
+    expect(await call(b, "team_projects")).toEqual([]);
+    expect(await call(b, "team_history", record, true)).toMatchObject({ code: "forbidden" });
+    const replacement = service.rotate("bob");
+    await expect(b.listTools()).rejects.toThrow(/401|unauthorized/i);
+    const rotated = await connect(replacement);
+    service.revoke("bob");
+    await expect(rotated.listTools()).rejects.toThrow(/401|unauthorized/i);
+    expect(await call(a, "team_projects")).toHaveLength(2);
+  });
+
+  it("拒绝伪造身份、本地路径和越界参数，不回显内部异常", async () => {
+    const client = await connect(alice);
+    for (const invalid of [
+      { author: "bob" }, { token: bob }, { root: dir }, { project: "../demo" }, { kind: "unknown" },
+      { key: "多\n行" }, { content: " " }, { content: "x".repeat(16385) }, { expectedRevision: -1 },
+    ]) {
+      expect(await call(client, "team_publish", { ...update, ...invalid }, true)).toMatchObject({ code: "invalid" });
+    }
+    expect(await call(client, "team_projects", { member: "alice" }, true)).toMatchObject({ code: "invalid" });
+    expect(await call(client, "team_context", { project: "demo", limit: 21 }, true)).toMatchObject({ code: "invalid" });
+    expect((await call(client, "team_context", { project: "demo" })).items).toEqual([]);
+    vi.spyOn(service, "projects").mockImplementationOnce(() => { throw new Error(dir + alice); });
+    const error = await call(client, "team_projects", {}, true);
+    expect(error).toMatchObject({ code: "internal" });
+    expect(JSON.stringify(error)).not.toContain(alice);
+    expect(JSON.stringify(error)).not.toContain(dir);
+  });
+});
+
+const ping = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "ping" });
+
+function post(headers: OutgoingHttpHeaders = {}, body = ping) {
+  return new Promise<number | undefined>((resolve, reject) => {
+    const req = request(base + "/mcp", {
+      method: "POST",
+      headers: {
+        Accept: "application/json, text/event-stream", "Content-Type": "application/json",
+        Authorization: "Bearer " + alice, ...headers,
+      },
+    }, res => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+describe("团队 Streamable HTTP", () => {
+  it("仅匿名开放健康探测，MCP 每次都验证 Bearer，不开启 SSE 或会话", async () => {
+    expect(server.host).toBe("127.0.0.1");
+    expect(await (await fetch(base + "/healthz")).json()).toEqual({ ok: true });
+    const missing = await fetch(base + "/mcp", { method: "POST" });
+    expect(missing.status).toBe(401);
+    expect(missing.headers.get("www-authenticate")).toMatch(/^Bearer/);
+    expect(await post({ Authorization: "Bearer wrong" })).toBe(401);
+    expect(await post({ Authorization: ["Bearer " + alice, "Bearer " + bob] })).toBe(401);
+    const auth = { Authorization: "Bearer " + bob };
+    expect((await fetch(base + "/mcp", { headers: auth })).status).toBe(405);
+    expect((await fetch(base + "/mcp", { method: "DELETE", headers: auth })).status).toBe(405);
+    expect(await post({ "MCP-Protocol-Version": LATEST_PROTOCOL_VERSION })).toBe(200);
+    expect(await post({ "MCP-Protocol-Version": "unknown" })).toBe(400);
+    expect(await post({}, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).toBe(202);
+  });
+
+  it("默认只允许回环，重复关闭监听不会关闭调用者管理的存储", async () => {
+    await server.close();
+    server = await startTeamServer(service, { port: 0 });
+    base = "http://127.0.0.1:" + server.port;
+    expect(await post({ Host: "twig.example.com" })).toBe(403);
+    expect(await post()).toBe(200);
+    await Promise.all([server.close(), server.close()]);
+    expect(service.authenticate(alice)).toBe("alice");
+  });
+
+  it("严格配对 Host 和 Origin，仅接受环回与显式配置的反向代理源", async () => {
+    const Host = "twig.example.com";
+    const Origin = "https://" + Host;
+    expect(await post({ Origin: base })).toBe(200);
+    expect(await post({ Origin, Host })).toBe(200);
+    expect(await post({ Host: "evil.example", "X-Forwarded-Host": Host })).toBe(403);
+    expect(await post({ Host: Host + ":8080" })).toBe(403);
+    expect(await post({ Host, Origin: base })).toBe(403);
+    expect(await post({ Origin })).toBe(403);
+    expect(await post({ Host, Origin: "http://" + Host })).toBe(403);
+    expect(await post({ Origin: "null" })).toBe(403);
+    expect((await fetch(base + "/healthz", { headers: { Origin: "https://evil.example" } })).status).toBe(403);
+    for (const publicUrl of ["http://twig.example.com", Origin + "/mcp", "https://user@twig.example.com"]) {
+      await expect(startTeamServer(service, { port: 0, publicUrl })).rejects.toThrow(/public-url/);
+    }
+  });
+
+  it("限制媒体类型、单条消息及分块请求总大小，异常请求不影响后续访问", async () => {
+    expect(await post({ Accept: "application/json" })).toBe(406);
+    expect(await post({ "Content-Type": "text/plain" })).toBe(415);
+    expect(await post({ "Content-Type": "application/json; charset=utf-8" })).toBe(200);
+    expect(await post({}, "{")).toBe(400);
+    expect(await post({}, "[" + ping + "]")).toBe(400);
+    expect(await post({}, "x".repeat(128 * 1024 + 1))).toBe(413);
+    expect(await post()).toBe(200);
+  });
+});
