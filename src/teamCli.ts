@@ -21,6 +21,13 @@ export function registerTeamCommands(program: Command): void {
     }
   }
 
+  team.command("db").description("配置独立 MySQL 或 PostgreSQL 团队库")
+    .command("init").description("仅在 TWIG_TEAM_DATABASE_URL 或其 _FILE 指向的专用空库建表")
+    .action(async () => {
+      const { initializeTeamDatabase } = await import("./storage/repositories.js");
+      console.log(`已初始化 ${initializeTeamDatabase()} 团队数据库`);
+    });
+
   team.command("project").description("管理团队项目")
     .command("add <project>").description("添加项目，使用固定项目 ID 跨机器协作")
     .option("--name <name>", "项目显示名称，默认为项目 ID")

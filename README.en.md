@@ -20,6 +20,8 @@ twig helps developers and AI agents pick up work from project records. Work offl
 
 **[Team setup](#team) · [Install](#install) · [Linux server](#linux)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
 
+**Choose a version.** Use stable v1.6.0 below for production deployments and macOS downloads. To try v1.7.0 in development, build a separate checkout and follow the [team database, business data and platform secrets guide](docs/DATA-SOURCES.en.md).
+
 <a name="team"></a>
 ## 🤝 Self-hosted team server
 
@@ -165,7 +167,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 ## 🌳 How it works
 
 - **Four local entry points**: CLI (the default `serve` is the stdio MCP server), MCP Server (register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
-- **Local SQLite storage** in `~/.twig/twig.db` holds the project registry, indexes, spec versions, sync baselines, locks and self-check history. Each repository configures paths and archive location in `.twig.json`. The team service uses a separate `team.db`.
+- **Local SQLite storage** in `~/.twig/twig.db` holds the project registry, indexes, spec versions, sync baselines, locks and self-check history. Each repository configures paths and archive location in `.twig.json`. The stable team server uses a separate `team.db`.
 - **Each feature has six files** covering its contract, current progress, requirements and design, decision log, session log and acceptance checklist. Session and decision entries are appended to Markdown and recorded in SQLite. Progress and checklists can be updated. Files are authoritative. Keep them in Git or run `twig init --archive-location twig` to store them under `~/.twig/archives/` on this machine. If both copies have changed when switching locations, twig preserves both for a manual merge.
 - **Templates first**: spec and archive wording comes from `templates/`; spec upgrades are materialized in batch via `twig upgrade-spec --all` — never hand-edit generated artifacts.
 
@@ -189,6 +191,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 | Goal | Entry point |
 | --- | --- |
 | Deploy a team server and connect members | [Deployment, access, invitations and onboarding](docs/TEAM.en.md) |
+| v1.7.0 in development | [MySQL and PostgreSQL, read-only previews and platform secrets](docs/DATA-SOURCES.en.md) |
 | Operate the team server | [Access and audit history](docs/TEAM.en.md#audit) · [Upgrades and recovery](docs/TEAM.en.md#upgrade) |
 | Start a new feature (branch rules / dependency queue / handoff self-check) | [Quick start](#quick-start) + [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) |
 | Batch-upgrade the spec across projects | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
@@ -318,7 +321,9 @@ npm run dev -- status   # run the CLI via tsx
 
 After building, run `node scripts/verify-team.mjs` to test administration, auditing, invitations, initial reads, personal task lists, project changes across pages, cross-process handoff, memory visibility, task leases, restart and revocation with temporary data. With Docker running and port 8578 free, run `node scripts/verify-team.mjs --docker` to check that the records survive container replacement. The script creates and removes its own test volume.
 
-Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives in `services/`, all SQL is centralized in `storage/repositories.ts`, and only pure types from `domain/types.ts` cross layers — see [AGENTS.md](AGENTS.md).
+For v1.7.0 development, see [live database tests](docs/DATA-SOURCES.en.md#tests). Use dedicated, disposable databases that start empty. Tests write data and rotate admin tokens.
+
+Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives in `services/`, data access lives in `storage/`, and shared types live in `domain/` — see [AGENTS.md](AGENTS.md).
 
 <a name="roadmap"></a>
 ## 🗺️ Roadmap
@@ -340,6 +345,11 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 | v1.6.0 | [My tasks and project changes](docs/TEAM.en.md#changes), with `myTasks` in `team_start` and cursor-based polling via `team_changes` |
 
 v1.2.0–v1.4.0 were development milestones for memories, tasks and invitation-based onboarding. They shipped together in v1.5.0.
+
+### In development · v1.7.0
+
+- Team storage defaults to SQLite. New instances can use a dedicated MySQL or PostgreSQL database.
+- Admins can store and rotate platform secrets and grant projects read access to selected business columns. Members can list grants with `team_sources` and sample data with `team_source_preview`. [Try it from source](docs/DATA-SOURCES.en.md#build)
 
 **Unscheduled ideas** include feature subscriptions and change alerts, plus team backup and recovery drills.
 

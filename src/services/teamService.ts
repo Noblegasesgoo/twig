@@ -9,9 +9,11 @@ import type {
   TeamTaskResult, TeamTaskWriteInput, TeamStart, TeamStartInput, TeamChanges, TeamChangesInput,
 } from "../domain/types.js";
 import { currentTask, validTaskCommand, writeTask } from "./teamTasks.js";
+import { teamDatabaseConfig } from "../storage/teamConnection.js";
 import { TeamRepositories } from "../storage/repositories.js";
 import { checkedPath } from "./dataPaths.js";
-import { TeamAdmin, TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
+import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
+import { TeamIntegrations } from "./teamIntegrations.js";
 
 export { TeamError };
 const kind = z.enum(["spec", "decision", "progress", "handoff"]);
@@ -84,7 +86,7 @@ function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): 
   return { ...event, status: invalidated ? "invalidated" : expired ? "expired" : "active" };
 }
 
-export class TeamService extends TeamAdmin {
+export class TeamService extends TeamIntegrations {
   protected readonly repos: TeamRepositories;
   protected readonly dir: string;
 
@@ -92,8 +94,10 @@ export class TeamService extends TeamAdmin {
     super();
     if (!dataDir?.trim()) throw new TeamError("invalid");
     this.dir = safe(() => checkedPath(dataDir));
+    const config = teamDatabaseConfig();
     this.repos = safe(() => {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      if (config) return new TeamRepositories(config);
       const file = checkedPath(join(this.dir, "team.db"));
       const st = lstatSync(file, { throwIfNoEntry: false });
       if (st && (!st.isFile() || st.nlink !== 1)) throw new TeamError("internal");

@@ -6,3 +6,8 @@ coverage/
 .twig.json
 .devguard.json
 release/
+.env
+.env.*
+!.env.example
+.twig-secrets/
+*.key

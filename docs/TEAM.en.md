@@ -8,6 +8,8 @@ This guide covers the stable release of [twig v1.6.0](https://github.com/Noblega
 
 **Upgrading from v1.5.0?** The change index starts at upgrade time. Use `team_start` to read existing data before polling `team_changes`.
 
+**Testing v1.7.0 in development?** See [team storage, business data and platform secrets](DATA-SOURCES.en.md) for a separate build, SQL setup in an empty database, credential mounts and read-only grants. The v1.6.0 release below predates these features.
+
 <a id="deploy"></a>
 ## 1. Deploy the team server on Linux
 
@@ -351,6 +353,8 @@ The page reads via `POST /admin/data` and writes via `POST /admin/action`. Both 
 
 Auditing starts with v1.5.0 and covers successful administration and business writes. It does not reconstruct earlier history. Host commands appear as `@host` and web administration as `@admin`. Web administrators share one credential, so the audit cannot identify an individual administrator. Member actions, including invitation redemption, use the member ID. Audit entries exclude bodies, personal memory keys, invitation codes, leases, tokens and credential hashes.
 
+In the development build, 团队存储 shows the active backend, 业务库 manages project grants and 平台密钥 manages instance credentials. Both project roles can read granted columns. See [admin actions and audit scope](DATA-SOURCES.en.md#admin).
+
 <a id="upgrade"></a>
 ## 8. Backups, upgrades and recovery
 
@@ -362,3 +366,5 @@ Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/sto
    - The project change index starts with new writes. Existing tools still retrieve older records and task events. Keep older versions away from the upgraded database.
 3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
 4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. On v1.6.0, also discard pre-restore project change cursors and [rebuild the baseline](#changes).
+
+**v1.7.0 development build.** With an external team database, [back up the database and team directory together and protect the master key separately](DATA-SOURCES.en.md#recovery).

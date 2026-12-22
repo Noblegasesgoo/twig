@@ -11,9 +11,23 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const container = process.argv.includes("--docker");
+// An inherited deployment URL must never turn a local smoke test into an admin
+// operation on a real team. SQL runs require a dedicated, empty test database.
+const sqlIndex = process.argv.indexOf("--sql");
+const backend = sqlIndex < 0 ? undefined : process.argv[sqlIndex + 1];
+const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+  !name.startsWith("TWIG_TEAM_") && !name.startsWith("TWIG_TEST_")));
+if (sqlIndex >= 0) {
+  if (container || !["mysql", "postgresql"].includes(backend)) throw new Error("Use --sql mysql or --sql postgresql without --docker");
+  const variable = backend === "mysql" ? "TWIG_TEST_MYSQL_URL" : "TWIG_TEST_POSTGRESQL_URL";
+  const value = process.env[variable];
+  const protocol = backend === "mysql" ? /^mysql:\/\// : /^postgres(ql)?:\/\//;
+  if (!value || !protocol.test(value)) throw new Error("Set " + variable + " to a dedicated empty test database");
+  clean.TWIG_TEAM_DATABASE_URL = value;
+}
 const dir = mkdtempSync(join(tmpdir(), "twig-team-"));
 const env = {
-  ...process.env, TWIG_HOME: join(dir, "personal"), TWIG_TEAM_HOME: join(dir, "team"),
+  ...clean, TWIG_HOME: join(dir, "personal"), TWIG_TEAM_HOME: join(dir, "team"),
   TWIG_TEAM_HOST: "127.0.0.1", TWIG_TEAM_PORT: "0", TWIG_TEAM_PUBLIC_URL: "",
 };
 const project = "twig-test-" + randomUUID();
@@ -78,6 +92,7 @@ async function invoke(client, name, args) {
 }
 
 try {
+  if (backend) admin("db", "init");
   await start();
   admin("project", "add", "atlas", "--name", "Atlas");
   const alice = admin("member", "add", "alice");
@@ -239,7 +254,7 @@ try {
   await assert.rejects(reader.listTools(), /401|unauthorized/i);
   await reader.close();
   assert.ok(!existsSync(env.TWIG_HOME));
-  console.log("Team records, memory, tasks, changes, onboarding, console, audit and live revocation passed:", container ? "Compose" : "CLI");
+  console.log("Team records, memory, tasks, changes, onboarding, console, audit and live revocation passed:", container ? "Compose" : backend ?? "CLI");
 } finally {
   try { await stop(); }
   finally { rmSync(dir, { recursive: true, force: true }); }

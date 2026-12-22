@@ -1,3 +1,6 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { TeamConnection, teamDatabaseConfig, type Parameter, type TeamSqlConfig } from "./teamConnection.js";
 import Database from "better-sqlite3";
 import type { ProjectRecords, ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
 import type {
@@ -478,19 +481,173 @@ function mapFeature(row: Record<string, unknown>): Feature {
   };
 }
 
-/** 仅供独立 team.db 使用，绝不进入本地库的迁移或项目导出。 */
-export class TeamRepositories {
-  private readonly db: Database.Database;
+const teamTables = [
+  "team_meta", "team_projects", "team_members", "team_grants", "team_records", "team_memories",
+  "team_task_events", "team_tasks", "team_task_dependencies", "team_invitations", "team_invitation_events",
+  "team_admin", "team_audit", "team_changes", "team_integrations",
+];
 
-  constructor(file: string) {
-    this.db = new Database(file);
+class SqlTeamDatabase {
+  private connection?: TeamConnection;
+  private deadline = Infinity;
+  private closed = false;
+
+  constructor(readonly config: TeamSqlConfig, initialize = false) {
+    this.open(initialize);
+  }
+
+  private execute(sql: string, values: Parameter[] = []) {
+    if (!this.connection) {
+      if (this.deadline !== Infinity) throw new Error("团队数据库事务已中断");
+      this.open(false);
+    }
     try {
-      this.db.pragma("foreign_keys = ON");
+      return this.connection!.execute(sql, values, this.deadline - performance.now());
+    } catch (error) {
+      // Disconnect rolls back any outstanding transaction. Only a subsequent independent
+      // request may open a new session, which must pass all schema checks again.
+      this.disconnect();
+      throw error;
+    }
+  }
+
+  private open(initialize: boolean) {
+    if (this.closed) throw new Error("团队数据库已关闭");
+    this.connection = new TeamConnection(this.config);
+    const pg = this.config.kind === "postgresql";
+    try {
+      if (pg) {
+        this.execute("SET search_path TO public");
+      } else {
+        this.execute("SET SESSION innodb_lock_wait_timeout = 5");
+        this.execute("SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION'");
+      }
+      if (initialize) {
+        // pg_class also includes relations hidden from a limited role in information_schema.
+        const tables = this.execute(pg
+          ? `SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast')
+             AND c.relkind IN ('r','p','v','m','S','f') LIMIT 1`
+          : "SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() LIMIT 1");
+        if (tables.rows.length) throw new Error("仅允许在专用空库初始化团队表，目标库已有表或视图");
+        const schema = readFileSync(new URL(`../../scripts/sql/${this.config.kind}-schema.sql`, import.meta.url), "utf8");
+        // Only the bundled single-statement DDL files. No user SQL or multi-statement driver mode.
+        if (pg) this.execute("BEGIN");
+        for (const statement of schema.replace(/^--.*$/gm, "").split(";")) {
+          if (statement.trim()) this.execute(statement);
+        }
+        if (pg) this.execute("COMMIT");
+      }
+      const tables = this.execute(pg
+        ? "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'"
+        : "SELECT table_name AS table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND engine='InnoDB'");
+      if (teamTables.some(name => !tables.rows.some(row => row.table_name === name))) {
+        throw new Error("团队数据库表不完整，请先在专用空库执行 twig team db init");
+      }
+      this.checkVersion(false);
+    } catch (error) {
+      this.disconnect();
+      throw error;
+    }
+  }
+
+  close() {
+    this.closed = true;
+    this.disconnect();
+  }
+
+  private disconnect() {
+    this.connection?.close();
+    this.connection = undefined;
+  }
+
+  private checkVersion(lock: boolean) {
+    const sql = "SELECT schema_version FROM team_meta WHERE id=1" + (lock ? " FOR UPDATE" : "");
+    if (this.execute(sql).rows[0]?.schema_version !== 1) throw new Error("团队数据库版本不兼容");
+  }
+
+  transaction<T>(fn: () => T, write: boolean): T {
+    if (this.deadline !== Infinity) throw new Error("团队数据库不支持嵌套事务");
+    if (!this.connection) this.open(false);
+    this.deadline = performance.now() + 15000;
+    try {
+      // A shared metadata row serializes writers across processes, including revocations
+      // and per-project cursor allocation. The first application read follows this lock.
+      const mode = write ? "READ COMMITTED" : "REPEATABLE READ";
+      if (this.config.kind === "mysql") {
+        this.execute("SET TRANSACTION ISOLATION LEVEL " + mode);
+        this.execute(write ? "START TRANSACTION" : "START TRANSACTION READ ONLY");
+      } else {
+        this.execute("BEGIN ISOLATION LEVEL " + mode + (write ? "" : " READ ONLY"));
+      }
+      if (write) this.checkVersion(true);
+      const result = fn();
+      this.execute("COMMIT");
+      return result;
+    } catch (error) {
+      if (this.connection) this.execute("ROLLBACK");
+      throw error;
+    } finally {
+      this.deadline = Infinity;
+    }
+  }
+
+  prepare(template: string) {
+    const pg = this.config.kind === "postgresql";
+    // Only static repository templates reach this adapter. Preserve literals, quote
+    // reserved identifiers, and number every bind occurrence independently for pg.
+    const run = (...args: unknown[]) => {
+      const values: Parameter[] = [];
+      const sql = template.replace(/'[^']*'|@\w+|\?|\b(key|member|cursor|createdAt|expiresAt|recordCount|memberCount|memoryCount)\b/g, token => {
+        if (token.startsWith("'")) return token;
+        if (token !== "?" && !token.startsWith("@")) return pg ? `"${token}"` : "`" + token + "`";
+        const value = token === "?" ? args[values.length] : (args[0] as Record<string, unknown>)[token.slice(1)];
+        if (value !== null && typeof value !== "string" && typeof value !== "number") throw new Error("团队数据库参数无效");
+        values.push(value);
+        return pg ? "$" + values.length : "?";
+      });
+      return this.execute(sql, values);
+    };
+    let scalar = false;
+    const all = (...args: unknown[]) => {
+      const { rows } = run(...args);
+      return scalar ? rows.map(row => Object.values(row)[0]) : rows;
+    };
+    return { run, all, get: (...args: unknown[]) => all(...args)[0], pluck() { scalar = true; return this; } };
+  }
+}
+
+export function initializeTeamDatabase() {
+  const config = teamDatabaseConfig();
+  if (!config) throw new Error("请指定 TWIG_TEAM_DATABASE_URL 或 TWIG_TEAM_DATABASE_URL_FILE 指向专用空库");
+  const db = new SqlTeamDatabase(config, true);
+  db.close();
+  return config.kind;
+}
+
+/** 独立团队库，绝不进入本地项目的迁移或导出。 */
+export class TeamRepositories {
+  private readonly db: Database.Database | SqlTeamDatabase;
+
+  constructor(file: string | TeamSqlConfig) {
+    if (typeof file !== "string") {
+      this.db = new SqlTeamDatabase(file);
+      return;
+    }
+    const db = this.db = new Database(file);
+    try {
+      db.pragma("foreign_keys = ON");
       this.write(() => {
-        const version = this.db.pragma("user_version", { simple: true }) as number;
-        if (version === 6) return;
+        const version = db.pragma("user_version", { simple: true }) as number;
+        // 独立的扩展表不改变 v6 核心表，旧版仍可读写团队数据。
         if (version < 0 || version > 6) throw new Error("团队数据库版本不兼容");
-        if (version === 0) this.db.exec(`
+        db.exec(`
+          CREATE TABLE IF NOT EXISTS team_integrations (
+            id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision>0)
+          );
+        `);
+        if (version === 6) return;
+        if (version === 0) db.exec(`
           CREATE TABLE team_projects (project TEXT PRIMARY KEY, name TEXT NOT NULL);
           CREATE TABLE team_members (member TEXT PRIMARY KEY, token_hash TEXT UNIQUE);
           CREATE TABLE team_grants (
@@ -511,7 +668,7 @@ export class TeamRepositories {
         `);
         // v1 原有记录和权限原样保留。空字符串不是合法的功能或成员标识，
         // 用作共享键的一部分，避免 SQLite 允许多行 NULL 绕过唯一约束。
-        if (version < 2) this.db.exec(`
+        if (version < 2) db.exec(`
           CREATE TABLE team_memories (
             id INTEGER PRIMARY KEY, file_id TEXT NOT NULL UNIQUE,
             project TEXT NOT NULL REFERENCES team_projects(project),
@@ -528,7 +685,7 @@ export class TeamRepositories {
           CREATE INDEX team_memory_recent ON team_memories(project,id);
         `);
         // 事件快照只追加；当前投影单独保存租约摘要，历史和归档不接触凭据。
-        if (version < 3) this.db.exec(`
+        if (version < 3) db.exec(`
           CREATE TABLE team_task_events (
             project TEXT NOT NULL REFERENCES team_projects(project),
             cursor INTEGER NOT NULL, file_id TEXT NOT NULL UNIQUE,
@@ -551,7 +708,7 @@ export class TeamRepositories {
           );
           CREATE INDEX team_task_dependents ON team_task_dependencies(project,dependency,key);
         `);
-        if (version < 4) this.db.exec(`
+        if (version < 4) db.exec(`
           CREATE TABLE team_invitations (
             id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE,
             project TEXT NOT NULL REFERENCES team_projects(project),
@@ -567,7 +724,7 @@ export class TeamRepositories {
           CREATE UNIQUE INDEX team_invite_terminal ON team_invitation_events(invitation) WHERE action<>'create';
         `);
         // v5 从升级时开始留痕，不推断旧数据的操作者。
-        if (version < 5) this.db.exec(`
+        if (version < 5) db.exec(`
           CREATE TABLE team_admin (id INTEGER PRIMARY KEY CHECK(id=1), token_hash TEXT);
           CREATE TABLE team_audit (
             id INTEGER PRIMARY KEY, file_id TEXT NOT NULL UNIQUE,
@@ -581,7 +738,7 @@ export class TeamRepositories {
         `);
         // 旧库没有跨表写入顺序。仅为升级后的共享事件索引原行，随业务事务一起提交或回滚。
         // 内部 id 用于排序，客户端只能看到随机游标，无法推断其他项目的活动量。
-        this.db.exec(`
+        db.exec(`
           -- 本人任务按指派人和项目定位，再按事件倒序取页。
           DROP INDEX IF EXISTS team_tasks_assigned;
           CREATE INDEX team_tasks_assigned ON team_tasks(assignee,project,cursor);
@@ -619,19 +776,62 @@ export class TeamRepositories {
   }
 
   read<T>(fn: () => T): T {
-    return this.db.transaction(fn).deferred();
+    return this.db instanceof SqlTeamDatabase ? this.db.transaction(fn, false) : this.db.transaction(fn).deferred();
   }
 
   write<T>(fn: () => T): T {
-    return this.db.transaction(fn).immediate();
+    return this.db instanceof SqlTeamDatabase ? this.db.transaction(fn, true) : this.db.transaction(fn).immediate();
+  }
+
+  storageKind(): "sqlite" | "mysql" | "postgresql" {
+    return this.db instanceof SqlTeamDatabase ? this.db.config.kind : "sqlite";
+  }
+
+  integration(id: string): string | undefined {
+    return this.db.prepare("SELECT payload FROM team_integrations WHERE id=?").pluck().get(id) as string | undefined;
+  }
+
+  integrations(): string[] {
+    return this.db.prepare("SELECT payload FROM team_integrations ORDER BY id").pluck().all() as string[];
+  }
+
+  // The service holds the common write lock for the entire compare-and-swap operation.
+  putIntegration(id: string, payload: string, expectedRevision: number): boolean {
+    if (expectedRevision === 0) {
+      if (this.integration(id) !== undefined) return false;
+      this.db.prepare("INSERT INTO team_integrations(id,payload,revision) VALUES (?,?,1)").run(id, payload);
+      return true;
+    }
+    return this.db.prepare("UPDATE team_integrations SET payload=?,revision=revision+1 WHERE id=? AND revision=?")
+      .run(payload, id, expectedRevision).changes === 1;
+  }
+
+  private returningId() {
+    return this.storageKind() === "postgresql" ? " RETURNING id" : "";
+  }
+
+  // SQLite retains its v6 triggers for compatibility. The external databases append
+  // the same projection explicitly inside the writer's transaction.
+  private trackChange(project: string, column: "record_id" | "memory_id" | "task_cursor", id: number | bigint) {
+    if (this.storageKind() === "sqlite") return;
+    this.db.prepare(`INSERT INTO team_changes(project,cursor,${column}) VALUES (?,?,?)`)
+      .run(project, randomBytes(16).toString("hex"), Number(id));
+  }
+
+  private eventField(field: "state" | "to" | "owner" | "expiresAt") {
+    if (this.storageKind() === "postgresql") return `(e.event::json->>'${field}')`;
+    const json = `json_extract(e.event,'$.${field}')`;
+    return this.storageKind() === "mysql" ? `json_unquote(${json})` : json;
   }
 
   addProject(project: string, name: string) {
-    return this.db.prepare("INSERT OR IGNORE INTO team_projects(project,name) VALUES (?,?)").run(project, name).changes;
+    if (this.projectName(project) !== undefined) return 0;
+    return this.db.prepare("INSERT INTO team_projects(project,name) VALUES (?,?)").run(project, name).changes;
   }
 
   addMember(member: string, hash: string) {
-    return this.db.prepare("INSERT OR IGNORE INTO team_members(member,token_hash) VALUES (?,?)").run(member, hash).changes;
+    if (this.memberExists(member)) return 0;
+    return this.db.prepare("INSERT INTO team_members(member,token_hash) VALUES (?,?)").run(member, hash).changes;
   }
 
   setToken(member: string, hash: string | null) {
@@ -644,9 +844,11 @@ export class TeamRepositories {
   }
 
   grant(project: string, member: string, role: TeamRole) {
+    const upsert = this.storageKind() === "mysql" ? "ON DUPLICATE KEY UPDATE role=VALUES(role)"
+      : "ON CONFLICT(member,project) DO UPDATE SET role=excluded.role";
     return this.db.prepare(`INSERT INTO team_grants(project,member,role)
       SELECT project, member, ? FROM team_projects CROSS JOIN team_members WHERE project=? AND member=?
-      ON CONFLICT(member,project) DO UPDATE SET role=excluded.role`).run(role, project, member).changes;
+      ${upsert}`).run(role, project, member).changes;
   }
 
   ungrant(project: string, member: string) {
@@ -679,8 +881,9 @@ export class TeamRepositories {
   }
 
   append(record: TeamRecord, fileId: string) {
-    this.db.prepare(`INSERT INTO team_records(file_id,project,kind,key,revision,content,author,createdAt)
-      VALUES (@fileId,@project,@kind,@key,@revision,@content,@author,@createdAt)`).run({ ...record, fileId });
+    const row = this.db.prepare(`INSERT INTO team_records(file_id,project,kind,key,revision,content,author,createdAt)
+      VALUES (@fileId,@project,@kind,@key,@revision,@content,@author,@createdAt)${this.returningId()}`).run({ ...record, fileId });
+    this.trackChange(record.project, "record_id", row.lastInsertRowid);
   }
 
   records(input: TeamContextInput, latest: boolean, offset: number, limit: number) {
@@ -697,11 +900,12 @@ export class TeamRepositories {
   }
 
   appendMemory(event: TeamMemoryEvent, fileId: string) {
-    this.db.prepare(`INSERT INTO team_memories
+    const row = this.db.prepare(`INSERT INTO team_memories
       (file_id,project,scope,feature,key,revision,content,source,author,createdAt,expiresAt,reason,invalidated)
-      VALUES (@fileId,@project,@scope,@feature,@key,@revision,@content,@source,@author,@createdAt,@expiresAt,@reason,@invalidated)`)
+      VALUES (@fileId,@project,@scope,@feature,@key,@revision,@content,@source,@author,@createdAt,@expiresAt,@reason,@invalidated)${this.returningId()}`)
       .run({ ...event, fileId, feature: event.feature ?? "", expiresAt: event.expiresAt ?? null,
         reason: event.reason ?? null, invalidated: Number(event.invalidated) });
+    if (event.scope !== "personal") this.trackChange(event.project, "memory_id", row.lastInsertRowid);
   }
 
   memories(input: TeamMemorySearchInput | TeamMemoryHistoryInput, member: string, now: string,
@@ -721,8 +925,11 @@ export class TeamRepositories {
         WHERE n.project=m.project AND n.scope=m.scope AND n.feature=m.feature
         AND n.owner=m.owner AND n.key=m.key AND n.revision>m.revision)`);
       if (!input.includeInactive) filters.push("m.invalidated=0 AND (m.expiresAt IS NULL OR m.expiresAt>@now)");
-      if (input.query !== undefined) filters.push(`(instr(lower(m.key),lower(@query)) OR
-        instr(lower(m.content),lower(@query)) OR instr(lower(m.source),lower(@query)))`);
+      if (input.query !== undefined) {
+        const search = this.storageKind() === "postgresql" ? "strpos" : "instr";
+        const fields = ["m.key", "m.content", "m.source"];
+        filters.push("(" + fields.map(field => `${search}(lower(${field}),lower(@query))>0`).join(" OR ") + ")");
+      }
     }
     // 单条历史（含写入前的版本检查）走唯一索引，跨键检索按全局追加顺序分页。
     const order = history ? "m.revision" : "m.id";
@@ -806,28 +1013,32 @@ export class TeamRepositories {
     if (mine?.before !== undefined) filters.push("t.cursor<@before");
     // 先排除过期租约，防止它们占用页内名额。撤权时会同时清除 assignee。
     if (mine) filters.push("t.assignee=@member", `(
-      (json_extract(e.event,'$.state')='handoff' AND json_extract(e.event,'$.to')=@member) OR
-      (json_extract(e.event,'$.state')='active' AND json_extract(e.event,'$.owner')=@member
-        AND t.lease_hash IS NOT NULL AND json_extract(e.event,'$.expiresAt')>@now)
+      (${this.eventField("state")}='handoff' AND ${this.eventField("to")}=@member) OR
+      (${this.eventField("state")}='active' AND ${this.eventField("owner")}=@member
+        AND t.lease_hash IS NOT NULL AND ${this.eventField("expiresAt")}>@now)
     )`);
+    const aggregate = this.storageKind() === "postgresql" ? "json_agg(d.dependency)::text"
+      : this.storageKind() === "mysql" ? "CAST(JSON_ARRAYAGG(d.dependency) AS CHAR)" : "json_group_array(d.dependency)";
     const rows = this.db.prepare(`SELECT e.event, t.assignee IS NOT NULL AS assigned,
-      (SELECT json_group_array(d.dependency) FROM team_task_dependencies d
+      (SELECT ${aggregate} FROM team_task_dependencies d
        JOIN team_tasks p ON p.project=d.project AND p.key=d.dependency
        WHERE d.project=t.project AND d.key=t.key AND p.done=0) AS blockers
       FROM team_tasks t JOIN team_task_events e USING(project,cursor)
       WHERE ${filters.join(" AND ")}
       ORDER BY t.cursor DESC LIMIT @limit OFFSET @offset`)
-      .all({ project, key, offset, limit, ...mine }) as { event: string; assigned: number; blockers: string }[];
+      .all({ project, key, offset, limit, ...mine }) as { event: string; assigned: number; blockers: string | null }[];
     return rows.map(row => ({
-      event: JSON.parse(row.event), assigned: !!row.assigned, blockers: JSON.parse(row.blockers),
+      event: JSON.parse(row.event), assigned: !!row.assigned, blockers: JSON.parse(row.blockers ?? "[]"),
     }));
   }
 
   taskDependencies(project: string, keys: string[]): TeamTaskDependency[] {
+    if (!keys.length) return [];
+    const placeholders = keys.map(() => "?").join(",");
     const rows = this.db.prepare(`SELECT t.key,t.done,
       (SELECT COUNT(*) FROM team_task_dependencies d WHERE d.project=t.project AND d.dependency=t.key) AS dependents
-      FROM team_tasks t WHERE t.project=? AND t.key IN (SELECT value FROM json_each(?))`)
-      .all(project, JSON.stringify(keys)) as { key: string; done: number; dependents: number }[];
+      FROM team_tasks t WHERE t.project=? AND t.key IN (${placeholders})`)
+      .all(project, ...keys) as { key: string; done: number; dependents: number }[];
     return rows.map(row => ({ ...row, done: !!row.done }));
   }
 
@@ -855,13 +1066,18 @@ export class TeamRepositories {
     const { project, key, revision, cursor, owner, to, state, action, dependsOn } = event;
     this.db.prepare(`INSERT INTO team_task_events(project,key,revision,cursor,file_id,event) VALUES (?,?,?,?,?,?)`)
       .run(project, key, revision, cursor, fileId, JSON.stringify(event));
-    this.db.prepare(`INSERT INTO team_tasks(project,key,cursor,done,assignee,lease_hash) VALUES (?,?,?,?,?,?)
-      ON CONFLICT(project,key) DO UPDATE SET cursor=excluded.cursor,done=excluded.done,
-      assignee=excluded.assignee,lease_hash=excluded.lease_hash`)
+    this.trackChange(project, "task_cursor", cursor);
+    const upsert = this.storageKind() === "mysql"
+      ? `ON DUPLICATE KEY UPDATE cursor=VALUES(cursor),done=VALUES(done),
+        assignee=VALUES(assignee),lease_hash=VALUES(lease_hash)`
+      : `ON CONFLICT(project,key) DO UPDATE SET cursor=excluded.cursor,done=excluded.done,
+        assignee=excluded.assignee,lease_hash=excluded.lease_hash`;
+    this.db.prepare(`INSERT INTO team_tasks(project,key,cursor,done,assignee,lease_hash) VALUES (?,?,?,?,?,?) ${upsert}`)
       .run(project, key, cursor, Number(state === "done"), owner ?? to ?? null, leaseHash);
     if (action === "create" && dependsOn.length) {
-      this.db.prepare(`INSERT INTO team_task_dependencies(project,key,dependency)
-        SELECT ?,?,value FROM json_each(?)`).run(project, key, JSON.stringify(dependsOn));
+      const placeholders = dependsOn.map(() => "(?,?,?)").join(",");
+      this.db.prepare(`INSERT INTO team_task_dependencies(project,key,dependency) VALUES ${placeholders}`)
+        .run(...dependsOn.flatMap(dependency => [project, key, dependency]));
     }
   }
 
@@ -900,8 +1116,9 @@ export class TeamRepositories {
   }
 
   setAdminToken(hash: string | null) {
-    this.db.prepare(`INSERT INTO team_admin(id,token_hash) VALUES (1,?)
-      ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash`).run(hash);
+    const upsert = this.storageKind() === "mysql" ? "ON DUPLICATE KEY UPDATE token_hash=VALUES(token_hash)"
+      : "ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash";
+    this.db.prepare(`INSERT INTO team_admin(id,token_hash) VALUES (1,?) ${upsert}`).run(hash);
   }
 
   matchesAdmin(hash: string) {
@@ -911,7 +1128,7 @@ export class TeamRepositories {
   appendAudit(data: TeamAuditData, createdAt: string, fileId: string): TeamAuditEntry {
     const { actor, action, project, target, role, revision } = data;
     const row = this.db.prepare(`INSERT INTO team_audit(file_id,createdAt,actor,action,project,target,role,revision)
-      VALUES (?,?,?,?,?,?,?,?)`).run(fileId, createdAt, actor, action, project ?? null, target ?? null,
+      VALUES (?,?,?,?,?,?,?,?)${this.returningId()}`).run(fileId, createdAt, actor, action, project ?? null, target ?? null,
         role ?? null, revision ?? null);
     return { id: Number(row.lastInsertRowid), createdAt, ...data };
   }
@@ -934,8 +1151,8 @@ export class TeamRepositories {
     const rows = this.db.prepare(`WITH task_states AS (
       SELECT t.project, CASE
         WHEN t.done=1 THEN 'done'
-        WHEN t.assignee IS NOT NULL AND json_extract(e.event,'$.to') IS NOT NULL THEN 'handoff'
-        WHEN t.assignee IS NOT NULL AND json_extract(e.event,'$.expiresAt')>@now THEN 'active'
+        WHEN t.assignee IS NOT NULL AND ${this.eventField("to")} IS NOT NULL THEN 'handoff'
+        WHEN t.assignee IS NOT NULL AND ${this.eventField("expiresAt")}>@now THEN 'active'
         WHEN EXISTS (SELECT 1 FROM team_task_dependencies d JOIN team_tasks p
           ON p.project=d.project AND p.key=d.dependency
           WHERE d.project=t.project AND d.key=t.key AND p.done=0) THEN 'blocked'
@@ -944,7 +1161,7 @@ export class TeamRepositories {
     ), totals AS (
       SELECT project,state,COUNT(*) AS count FROM task_states GROUP BY project,state
     ), records AS (
-      SELECT project,COUNT(*) AS count FROM (SELECT project,kind,key FROM team_records GROUP BY project,kind,key)
+      SELECT project,COUNT(*) AS count FROM (SELECT project,kind,key FROM team_records GROUP BY project,kind,key) AS record_keys
       GROUP BY project
     ), memories AS (
       SELECT project,COUNT(*) AS count FROM team_memories m
@@ -967,3 +1184,51 @@ export class TeamRepositories {
     return [...projects.values()];
   }
 }
+
+// Business connections only use these fixed read-only operations. Identifiers
+// come from an authorized catalog, and are always quoted for the target driver.
+export const businessSql = {
+  pgBegin: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
+  mysqlTimeout: "SET SESSION max_execution_time = 3000, lock_wait_timeout = 2",
+  mysqlBegin: "START TRANSACTION READ ONLY",
+  rollback: "ROLLBACK",
+  catalog(engine: "mysql" | "postgresql", target?: string) {
+    return engine === "postgresql" ? `
+    SELECT t.relname::text, a.attname::text
+    FROM pg_catalog.pg_class t
+    JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid
+    JOIN pg_catalog.pg_type y ON y.oid = a.atttypid
+    WHERE n.nspname::text = $1 AND t.relkind = 'r' AND t.relpersistence = 'p'
+      AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
+      AND y.typnamespace = 'pg_catalog'::regnamespace AND y.typname IN
+        ('bool','int2','int4','int8','float4','float8','numeric','bpchar','varchar','text',
+         'date','time','timetz','timestamp','timestamptz','uuid')
+      AND has_schema_privilege(n.oid, 'USAGE') AND has_column_privilege(t.oid, a.attnum, 'SELECT')
+      ${target === undefined ? "" : "AND t.relname::text = $2"}
+    ORDER BY t.relname, a.attnum LIMIT 4096` : `
+    SELECT c.TABLE_NAME, c.COLUMN_NAME
+    FROM information_schema.COLUMNS c
+    JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+    WHERE CAST(c.TABLE_SCHEMA AS BINARY) = CAST(? AS BINARY) AND t.TABLE_TYPE = 'BASE TABLE'
+      AND t.ENGINE = 'InnoDB' AND c.GENERATION_EXPRESSION = '' AND c.EXTRA NOT LIKE '%INVISIBLE%'
+      AND FIND_IN_SET('select', c.PRIVILEGES) > 0
+      AND c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint','decimal','float','double',
+        'char','varchar','tinytext','text','mediumtext','longtext','date','time','datetime','timestamp','year')
+      ${target === undefined ? "" : "AND CAST(c.TABLE_NAME AS BINARY) = CAST(? AS BINARY)"}
+    ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION LIMIT 4096`;
+  },
+  preview(engine: "mysql" | "postgresql", schema: string, table: string, selected: string[], limit: number) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error("Invalid preview limit");
+    const pg = engine === "postgresql";
+    const q = pg ? '"' : "`";
+    const quote = (name: string) => q + name.replaceAll(q, q + q) + q;
+    const from = (pg ? "ONLY " : "") + quote(schema) + "." + quote(table);
+    const fields = selected.map(c => pg ? `pg_catalog.left(${quote(c)}::text, 256)`
+      : `LEFT(CAST(${quote(c)} AS CHAR CHARACTER SET utf8mb4), 256)`);
+    return {
+      lock: `SELECT 1 FROM ${from} LIMIT 0`,
+      read: `SELECT ${fields.join(", ")} FROM ${from} LIMIT ${limit}`,
+    };
+  },
+};

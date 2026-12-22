@@ -1,0 +1,11 @@
+# Optional overlay. Keep the source file outside the checkout, readable by the container's node user.
+services:
+  twig-team:
+    secrets:
+      - team_master_key
+    environment:
+      TWIG_TEAM_MASTER_KEY_FILE: /run/secrets/team_master_key
+
+secrets:
+  team_master_key:
+    file: ${TWIG_TEAM_MASTER_KEY_FILE:?Set a path to the team master key file}

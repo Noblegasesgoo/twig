@@ -20,6 +20,8 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 
 **[团队接入](#team) · [安装](#install) · [Linux 服务](#linux)** · **[快速上手](#quick-start)** · **[架构](#how-it-works)** · **[安全](#security)** · **[文档](#documentation)** · **[开发](#development)** · **[路线图](#roadmap)**
 
+**版本选择**　生产部署和 macOS 下载请用下方的稳定版 v1.6.0。要试用开发中的 v1.7.0，请从独立工作树构建，参阅[团队数据库、业务库和平台密钥指南](docs/DATA-SOURCES.md)。
+
 <a name="team"></a>
 ## 🤝 自托管团队服务
 
@@ -162,7 +164,7 @@ Claude Code 使用项目的 `.mcp.json` 文件。
 ## 🌳 架构
 
 - **本地模式的四个入口**：CLI（默认 `serve` 即 stdio MCP Server）、MCP Server（Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
-- **本地 SQLite 库** `~/.twig/twig.db` 保存项目登记、索引、规范版本、同步基线、锁和自检历史。各仓库在 `.twig.json` 中配置路径和档案位置。自托管团队服务单独使用 `team.db`。
+- **本地 SQLite 库** `~/.twig/twig.db` 保存项目登记、索引、规范版本、同步基线、锁和自检历史。各仓库在 `.twig.json` 中配置路径和档案位置。稳定版自托管团队服务单独使用 `team.db`。
 - **每项功能有六份档案**，分别记录功能契约、当前进度、需求与方案、决策、会话和验收清单。会话和决策追加到 Markdown 并写入 SQLite，进度与清单可以更新。内容以文件为准。档案默认放在仓库中，也可以用 `twig init --archive-location twig` 集中存放于 `~/.twig/archives/`。切换位置时，若两边都有改动，系统会保留两份并提示人工合并。
 - **模板先行**：规范与六件套措辞统一来自 `templates/`，规范升级走 `twig upgrade-spec --all` 批量物化，不手工改生成产物。
 
@@ -186,6 +188,7 @@ Claude Code 使用项目的 `.mcp.json` 文件。
 | 目标 | 入口 |
 | --- | --- |
 | 自托管团队服务与成员接入 | [部署、授权、邀请与成员接入](docs/TEAM.md) |
+| v1.7.0 开发版 | [MySQL 与 PostgreSQL、业务库只读预览、平台密钥](docs/DATA-SOURCES.md) |
 | 团队运维 | [权限与审计](docs/TEAM.md#audit) · [升级与恢复](docs/TEAM.md#upgrade) |
 | 开工新功能（分支规则 / 依赖排队 / 交接自检） | [快速上手](#quick-start) + [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) |
 | 多项目批量升级规范 | `twig upgrade-spec --all` / MCP `upgrade_spec(all=true)` |
@@ -315,7 +318,9 @@ npm run dev -- status   # tsx 直跑 CLI
 
 构建后执行 `node scripts/verify-team.mjs`，用临时数据验证管理页、审计、邀请、首次读取、本人任务、项目变更分页、跨进程交接、记忆可见性、任务租约、重启与撤权。若本机的 8578 端口空闲且 Docker 可用，执行 `node scripts/verify-team.mjs --docker`，验证容器重建后仍能读取记录。该脚本会单独创建测试卷并在结束时清理。
 
-分层纪律：`mcp/` 与 `web/` 只做协议，业务在 `services/`，SQL 集中在 `storage/repositories.ts`，跨层只传 `domain/types.ts` 纯类型——详见 [AGENTS.md](AGENTS.md)。
+开发中的 v1.7.0 另有[实库测试](docs/DATA-SOURCES.md#tests)。仅使用专用、可丢弃的空库，测试会写入数据并轮换管理员令牌。
+
+分层纪律：`mcp/` 与 `web/` 只做协议，业务在 `services/`，数据访问在 `storage/`，跨层使用 `domain/` 纯类型——详见 [AGENTS.md](AGENTS.md)。
 
 <a name="roadmap"></a>
 ## 🗺️ 路线图
@@ -337,6 +342,11 @@ npm run dev -- status   # tsx 直跑 CLI
 | v1.6.0 | [本人任务与项目变更](docs/TEAM.md#changes)，通过 `team_start` 查看 `myTasks`，用 `team_changes` 按游标补读 |
 
 v1.2.0–v1.4.0 是记忆、任务和邀请接入的开发阶段，随 v1.5.0 一并交付。
+
+### 开发中 · v1.7.0
+
+- 团队记录默认保存在 SQLite，也可为新实例选择独立的 MySQL 或 PostgreSQL。
+- 管理员可在管理页录入和轮换平台密钥，按项目授予业务表列的只读权限。成员用 `team_sources` 查授权，用 `team_source_preview` 预览少量数据。[从源码试用](docs/DATA-SOURCES.md#build)
 
 **后续候选（未排期）**　按功能订阅与变化提醒、团队备份恢复演练。
 
