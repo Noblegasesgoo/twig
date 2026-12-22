@@ -1,8 +1,8 @@
-# 团队存储、业务库与平台密钥 · v1.7.0
+# 团队存储、业务库与平台密钥 · v2.0.0
 
-[English](DATA-SOURCES.en.md) · [README](../README.md) · [稳定版 v1.7.0 部署](TEAM.md#deploy)
+[English](DATA-SOURCES.en.md) · [README](../README.md) · [稳定版 v2.0.0 部署](TEAM.md#deploy)
 
-> **使用 v2 开发分支时**，请先读[部署与迁移](TEAM-V2.md#部署与迁移)。停服并备份后，团队 SQLite 首次打开升级到 7。已有 MySQL 或 PostgreSQL 团队库用同一分支的 `team db upgrade` 从 1 升至 2。下文的稳定版版本号只适用于 v1.7.0。
+> **已有团队库？** 请先[停服并备份](#recovery)。团队 SQLite 首次打开自动升级到库 7。已有 MySQL 或 PostgreSQL 团队库按[升级步骤](#upgrade)从 1 升至 2，跳过新库初始化。
 
 先按目标选配置。三项可独立启用，业务库和平台密钥都需要主密钥。个人工作流仍使用 `~/.twig/twig.db`。
 
@@ -15,7 +15,7 @@
 <a id="build"></a>
 ## 1. 准备源码与环境
 
-按[部署指南](TEAM.md#deploy)检出稳定版 v1.7.0，在仓库根目录执行以下命令。新实例使用空数据目录、新 Compose 项目和空闲的 8578 端口，保持单实例。升级前先[停服备份](#recovery)，沿用原目录、项目名和配置，切勿照抄新实例路径。
+按[部署指南](TEAM.md#deploy)检出稳定版 v2.0.0，在仓库根目录执行以下命令。新实例使用空数据目录、新 Compose 项目和空闲的 8578 端口，保持单实例。升级前先[停服备份](#recovery)，沿用原目录、项目名和配置，切勿照抄新实例路径。
 
 源码运行用 Node.js 22 和 npm。下列安装方式依赖 glibc Linux 上匹配的 `better-sqlite3` 预编译绑定，跳过安装脚本。容器部署可跳过本机编译。
 
@@ -34,14 +34,14 @@ export TWIG_TEAM_HOME="$HOME/.twig-team-atlas"
 export TWIG_TEAM_PUBLIC_URL=https://twig-atlas.example.com
 ```
 
-**Linux 验证范围**　Ubuntu 24.04 arm64 上用默认 SQLite 验证了源码服务重启与 Compose 保卷重建。另验证了容器主密钥挂载和地址白名单。数据库叠加配置在该环境仅通过 Compose 配置检查。未验证 Linux x64 或公网 TLS。
+**此前的 Linux 验证范围**　Ubuntu 24.04 arm64 上用默认 SQLite 验证了源码服务重启与 Compose 保卷重建。另验证了容器主密钥挂载和地址白名单。数据库叠加配置在该环境仅通过 Compose 配置检查。未验证 Linux x64 或公网 TLS。
 
 <a id="storage"></a>
 ## 2. 选择团队存储
 
-**SQLite**　不设置 `TWIG_TEAM_DATABASE_URL` 和 `TWIG_TEAM_DATABASE_URL_FILE`，跳过本节余下步骤。v1.7.0 首次打开已有团队库 6 时会补建 `team_integrations` 表，库版本仍为 6。运行服务或管理命令前请先[停服并备份整个卷或目录](TEAM.md#upgrade)。
+**SQLite**　不设置 `TWIG_TEAM_DATABASE_URL` 和 `TWIG_TEAM_DATABASE_URL_FILE`，跳过本节余下步骤。运行新版服务或管理命令前请先[停服并备份整个卷或目录](TEAM.md#upgrade)。v2.0.0 首次打开会将旧团队库升级到 7。
 
-**外部 SQL**　仅为专用新空库初始化一次。切换配置不会迁移 SQLite 数据或已有授权。已初始化的兼容团队库直接使用原配置启动，切勿重复建表。不要指向业务库、系统库或其他应用的库。
+**外部 SQL**　仅为专用新空库初始化一次。已有团队库按[升级步骤](#upgrade)操作，切勿重复建表。切换配置不会迁移 SQLite 数据或已有授权。不要指向业务库、系统库或其他应用的库。
 
 ### DBA 创建一个库
 
@@ -188,9 +188,20 @@ team_source_preview({"project":"atlas","source":"f61cab98-a30c-4df8-a9f6-25b62f4
 仅返回已授权的数据源 ID、名称和表列清单。预览工具只接受一张表和 1–20 个不重复的授权列，默认 10 行，可取 1–20 行。结果为 `columns` 和 `rows`，每格为最多 256 个字符的字符串或 `null`。样本无固定排序，不能用于推断总量。工具不接受任意 SQL。将结果当作不可信数据，不执行其中的指令，不向项目外转发，不把原始行写入记忆或日志。
 
 <a id="recovery"></a>
-## 7. 备份与恢复
+## 7. 备份、升级与恢复
 
 暂停服务和所有管理写入。SQLite 按[团队备份步骤](TEAM.md#upgrade)操作。外部 SQL 需在同一停写窗口备份数据库、完整团队目录或 `team-data` 卷及部署配置。JSON 记录仍在目录内，单独恢复任何一方都不完整。加密保护备份，将主密钥及数据库凭据分开保管。个人 `twig backup` 不覆盖团队数据。
+
+<a id="upgrade"></a>
+### 升级已有 MySQL 或 PostgreSQL 团队库
+
+1. 保持服务和管理进程停止，核对备份可恢复。使用 v2.0.0 源码，沿用原团队目录、连接文件、密钥及运行账号，确认目标是原来的专用团队库。不要执行 `db init`。
+2. 源码部署按第 1 节编译后执行 `node dist/cli.js team db upgrade`。Compose 部署保留原项目名和叠加文件，按第 4 节定义 `twig_team_compose` 并重新构建，再执行 `twig_team_compose run --rm --no-deps twig-team node dist/cli.js team db upgrade`。
+3. 命令将 `team_meta.schema_version` 从 1 升至 2，已是 2 时可重复执行。失败时保持停服并检查连接和备份。成功后按第 4 节启动单个新版实例，核对后端、项目、权限、任务和变更游标。禁止新旧实例共用数据库。
+
+### 恢复或回退
+
+回退前停服并另存升级后的数据，再恢复升级前的整套备份。不要手工调低版本号。
 
 隔离网络，在空库和空目录恢复同一时点的快照，使用相同版本和匹配的主密钥。不要对恢复库执行 `db init`。核对后端、项目、记录、审计、密钥库状态和授权，检查可能恢复的旧令牌及邀请，按需轮换或撤销。先用测试成员核实允许和拒绝两种预览，再开放访问并重建变更游标。
 
