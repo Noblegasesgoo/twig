@@ -8,9 +8,11 @@
 
 **接续上次工作（提供 `team_changes` 的 v1.6.0 服务）**
 
-1. 按服务地址、项目、成员和 Agent 区分读取位置。有旧位置时先保留它，再核对 `team_start` 中的身份和角色。首次接入处理完快照后记下 `changeCursor`，即使它为 `null` 也要保留。没有持久存储能力时，说明限制，按需重读。
+1. 按服务地址、项目、成员和 Agent 区分读取位置。有旧位置时先保留它，再核对 `team_start` 中的身份和角色。首次接入或团队服务首次启用变更索引时，先读快照并补齐各类分页，再记下该快照的 `changeCursor`，即使它为 `null` 也要保留。升级前的变更不会补录。没有持久存储能力时，说明限制，按需重读。
 2. 重连时用旧位置作为 `team_changes` 的 `after`，不要用本次快照覆盖旧位置。逐项核实最新内容，处理完一页再保存 `nextCursor`。若 `hasMore` 为真则继续。游标失效或服务恢复过快照时，按[接续指南](TEAM.md#changes)重建基线。数字 `cursor` 只供 `team_task_events` 使用。
-3. `myTasks` 是整个项目中本人领取或待接手的任务。若有下一页，把 `nextBefore` 传入 `team_task_list` 的 `before` 并设置 `mine: true`。普通任务列表仍用 `nextOffset`。领取前重新核对任务状态，记忆变更用 `team_memory_history` 回查。向开发者说明哪些规范已更新、哪条记忆已作废、哪些任务待接手，列出需要人工决定的事项。
+3. `myTasks` 是整个项目中本人领取或待接手的任务。若有下一页，把 `nextBefore` 传入 `team_task_list` 的 `before` 并设置 `mine: true`。不要同时传 `offset`。普通任务列表仍用 `nextOffset`。领取前重新核对任务状态，记忆变更用 `team_memory_history` 回查。向开发者说明哪些规范已更新、哪条记忆已作废、哪些任务待接手，列出需要人工决定的事项。
+
+若旧服务没有 `team_changes`，请省略 `mine` 和 `before`，用可用的读取工具分别核对记录、记忆、任务和任务事件。
 
 若服务提供记忆工具，用 `team_memory_search` 按项目、功能和关键词查有效记忆。核对 `source`、作者、版本和状态。仅查某个功能时另查项目通用约定。个人记忆存于团队服务器，仅作者可通过 MCP 访问，勿直接转入共享内容。
 
