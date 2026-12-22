@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Collaboration } from "../services/collaboration.js";
-import { openSnapshot, openDb, schemaVersion } from "../storage/db.js";
+import { IncompatibleSchemaError, openSnapshot, openDb, schemaVersion } from "../storage/db.js";
 import { doctor } from "../services/doctorService.js";
 import { traceDecisions } from "../services/decisionService.js";
 import { handoff, resume } from "../services/transferService.js";
@@ -59,6 +59,20 @@ function serveStatic(res: import("node:http").ServerResponse, pathname: string):
 function json(res: import("node:http").ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
+}
+
+const minReadVersion = 6;
+
+function schemaConflict(version: number) {
+  const reason = `个人数据库 v${version} 不兼容，当前看板可读取 v${minReadVersion}–v${schemaVersion}。本次未迁移数据库。`;
+  const steps = [
+    "请先关闭所有 twig 进程，核对 TWIG_HOME（默认 ~/.twig），完整备份数据目录（含数据库及日志）、项目和档案，确认备份可恢复。",
+    version > schemaVersion
+      ? "请更新 twig 至支持该库的版本，再在原项目根目录运行 twig doctor。请勿用旧版写入。"
+      : `在原项目根目录运行 twig doctor。确认数据库完整且配置、路径正确后，运行 twig init 升级到 v${schemaVersion}，再运行 twig doctor 并重新打开看板。`,
+    "如需回退，先停用 twig，移走升级后的目录，整套恢复备份并使用原版本。",
+  ];
+  return { code: "INCOMPATIBLE_SCHEMA", version, error: [reason, ...steps].join("\n") };
 }
 
 /** POST 入参校验（协议层）：只查形状/必填/长度，枚举与 git ref 校验复用 service 层，不引入注入面。 */
@@ -155,12 +169,35 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
       if (!url.pathname.startsWith("/api/")) return json(res, 404, { error: "not found" });
       if (!["GET", "POST", "PUT"].includes(req.method ?? "")) return json(res, 405, { error: "操作不支持" });
       const reading = req.method === "GET";
-      if (!injected) db = reading ? openSnapshot(true) : openDb();
+      const projectsRoute = url.pathname === "/api/projects";
+      const overviewRoute = url.pathname === "/api/overview";
+      const match = url.pathname.match(/^\/api\/(resume|decisions|doctor|spec|preview|operate)\/([^/]+)$/);
+      const fileMatch = url.pathname.match(/^\/api\/file\/(.+)$/);
+      const startMatch = route.match(/^POST \/api\/start-feature\/(.+)$/);
+      const updateMatch = route.match(/^POST \/api\/update-status\/(.+)$/);
+      const handoffMatch = route.match(/^POST \/api\/handoff\/(.+)$/);
+      const syncMatch = route.match(/^POST \/api\/sync\/(.+)$/);
+      const upgradeMatch = route.match(/^POST \/api\/upgrade-spec\/(.+)$/);
+      const upgradeAll = route === "POST /api/upgrade-spec";
+      // 先匹配写路由，避免错误方法、未知路径意外创建或迁移数据库。
+      const writing = (req.method === "PUT" && fileMatch) || (req.method === "POST" && match?.[1] === "operate") ||
+        startMatch || updateMatch || handoffMatch || syncMatch || upgradeMatch || upgradeAll;
+      if (!reading && !writing) {
+        if (projectsRoute || overviewRoute || match || fileMatch) return json(res, 405, { error: "操作不支持" });
+        return json(res, 404, { error: "not found", route });
+      }
+      if (!injected) db = reading ? openSnapshot(true) : openDb(undefined, minReadVersion);
       const repos = injected ?? new Repositories(db!);
-      if (repos.version < 6 || repos.version > schemaVersion) throw new Error("数据库版本不兼容，请运行 twig doctor");
+      const version = repos.version;
+      if (version < minReadVersion || version > schemaVersion) return json(res, 409, schemaConflict(version));
       const lookup = (name: string) => reading ? repos.getProjectByName(name) : new ProjectResolver(repos).byName(name);
 
-      if (route === "GET /api/overview") {
+      if (projectsRoute) {
+        // 档案选择器沿用看板的登记顺序，无需读取档案、功能或复核质量证据。
+        return json(res, 200, { projects: repos.listProjects().map(({ name }) => ({ name })) });
+      }
+
+      if (overviewRoute) {
         const projects = repos.listProjects().map(p => {
           try {
             const versions = repos.listSpecVersions(p.id);
@@ -174,7 +211,6 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
         return json(res, 200, { generatedAt: new Date().toISOString(), projects });
       }
 
-      const match = url.pathname.match(/^\/api\/(resume|decisions|doctor|spec|preview|operate)\/([^/]+)$/);
       if (match) {
         const action = match[1];
         const name = decodeURIComponent(match[2]);
@@ -225,8 +261,7 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
       }
 
       // ---- 开工登记：复用 branchService.startFeature（枚举/ref/锁校验全在 service 层） ----
-      const startMatch = url.pathname.match(/^\/api\/start-feature\/(.+)$/);
-      if (route.startsWith("POST ") && startMatch) {
+      if (startMatch) {
         const p = lookup(decodeURIComponent(startMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         let payload: Record<string, unknown>;
@@ -257,8 +292,7 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
       }
 
       // ---- 状态流转：复用 featureService.updateStatus（枚举校验在 service 层） ----
-      const updateMatch = url.pathname.match(/^\/api\/update-status\/(.+)$/);
-      if (route.startsWith("POST ") && updateMatch) {
+      if (updateMatch) {
         const p = lookup(decodeURIComponent(updateMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         let payload: Record<string, unknown>;
@@ -281,16 +315,14 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
         return;
       }
 
-      const handoffMatch = url.pathname.match(/^\/api\/handoff\/(.+)$/);
-      if (route.startsWith("POST ") && handoffMatch) {
+      if (handoffMatch) {
         const p = lookup(decodeURIComponent(handoffMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         json(res, 200, new HandoffService(repos, p, readProjectFile(p).staleLockHours).check());
         return;
       }
 
-      const syncMatch = url.pathname.match(/^\/api\/sync\/(.+)$/);
-      if (route.startsWith("POST ") && syncMatch) {
+      if (syncMatch) {
         const p = lookup(decodeURIComponent(syncMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         json(res, 200, new SyncService(repos, p).scan());
@@ -307,15 +339,14 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
           return false;
         }
       };
-      const upgradeMatch = url.pathname.match(/^\/api\/upgrade-spec\/(.+)$/);
-      if (route.startsWith("POST ") && upgradeMatch) {
+      if (upgradeMatch) {
         const p = lookup(decodeURIComponent(upgradeMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
         json(res, 200, new SpecService(repos).upgrade(p, { force: await upgradeForce() }));
         return;
       }
 
-      if (route === "POST /api/upgrade-spec") {
+      if (upgradeAll) {
         json(res, 200, { results: new SpecService(repos).upgradeAll({ force: await upgradeForce() }) });
         return;
       }
@@ -380,7 +411,6 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
         return;
       }
 
-      const fileMatch = url.pathname.match(/^\/api\/file\/(.+)$/);
       if (fileMatch) {
         const name = decodeURIComponent(fileMatch[1]);
         const rel = url.searchParams.get("path");
@@ -425,6 +455,7 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
 
       json(res, 404, { error: "not found", route });
     } catch (e) {
+      if (e instanceof IncompatibleSchemaError) return json(res, 409, schemaConflict(e.version));
       json(res, 500, { error: e instanceof Error ? e.message : String(e) });
     } finally {
       db?.close();

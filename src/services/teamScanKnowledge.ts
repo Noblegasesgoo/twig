@@ -47,6 +47,8 @@ function fetchMethod(tail: string): string | undefined {
 function codeLines(source: string, body: string, rule: (line: number, text: string) => void) {
   const sql = /\.(?:sql|xml)$/i.test(source);
   const xml = /\.(?:xml|vue)$/i.test(source);
+  // 普通文本整段复制，只在可能改变注释或引号状态的位置逐个判断。
+  const marker = sql ? /['"`/<$-]/g : /['"`/<]/g;
   let block = "";
   let quote = "";
   let rules = 0;
@@ -59,6 +61,13 @@ function codeLines(source: string, body: string, rule: (line: number, text: stri
     }
     let code = "";
     for (let j = 0; j < line.length;) {
+      if (!block && !quote) {
+        marker.lastIndex = j;
+        const next = marker.exec(line);
+        if (!next) { code += line.slice(j); break; }
+        code += line.slice(j, next.index);
+        j = next.index;
+      }
       if (block) {
         const end = line.indexOf(block, j);
         if (end < 0) break;

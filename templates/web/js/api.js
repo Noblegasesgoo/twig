@@ -22,6 +22,10 @@ export function fetchOverview() {
   return getJSON("/api/overview");
 }
 
+export function fetchProjects() {
+  return getJSON("/api/projects");
+}
+
 export function runHandoff(project) {
   return postJSON("/api/handoff/" + encodeURIComponent(project));
 }

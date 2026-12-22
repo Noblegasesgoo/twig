@@ -1,6 +1,5 @@
 import type { Command } from "commander";
 import type { ScanOptions } from "./domain/teamScan.js";
-import { scanTeam } from "./services/teamScan.js";
 
 export function registerTeamScan(team: Command): void {
   team.command("scan <repos...>")
@@ -9,7 +8,8 @@ export function registerTeamScan(team: Command): void {
     .option("--repo <alias>", "只显示指定仓库的条目")
     .option("--query <text>", "按关键字筛选标题、摘要和路径")
     .option("--json", "输出完整 JSON 预览")
-    .action((repos: string[], opts: ScanOptions & { json?: boolean }) => {
+    .action(async (repos: string[], opts: ScanOptions & { json?: boolean }) => {
+      const { scanTeam } = await import("./services/teamScan.js");
       const report = scanTeam(repos, opts);
       if (opts.json) return console.log(JSON.stringify(report, null, 2));
       console.log("本机预览 · 未上传 · 共享前请逐条复核内容与来源");

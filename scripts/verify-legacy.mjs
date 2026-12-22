@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 for (const key of Object.keys(process.env)) if (key.startsWith("TWIG_TEAM_")) delete process.env[key];
 
 const releases = [
+  // v0.9.4 发布前已使用 archive_location 的 v5 检出。
+  ["86dad04332e8a2cc0913a3e570c6fa6d3dfb0ce3", 5, "project"],
   ["47ea37cd96a2b3532151d3f66d3ee27f7dbd440f", 6, "project"],
   ["6099a4a71d6b533a886b2ad8b95a8c6fdd6220ad", 7, "twig"],
   ["c4c7847fce71755371c1d591fb9146ee6602084f", 7, "project"],
@@ -21,6 +23,7 @@ const releases = [
   ["c7cf4217c076968e07fb7eea7314ae037cb5dbaf", 8, "project"],
   ["b33180f7ca88b19b1aba48f8f95ecd087d3f9509", 8, "twig"],
   ["74d1cee66348c7a21319ecdaa2aaa044984a3ec2", 8, "project"],
+  ["45b7f43564e726a5dfa1ebe35373f5f4db589931", 8, "twig"],
 ];
 
 // 包括项目配置、档案、SQLite 主文件及可能存在的 WAL/SHM。
@@ -104,7 +107,7 @@ for (const [commit, schema, location] of releases) {
     symlinkSync(resolve("node_modules"), join(old, "node_modules"), "dir");
     const version = JSON.parse(readFileSync(join(old, "package.json"))).version;
     if (["1.1.0", "1.5.0", "1.6.0", "1.7.0"].includes(version)) await verifyTeamUpgrade(old, join(dir, "team"), version);
-    const hasBackup = ["0.9.7", "1.0.0", "1.0.1", "1.0.2", "1.1.0", "1.5.0", "1.6.0", "1.7.0"].includes(version);
+    const hasBackup = existsSync(join(old, "src/services/backupService.ts"));
     const scope = "src/private-v100-scope";
     let root = join(dir, "repo"), home = join(dir, "home");
     const call = (source, args, code = 0) => {
@@ -130,8 +133,15 @@ for (const [commit, schema, location] of releases) {
     const md = join(base, "notes/features/api/决策记录.md");
     appendFileSync(md, "\n手改正文\n");
     appendFileSync(spec, "\n<<<<<<< 本地\n旧\n=======\n新\n>>>>>>> 模板\n");
+    assert.equal(db().readUInt32BE(60), schema);
+    if (schema === 5) {
+      const saved = [snapshot(root), snapshot(home)];
+      assert.match(call(process.cwd(), ["doctor"], 1), /v5.*备份.*twig init/);
+      assert.deepEqual([snapshot(root), snapshot(home)], saved);
+      current("init", "--no-agents-md");
+      assert.equal(db().readUInt32BE(60), 8);
+    }
     const before = db();
-    assert.equal(before.readUInt32BE(60), schema);
     const overview = () => JSON.parse(current("collaboration", "--json"));
     const view = overview();
     if (schema === 8) assert.deepEqual(view.features[0].paths, [scope]);

@@ -123,6 +123,27 @@ it("does not interpret SQL data and Mapper comments as schema or references", ()
   ]);
 });
 
+it("resumes parsing after adjacent literals and multiline comments while skipping ordinary runs", () => {
+  writeFileSync(join(root, "server/OrderMapper.xml"), [
+    "SELECT * FROM orders -- JOIN hidden",
+    "WHERE price < 42 AND x = $tag$",
+    "JOIN hidden2",
+    "$tag$ <!-- JOIN hidden3 --> JOIN products ON true",
+  ].join("\r\n"));
+  writeFileSync(join(root, "web/client.ts"), [
+    'const label = `example',
+    'fetch("/hidden")',
+    '`; /* example */ fetch("/orders"); // fetch("/hidden2")',
+    "/* " + "text".repeat(1024),
+    'fetch("/hidden3") */ fetch("/products")',
+  ].join("\n"));
+  const { items } = scanTeam(repos, { kind: "impact,api" });
+  expect(items.map(item => [item.title, item.source])).toEqual([
+    ["orders", "OrderMapper.xml:1"], ["products", "OrderMapper.xml:4"],
+    ["GET /orders", "client.ts:3"], ["GET /products", "client.ts:5"],
+  ]);
+});
+
 it("reserves the technical index for requested facts", () => {
   writeFileSync(join(root, "web/api.ts"), 'fetch("/a")\n'.repeat(30_010));
   writeFileSync(join(root, "server/orders.SQL"), "CREATE TABLE orders (id int);");

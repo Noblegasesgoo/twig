@@ -245,7 +245,15 @@ twig next --session A
 twig next --root . --session A --key api --path src/api --path tests/api.ts --json
 ```
 
-The MCP equivalent is `next_actions({root?, session_id?, feature_key?, paths?})`. Each entry in `items` includes an `action` and a `revision`. Investigate `blocked` first, even if you hold the lock. `continue` means your session holds the lock. For `held`, coordinate with the holder. For unlocked work, review an active task (`review`), restart a queued task whose dependencies are ready (`restart`), clarify the requirements (`clarify`), or read the completion record (`done`). `twig status` lists the registered session and current lock holder separately. Use the lock holder to determine ownership.
+**If your agent already has a local stdio MCP connection**, verify that the server uses the same `TWIG_HOME` and call `next_actions` on that connection. The second command above, run in `/work/app`, corresponds to this request.
+
+```json
+{"name":"next_actions","arguments":{"root":"/work/app","session_id":"A","feature_key":"api","paths":["src/api","tests/api.ts"]}}
+```
+
+Pass the absolute project root and your own session ID on each request. Query again after switching projects or reconnecting. Without a connection, use the CLI directly. No extra background service is needed. For [remote team projects](docs/TEAM.en.md#connect), use `team_start` to verify your membership and permissions.
+
+Each entry in `items` includes an `action` and a `revision`. Investigate `blocked` first, even if you hold the lock. `continue` means your session holds the lock. For `held`, coordinate with the holder. For unlocked work, review an active task (`review`), restart a queued task whose dependencies are ready (`restart`), clarify the requirements (`clarify`), or read the completion record (`done`). `twig status` lists the registered session and current lock holder separately. Use the lock holder to determine ownership.
 
 If `page → api → model` is blocked, follow the chain to a missing registration, unfinished feature or dependency cycle. You can also see which features are waiting directly on `api`. Search the dashboard by feature key, title, branch or session, filter by action or risk, and click dependencies to open them.
 
@@ -284,6 +292,8 @@ The desktop, CLI and MCP `collaboration` tool share one registered project in on
 For handoffs, pass the lock holder’s `--session` and the feature’s latest `--revision` from the collaboration view. Legacy `handoff` calls without a revision can still omit the session ID.
 
 **Local database upgrade** Stop older clients and back up the data directory, project and archives separately. v2.0.0 still uses local schema 8 and can open local databases from v1.0.x, v1.1.0, v1.5.0, v1.6.0 and v1.7.0 directly. For v0.9.5 (schema 6, no handoff baseline) or v0.9.6/7 (schema 7), use `collaboration` and `resume` to inspect the project without migration. Verify the paths, then run `twig init` in the existing project. The first write migrates to schema 8. Keep older clients from writing to the database.
+
+**If the dashboard reports an incompatible local schema**, stop all twig processes. Confirm `TWIG_HOME` (default `~/.twig`) and verify that you can restore a full backup of the data directory, project and archives. If `twig doctor` reports schema 5, check the configuration, run `twig init` at the original project root and repeat `twig doctor`. For a schema newer than 8, use a newer compatible twig build. To roll back, stop twig and restore the complete backup before opening it with the original version.
 
 **Restore an older backup** Previews and restores both require the exact version that created the backup. For a plaintext backup from v0.9.7, v1.0.0–v1.1.0, v1.5.0, v1.6.0 or v1.7.0, set a separate `TWIG_HOME` and use the matching release to restore into an empty project directory. Skip `twig init` before restoring. Restores never overwrite existing files. Stop the old version before upgrading.
 

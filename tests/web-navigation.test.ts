@@ -23,10 +23,12 @@ async function dashboard(features?: unknown[]) {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   vi.stubGlobal("document", { getElementById: get, documentElement: element(), querySelector: get,
     addEventListener(type: string, fn: typeof click) { if (type === "click") click = fn; } });
-  const overview = () => Response.json({ projects: ["A", "B", "A B", "A  B"].map(name => ({
+  const names = ["A", "B", "A B", "A  B"];
+  const overview = () => Response.json({ projects: names.map(name => ({
     name, rootPath: "/" + name, ...(features ? { features: name === "A" ? features : [entry("other")] } : { error: "未初始化" }),
   })) });
   const fetch = vi.fn(async (url: string) => url === "/api/overview" ? overview() :
+    url === "/api/projects" ? Response.json({ projects: names.map(name => ({ name })) }) :
     Response.json({ files: [url.split("/").pop() + "/features/__files/记录.md"], warnings: [], items: [], runs: [] }));
   vi.stubGlobal("fetch", fetch);
   await import("../templates/web/js/main.js");
@@ -43,6 +45,35 @@ afterEach(() => { vi.unstubAllGlobals(); });
 it("项目选择器保留连续空格，避免浏览器从选项文本推导出另一个同名项目", async () => {
   const { get } = await dashboard();
   expect(get("main").innerHTML).toContain('value="A  B"');
+});
+
+it("不兼容的个人库在看板显示恢复说明，刷新成功后清除提示", async () => {
+  const { get, fetch } = await dashboard();
+  const message = "个人数据库 v5 不兼容。\n先备份，再运行 twig doctor。";
+  fetch.mockResolvedValueOnce(Response.json({ error: message }, { status: 409 }));
+  get('[data-role="refresh"]').onclick();
+  await vi.waitFor(() => expect(get("notice").textContent).toBe(message));
+  get('[data-role="refresh"]').onclick();
+  await vi.waitFor(() => expect(get("notice").textContent).toBe(""));
+});
+
+it("档案只请求名称与默认项目文件树，空列表和版本错误不发后续请求", async () => {
+  const { get, fetch } = await dashboard();
+  fetch.mockClear();
+  get("tab-files").onclick();
+  await vi.waitFor(() => expect(get("file-tree").innerHTML).toContain("A/features/__files/记录.md"));
+  expect(get("file-project").innerHTML).toContain('value="A  B"');
+  expect(fetch.mock.calls).toEqual([["/api/projects"], ["/api/files/A"]]);
+
+  fetch.mockResolvedValueOnce(Response.json({ projects: [] }));
+  get('[data-role="refresh"]').onclick();
+  await vi.waitFor(() => expect(get("file-tree").innerHTML).toContain("尚未登记"));
+  expect(get("file-project").innerHTML).toBe("");
+
+  fetch.mockResolvedValueOnce(Response.json({ error: "备份后运行 twig init" }, { status: 409 }));
+  get('[data-role="refresh"]').onclick();
+  await vi.waitFor(() => expect(get("file-tree").textContent).toContain("备份后运行 twig init"));
+  expect(fetch.mock.calls.slice(2)).toEqual([["/api/projects"], ["/api/projects"]]);
 });
 
 it("档案→看板→档案快速往返，在概览返回前仍沿用刚选择的项目", async () => {
@@ -73,7 +104,7 @@ it("看板→档案→看板快速往返，不使用上次打开档案时残留�
   expect(get("main").innerHTML).toContain("/B");
 });
 
-it("旧档案概览失败不能覆盖新项目文件树", async () => {
+it("旧项目列表请求失败不能覆盖新项目文件树", async () => {
   const { get, fetch } = await dashboard();
   const slow = Promise.withResolvers<Response>();
   fetch.mockImplementationOnce(() => slow.promise);

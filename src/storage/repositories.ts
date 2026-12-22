@@ -493,6 +493,7 @@ export class TeamUpgradeRequired extends Error {
 
 class SqlTeamDatabase {
   private connection?: TeamConnection;
+  private searchCollation?: string;
   private deadline = Infinity;
   private closed = false;
 
@@ -565,6 +566,20 @@ class SqlTeamDatabase {
   private disconnect() {
     this.connection?.close();
     this.connection = undefined;
+    this.searchCollation = undefined;
+  }
+
+  // PG 的默认区域可能是 C 或带有语言特定的大小写规则。仅知识检索需要探测一次。
+  postgresSearchCollation() {
+    if (this.searchCollation === undefined) {
+      const { rows } = this.execute(`SELECT collname FROM pg_catalog.pg_collation
+        WHERE collnamespace='pg_catalog'::regnamespace AND collisdeterministic
+        AND collencoding IN (-1, pg_char_to_encoding('UTF8'))
+        AND collname IN ('pg_unicode_fast','und-x-icu')`);
+      const name = ["pg_unicode_fast", "und-x-icu"].find(name => rows.some(row => row.collname === name));
+      this.searchCollation = name ? ` COLLATE pg_catalog."${name}"` : "";
+    }
+    return this.searchCollation;
   }
 
   private checkVersion(lock: boolean) {
@@ -632,6 +647,8 @@ export function initializeTeamDatabase(upgrade = false) {
   db.close();
   return config.kind;
 }
+
+const knowledgeFields = ["title", "summary", "source", "repo", "kind"];
 
 /** 独立团队库，绝不进入本地项目的迁移或导出。 */
 export class TeamRepositories {
@@ -917,10 +934,13 @@ export class TeamRepositories {
     const filters = ["r.project=@project", "r.kind IN ('spec','decision','progress','handoff')"];
     if (kind !== undefined) filters.push("r.kind=@kind");
     if (key !== undefined) filters.push("r.key=@key");
-    if (latest) filters.push(`NOT EXISTS (SELECT 1 FROM team_records n
+    // 公开类别过滤始终保留。精确单键的最新版本最多一条，可沿联合唯一索引倒序取首条。
+    const single = latest && kind !== undefined && key !== undefined && offset === 0 && limit > 0;
+    if (latest && !single) filters.push(`NOT EXISTS (SELECT 1 FROM team_records n
       WHERE n.project=r.project AND n.kind=r.kind AND n.key=r.key AND n.revision>r.revision)`);
+    const order = single ? "revision DESC LIMIT 1" : "id DESC LIMIT @limit OFFSET @offset";
     return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records r
-      WHERE ${filters.join(" AND ")} ORDER BY id DESC LIMIT @limit OFFSET @offset`)
+      WHERE ${filters.join(" AND ")} ORDER BY ${order}`)
       .all({ project, kind, key, offset, limit }) as TeamRecord[];
   }
 
@@ -939,23 +959,55 @@ export class TeamRepositories {
       filters.push(`${find}(r.content,@part${i})>0`);
       params["part" + i] = text;
     });
+    const columns = "project,kind,key,revision,content,author,createdAt";
     if (query) {
       // 只搜索实际字段值，避免命中 JSON 属性名或漏掉引号、换行等转义字符。
       const engine = this.storageKind();
       const lower = engine === "sqlite" ? "team_lower" : "lower";
-      const matches = ["title", "summary", "source", "repo", "kind"].map(field => {
+      const collation = this.db instanceof SqlTeamDatabase && engine === "postgresql"
+        ? this.db.postgresSearchCollation() : "";
+      if (engine === "postgresql" && !collation) {
+        if (kind !== "knowledge") return [];
+        return this.searchKnowledgePage(`SELECT id,${columns} FROM team_records r WHERE ${filters.join(" AND ")}`,
+          params, query, offset, limit);
+      }
+      const matches = knowledgeFields.map(field => {
         const json = `json_extract(r.content,'$.${field}')`;
         const value = engine === "postgresql" ? `(r.content::json->>'${field}')`
           : engine === "mysql" ? `json_unquote(${json})` : json;
-        return `${find}(${lower}(${value}),${lower}(@query))>0`;
+        return `${find}(${lower}(${value}${collation}),${lower}(@query${collation}))>0`;
       });
       // 同表中规范等记录存的是纯文本，不能依赖 WHERE 谓词的求值顺序。
       filters.push(`(CASE WHEN r.kind='knowledge' THEN (${matches.join(" OR ")}) ELSE FALSE END)`);
       params.query = query;
     }
-    return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records r
+    return this.db.prepare(`SELECT ${columns} FROM team_records r
       WHERE ${filters.join(" AND ")} ORDER BY r.id DESC LIMIT @limit OFFSET @offset`)
       .all(params) as TeamStoredRecord[];
+  }
+
+  // 旧版 PG 可能未编译 ICU。沿当前事务快照分批扫描，按 SQLite 的规则匹配后再分页。
+  private searchKnowledgePage(select: string, params: Record<string, string | number>,
+    query: string, offset: number, limit: number) {
+    const needle = query.toLowerCase();
+    const result: TeamStoredRecord[] = [];
+    const size = 128;
+    let before: number | undefined;
+    while (result.length < limit) {
+      const range = before === undefined ? "" : " AND r.id<@before";
+      const page = this.db.prepare(`${select}${range} ORDER BY r.id DESC LIMIT ${size}`)
+        .all({ ...params, before }) as (TeamStoredRecord & { id: number })[];
+      for (const { id, ...row } of page) {
+        const data = JSON.parse(row.content);
+        if (!knowledgeFields.some(field => data[field]?.toLowerCase().includes(needle))) continue;
+        if (offset > 0) { offset--; continue; }
+        result.push(row);
+        if (result.length === limit) return result;
+      }
+      if (page.length < size) break;
+      before = page[page.length - 1].id;
+    }
+    return result;
   }
 
   appendMemory(event: TeamMemoryEvent, fileId: string) {
