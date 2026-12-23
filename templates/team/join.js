@@ -71,8 +71,8 @@
           hour12: false, timeZoneName: "short",
         });
         el("access").textContent = data.role === "editor"
-          ? "加入后可查看资料、发布共享记录、写入记忆和处理任务。"
-          : "加入后可查看项目资料、共享记忆和任务进展。只读成员无法写入或领取任务。";
+          ? "加入后可查看资料、发布共享记录、写入记忆、处理任务、收发消息和管理个人订阅。"
+          : "加入后可查看项目资料、共享记忆和任务进展，也可确认本人收件、管理个人订阅。不能发布共享内容、发信或领取任务。";
       }
       el("project").textContent = data.project;
       el("member").textContent = data.member;

@@ -7,7 +7,7 @@ import type {
   TeamAdminProject, TeamAdminQuery, TeamAuditData, TeamAuditEntry,
   TeamAccess, TeamChange, TeamContextInput, TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemorySearchInput,
   TeamInvitation, TeamInvitationEvent, TeamInvitationState,
-  TeamLibraryKind, TeamStoredRecord, TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
+  TeamLibraryKind, TeamMessage, TeamStoredRecord, TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
 } from "../domain/types.js";
 
 // v6：历史物化快照保持不变，升级基线与位置切换时的共同副本独立保存。
@@ -925,15 +925,67 @@ export class TeamRepositories {
     }
     const row = this.db.prepare(`INSERT INTO team_records(file_id,project,kind,key,revision,content,author,createdAt)
       VALUES (@fileId,@project,@kind,@key,@revision,@content,@author,@createdAt)${this.returningId()}`).run({ ...record, fileId });
-    // 治理记录含未审核信息。SQLite 旧触发器在当前写事务内生成的最后一行
+    // 治理、消息和订阅记录不公开。SQLite 旧触发器在当前写事务内生成的最后一行
     // 必须一并撤回，连草稿的键、作者和游标也不能对成员公开。
-    if (record.kind === "capture" || record.kind === "experience" || record.kind === "governance") {
+    if (record.kind === "capture" || record.kind === "experience" || record.kind === "governance" ||
+      record.kind === "message" || record.kind === "receipt" || record.kind === "unread" || record.kind === "subscription") {
       if (this.storageKind() === "sqlite") {
         const removed = this.db.prepare(`DELETE FROM team_changes WHERE id=(SELECT MAX(id) FROM team_changes)
           AND project=? AND record_id=?`).run(record.project, row.lastInsertRowid);
         if (removed.changes !== 1) throw new Error("Missing private record projection");
       }
     } else this.trackChange(record.project, "record_id", row.lastInsertRowid);
+  }
+
+  // 同表也有纯文本记录，不依赖优化器对 WHERE 的求值顺序。精确比较顶层属性，
+  // 避免把正文中的收件人、嵌套 JSON 或转义字符串当成授权或路由信息。
+  private messageField(field: "to" | "feature" | "agent") {
+    const engine = this.storageKind();
+    const json = `json_extract(r.content,'$.${field}')`;
+    // 先检查 JSON 类型。直接转成文本会将数字 123 投递给成员 "123"。
+    const isString = engine === "postgresql" ? `json_typeof(r.content::json->'${field}')='string'`
+      : engine === "mysql" ? `json_type(${json})='STRING'` : `json_type(r.content,'$.${field}')='text'`;
+    const value = engine === "postgresql" ? `(r.content::json->>'${field}') COLLATE "C"`
+      : engine === "mysql" ? `json_unquote(${json}) COLLATE utf8mb4_0900_bin` : json;
+    return `(CASE WHEN r.kind='message' THEN CASE WHEN ${isString} THEN ${value} END END)`;
+  }
+
+  private messageSource(box: "inbox" | "sent" | "either") {
+    const recipient = this.messageField("to") + "=@member";
+    const sender = "r.author=@member";
+    const visible = box === "inbox" ? recipient : box === "sent" ? sender : `(${sender} OR ${recipient})`;
+    return `FROM team_records r LEFT JOIN team_records a
+      ON a.project=r.project AND a.kind='receipt' AND a.key=r.key AND a.revision=1
+      WHERE r.project=@project AND r.kind='message' AND r.revision=1 AND ${visible}`;
+  }
+
+  messageRows(project: string, member: string, options: {
+    box: "inbox" | "sent" | "either"; limit: number; id?: string; before?: string;
+    agent?: string; feature?: string; unread?: boolean;
+  }): TeamMessage[] | null {
+    const { box, limit, id, before, agent, feature, unread } = options;
+    const params: Record<string, string | number> = { project, member, limit };
+    let source = this.messageSource(box);
+    if (id) { source += " AND r.key=@id"; params.id = id; }
+    if (agent) { source += ` AND ${this.messageField("agent")}=@agent`; params.agent = agent; }
+    if (feature) { source += ` AND ${this.messageField("feature")}=@feature`; params.feature = feature; }
+    if (before) {
+      // 已确认的上一页末项仍是有效锚点，不暴露跨项目的自增序号。
+      const anchor = this.db.prepare(`SELECT r.id ${source} AND r.key=@before`)
+        .pluck().get({ ...params, before }) as number | undefined;
+      if (anchor === undefined) return null;
+      source += " AND r.id<@anchor";
+      params.anchor = anchor;
+    }
+    if (unread) source += " AND a.id IS NULL";
+    const rows = this.db.prepare(`SELECT r.key,r.author,r.content,r.createdAt,a.createdAt AS read_at
+      ${source} ORDER BY r.id DESC LIMIT @limit`).all(params) as
+      { key: string; author: string; content: string; createdAt: string; read_at: string | null }[];
+    return rows.map(row => {
+      const { to, content, feature, agent, replyTo } = JSON.parse(row.content);
+      return { id: row.key, from: row.author, to, content, createdAt: row.createdAt, readAt: row.read_at,
+        ...(feature && { feature }), ...(agent && { agent }), ...(replyTo && { replyTo }) };
+    });
   }
 
   experienceHistory(project: string, key: string, offset: number, limit: number) {
@@ -963,6 +1015,12 @@ export class TeamRepositories {
     key?: string; contains?: string[]; query?: string; offset?: number; limit?: number;
   } = {}) {
     const { key, contains = [], query, limit = 1, offset = 0 } = options;
+    // 精确单键沿 (project,kind,key,revision) 倒序取最新一条。仅在没有内容过滤时使用。
+    if (key !== undefined && !contains.length && !query && offset === 0 && limit > 0) {
+      return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records
+        WHERE project=? AND kind=? AND key=? ORDER BY revision DESC LIMIT 1`)
+        .all(project, kind, key) as TeamStoredRecord[];
+    }
     const find = this.storageKind() === "postgresql" ? "strpos" : "instr";
     const filters = ["r.project=@project", "r.kind=@kind", `NOT EXISTS (SELECT 1 FROM team_records n
       WHERE n.project=r.project AND n.kind=r.kind AND n.key=r.key AND n.revision>r.revision)`];

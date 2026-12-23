@@ -1,0 +1,78 @@
+:root {
+  --pine:#123f39; --jade:#146b57; --ink:#203e38; --muted:#536e67;
+  --paper:#f4f8f5; --bud:#daef9b; --line:#d6e4df;
+  background:var(--paper); color:var(--ink);
+  font:16px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body, h1, h2, p { margin:0 }
+body { overflow-wrap:anywhere }
+button,input,textarea { color:inherit; font:inherit; border:1px solid var(--line); border-radius:7px; background:white; padding:8px 13px }
+button { cursor:pointer; font-weight:550; font-size:14px; min-height:40px }
+button:hover { background:var(--paper); border-color:var(--jade) }
+button:disabled { opacity:.55; cursor:wait }
+input:not([type=checkbox]),textarea { display:block; width:100%; min-width:0; margin-top:5px }
+textarea { resize:vertical }
+input[type=checkbox] { accent-color:var(--jade) }
+input:read-only:not([type=checkbox]) { background:var(--paper) }
+:focus-visible { outline:3px solid #3b936c; outline-offset:2px }
+label,legend { display:block; font-size:14px; font-weight:550; margin:15px 0 }
+.primary { background:var(--pine); color:white; border-color:var(--pine); padding-inline:20px }
+.primary:hover { background:var(--jade) }
+header,.toolbar,.actions,nav,.brand,#account,.headline { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+header,.toolbar,.headline { justify-content:space-between }
+header { padding:16px max(5vw,calc(50% - 625px)); border-bottom:1px solid var(--line); background:white }
+.brand { color:var(--pine); gap:6px; font-size:24px; font-weight:750; letter-spacing:-1px }
+.brand span { margin-left:12px; border-left:1px solid var(--line); padding-left:18px; font:600 16px system-ui; letter-spacing:0 }
+#identity, time, code { font:14px/1.6 ui-monospace,monospace; color:var(--muted) }
+main { margin:30px auto; width:min(90%,1250px) }
+#login { margin:clamp(36px,12vh,148px) auto 0; max-width:840px; display:grid; grid-template-columns:1fr 1.35fr; border:1px solid var(--line); border-radius:18px; background:white; overflow:hidden }
+#login svg { width:100%; height:100%; background:#e4efdf; padding:12% }
+#login div { padding:clamp(24px,4vw,52px) }
+h1 { font-size:28px; letter-spacing:-.03em }
+#login button { width:100%; margin-top:10px; min-height:46px }
+p,footer { color:var(--muted); font-size:14px; margin-top:10px }
+.toolbar { margin-bottom:18px }
+nav { gap:5px }
+nav button { background:none; border:0; border-bottom:3px solid transparent; border-radius:0; font-size:16px }
+nav button[aria-current] { color:var(--jade); border-color:var(--jade) }
+#count:not(:empty) { display:inline-block; padding:0 7px; background:var(--bud); border-radius:16px; font-size:13px; color:var(--pine) }
+.panes { display:grid; grid-template-columns:minmax(310px,34%) 1fr; background:white; border:1px solid var(--line); border-radius:12px; overflow:hidden; min-height:58vh }
+.rail { border-right:1px solid var(--line); overflow:auto; max-height:72vh }
+#filters { display:grid; grid-template-columns:1fr 1fr auto; align-items:center; gap:9px; padding:16px; border-bottom:1px solid var(--line) }
+#filters input { margin:0; font-size:14px; padding-inline:8px }
+#filters label { grid-column:1/-1; margin:0; color:var(--muted) }
+#rows button { display:block; width:100%; text-align:left; border:none; border-bottom:1px solid var(--line); border-radius:0; padding:17px 21px; overflow-wrap:anywhere }
+#rows button[aria-current] { background:#e8f3eb; box-shadow:inset 4px 0 var(--jade) }
+#rows time { font-size:12px }
+#rows p { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-weight:400; margin-top:4px }
+#rows .new::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--jade); margin-right:8px }
+#more { margin:16px }
+article { padding:clamp(22px,3.4vw,46px); min-width:0 }
+article h2 { font-size:23px; line-height:1.35 }
+.text { white-space:pre-wrap; color:var(--ink); font-size:17px; line-height:1.85; margin:24px 0; border-top:1px solid var(--line); padding-top:24px; max-width:72ch }
+article .actions { margin-top:22px }
+article ol { padding-left:22px }
+article li { padding:10px 0; border-bottom:1px solid var(--line) }
+.empty { padding:26px; font-size:15px; color:var(--muted) }
+dialog { color:var(--ink); border:none; border-radius:16px; width:min(92%,500px); padding:28px }
+dialog::backdrop { background:#092f2b80 }
+dialog .actions { justify-content:end }
+fieldset { border:1px solid var(--line); border-radius:7px; padding:10px }
+fieldset label { display:inline; margin-right:8px }
+#notice,#error { color:#9b371e; font-weight:550 }
+#notice:not(:empty) { padding:12px 18px; margin:12px auto; max-width:840px; background:#fff3e8; border-radius:8px }
+@media(max-width:760px) {
+  #login,.panes { grid-template-columns:1fr }
+  #login svg { height:135px; padding:8px }
+  main { margin-top:16px; width:94% }
+  #login { margin-top:16px }
+  .rail { max-height:38vh; border-right:0; border-bottom:1px solid var(--line) }
+  nav button { padding:8px }
+  header { padding:14px 4% }
+  #account { justify-content:space-between; width:100% }
+  #filters { gap:6px; padding:12px }
+  .toolbar { gap:10px }
+  dialog { padding:20px }
+}

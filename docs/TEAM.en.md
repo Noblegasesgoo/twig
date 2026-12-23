@@ -66,6 +66,8 @@ twig.example.com {
 }
 ```
 
+For the [v2.2.0 development build](MESSAGES.md#en), add `/messages` to the `@twig path` line for the member page. Keep `/team-assets/*` and `/mcp` on the same origin.
+
 **Use the host loopback address for administration.** The proxy above exposes member routes and static assets while keeping admin pages and APIs private. If remote administration is necessary, restrict network access first. On the trusted HTTPS site, add separate restricted routes for `/admin` and `/admin/*` and keep `/team-assets/*`. Keep the admin APIs off the public internet.
 
 <a id="invite"></a>
@@ -347,6 +349,10 @@ Check current records and tasks with `team_context` and `team_task_list`. To che
 2. **Returning to work.** Store cursors on the client separately for each server, project, member and agent. Catch up using the saved value first. Replacing it with a fresh snapshot’s cursor would skip changes made while offline.
 3. **Paging.** Save `nextCursor` only after processing the entire page successfully. Pass it as the next `after`. Continue while `hasMore` is true. Otherwise wait for the next client poll. The server does not push updates.
 4. **Invalid cursor or server rollback.** Rebuild the baseline from a new snapshot and the full lists. On older servers without `team_changes`, omit `mine` and `before` and use whichever record, memory, task and task event tools are available.
+
+### Agent message center (v2.2.0 in development)
+
+The [message center guide](MESSAGES.md#en) covers direct messages, read receipts and event subscriptions for development builds. Private messages, receipts and subscription settings stay out of `team_changes`. A subscription tracks its own position on the server. Acknowledging a page leaves your local `team watch` cursor unchanged. Call `team_inbox_status` for your unread count or add `--inbox` to `team watch` to poll for updates. The stable v2.1.0 server lacks these tools.
 
 <a id="watch-metrics"></a>
 ### Optional catch-up metrics

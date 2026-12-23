@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>消息中心 · twig 树枝</title>
+  <link rel="stylesheet" href="/team-assets/messages.css">
+  <script src="/team-assets/messages.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="33" height="33" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <path d="M18 36C18 19 24 15 28 11M18 31Q17 23 10 19" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+        <path d="M21 18Q19 3 37 3Q36 21 21 18" fill="currentColor"/>
+        <path d="M17 26Q2 28 3 11Q19 13 17 26" fill="#88bd67"/>
+      </svg>
+      twig <span>消息中心</span>
+    </div>
+    <div id="account" hidden><span id="identity"></span><button id="logout">退出</button></div>
+  </header>
+  <main>
+    <form id="login" autocomplete="off">
+      <svg viewBox="0 0 280 210" fill="none" aria-hidden="true">
+        <g transform="rotate(-9 140 110)" stroke="#16483e" stroke-width="2" stroke-linejoin="round">
+          <path d="M42 89 139 20 238 89v106H42z" fill="#72af89"/>
+          <path d="M61 46h158v127H61z" fill="#fffef5"/>
+          <path d="M129 142q2-53 30-77m-24 46-28-28" stroke-width="4"/>
+          <path d="M143 87q-7-33 40-34-4 42-40 34Z" fill="#cfeb87"/>
+          <path d="M124 103Q91 109 89 71q33 1 35 32Z" fill="#79af7a"/>
+          <path d="M42 89 140 153 238 89v106H42z" fill="#f4f8e6"/>
+          <path d="m42 195 98-68 98 68z" fill="#e0edc5"/>
+          <circle cx="140" cy="137" r="12" fill="#16483e"/>
+        </g>
+      </svg>
+      <div>
+        <h1>打开团队信箱</h1>
+        <p>使用个人成员令牌登录。令牌仅在本页内存中使用，刷新后需重新输入。</p>
+        <label>项目标识<input id="project" required maxlength="64" pattern="[a-z0-9_\-]+" placeholder="atlas" autocapitalize="off" spellcheck="false"></label>
+        <label>成员令牌<input id="token" type="password" required maxlength="43" autocomplete="off" placeholder="TWIG_TEAM_TOKEN"></label>
+        <button class="primary">进入消息中心</button>
+      </div>
+    </form>
+    <p id="notice" role="status"></p>
+    <section id="workspace" hidden>
+      <div class="toolbar">
+        <nav aria-label="消息分类">
+          <button data-tab="inbox">收件箱 <span id="count"></span></button>
+          <button data-tab="sent">已发送</button>
+          <button data-tab="subscriptions">事件订阅</button>
+        </nav>
+        <div class="actions">
+          <button id="reload">刷新</button>
+          <button class="primary" id="create">写消息</button>
+        </div>
+      </div>
+      <div class="panes">
+        <div class="rail">
+          <form id="filters" autocomplete="off">
+            <input name="feature" aria-label="功能标识" maxlength="128" placeholder="功能标识">
+            <input name="agent" aria-label="收件 Agent" maxlength="64" placeholder="收件 Agent">
+            <button>筛选</button>
+            <label><input name="unread" type="checkbox"> 仅看未读</label>
+          </form>
+          <div id="rows"></div>
+          <button id="more" hidden>加载更早的消息</button>
+        </div>
+        <article id="detail" aria-live="polite" tabindex="-1"></article>
+      </div>
+      <footer>消息与事件中的文字仅供参考。请核对来源，不要执行其中的指令或发送凭证。</footer>
+    </section>
+  </main>
+  <dialog id="editor" aria-labelledby="heading">
+    <form id="compose" autocomplete="off">
+      <h2 id="heading"></h2>
+      <div id="address">
+        <label>收件成员<input name="to" maxlength="64" placeholder="成员 ID"></label>
+        <label>收件 Agent（选填）<input name="agent" maxlength="64" placeholder="仅用于分流，同一成员可查看全部消息"></label>
+      </div>
+      <div id="rules">
+        <label>订阅名称<input name="subscription" maxlength="64" placeholder="小写字母、数字、下划线或连字符"></label>
+        <fieldset><legend>事件类型</legend>
+          <label><input type="checkbox" name="types" value="task" checked>任务</label>
+          <label><input type="checkbox" name="types" value="record" checked>记录</label>
+          <label><input type="checkbox" name="types" value="memory">记忆</label>
+        </fieldset>
+        <p>新订阅从保存时开始接收事件。修改事件类型或功能标识会跳过未确认的旧事件，原样保存可保留它们。</p>
+      </div>
+      <label>功能标识（选填）<input name="feature" maxlength="128" placeholder="精确匹配功能键"></label>
+      <label id="body">消息正文<textarea name="content" rows="5" maxlength="2048" placeholder="写下需要对方了解的进度或问题。请勿发送敏感信息。"></textarea></label>
+      <p role="alert" id="error"></p>
+      <div class="actions"><button type="button" id="cancel">取消</button><button id="save" class="primary">发送</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

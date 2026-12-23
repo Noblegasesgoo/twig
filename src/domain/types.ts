@@ -370,7 +370,8 @@ export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
 }
 
 /** Reserved record types. Only reviewed knowledge and effective policy reach readers. */
-export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate" | "experience" | "governance" | "capture";
+export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate" | "experience" | "governance" | "capture"
+  | "message" | "receipt" | "unread" | "subscription";
 export type TeamStoredRecord = Omit<TeamRecord, "kind"> & { kind: TeamKind | TeamLibraryKind };
 export interface TeamKnowledge {
   kind: "stack" | "rule" | "archive" | "api" | "table" | "impact";
@@ -617,7 +618,39 @@ export interface TeamExperiencePage {
   nextOffset: number | null;
 }
 
+export interface TeamMessage {
+  id: string;
+  from: string;
+  to: string;
+  content: string;
+  createdAt: string;
+  readAt: string | null;
+  feature?: string;
+  agent?: string;
+  replyTo?: string;
+}
+
+export interface TeamMessagePage {
+  items: TeamMessage[];
+  nextBefore: string | null;
+}
+
+export interface TeamSubscription {
+  name: string;
+  types: TeamChange["type"][];
+  feature?: string;
+  revision: number;
+  after: string | null;
+}
+
+export interface TeamSubscriptionEvents extends TeamChanges {
+  name: string;
+  revision: number;
+  after: string | null;
+}
+
 export interface TeamStart extends TeamProject {
+  messageCenter?: { unread: number; subscriptions: number };
   experiences?: TeamExperiencePage & { ttlDays: number; guidance: string };
   knowledge: TeamKnowledgePage;
   member: string;

@@ -14,6 +14,7 @@ interface WatchOptions {
   feature?: string;
   once?: boolean;
   full?: boolean;
+  inbox?: boolean;
   renew?: boolean;
   syncGit?: boolean;
   repo?: string;
@@ -140,6 +141,8 @@ export async function watchTeam(opts: WatchOptions, emit: Emit, signal: AbortSig
   let state: State | undefined;
   let pending: Snapshot | undefined;
   let member: string | undefined;
+  let inboxRevision: number | undefined;
+  let nextInboxPoll = 0;
   let retry = 1;
   const wait = (seconds: number) => sleep(seconds * 1000, undefined, { signal }).catch(error => {
     if (!signal.aborted) throw error;
@@ -193,6 +196,18 @@ export async function watchTeam(opts: WatchOptions, emit: Emit, signal: AbortSig
             metrics?.emitted();
             state.save({ ...state.position!, cursor: event.cursor });
             metrics?.saved();
+          }
+          // 即使公开流持续有积压，也要按间隔轮询收件箱。单轮模式只在追平时查询一次。
+          if (opts.inbox && !signal.aborted && (!page.hasMore || (!opts.once && performance.now() >= nextInboxPoll))) {
+            const inbox = await call<{ member: string; revision: number; unread: number }>("team_inbox_status");
+            if (signal.aborted) return;
+            if (inbox?.member !== member || !Number.isSafeInteger(inbox.revision) || inbox.revision < 0 ||
+              !Number.isSafeInteger(inbox.unread) || inbox.unread < 0) throw new Error("成员或未读消息状态无效");
+            if (inboxRevision === undefined ? inbox.unread > 0 : inboxRevision !== inbox.revision) {
+              await emit({ type: "inbox", unread: inbox.unread, revision: inbox.revision });
+            }
+            inboxRevision = inbox.revision;
+            nextInboxPoll = performance.now() + +interval * 1000;
           }
           retry = 1;
           if (!page.hasMore) {

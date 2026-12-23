@@ -14,7 +14,7 @@ import { teamDatabaseConfig } from "../storage/teamConnection.js";
 import { TeamRepositories, TeamUpgradeRequired } from "../storage/repositories.js";
 import { checkedPath } from "./dataPaths.js";
 import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
-import { TeamGovernance } from "./teamGovernance.js";
+import { TeamSubscriptions } from "./teamSubscriptions.js";
 
 export { TeamError };
 const kind = z.enum(["spec", "decision", "progress", "handoff"]);
@@ -89,7 +89,7 @@ function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): 
   return { ...event, status: invalidated ? "invalidated" : expired ? "expired" : "active" };
 }
 
-export class TeamService extends TeamGovernance {
+export class TeamService extends TeamSubscriptions {
   protected readonly repos: TeamRepositories;
   protected readonly dir: string;
 
@@ -151,8 +151,11 @@ export class TeamService extends TeamGovernance {
       const memories = (key?: string) => page(this.repos.memories({
         project, scope: key ? "feature" : "project", feature: key,
       }, member, asOf, 0, limit + 1).map(row => memoryRecord(row, asOf)));
+      const unread = this.unreadMessages(project, member);
+      const subscriptions = this.subscriptionCount(project, member);
       return {
         project, name, member, role, asOf,
+        ...(unread || subscriptions ? { messageCenter: { unread, subscriptions } } : {}),
         ...this.experienceContext(project, role, asOf),
         knowledge: this.knowledgePage({ project, limit }),
         specs: records("spec"), decisions: records("decision"),
