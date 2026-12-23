@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { hash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { TeamConnection, teamDatabaseConfig, type Parameter, type TeamSqlConfig } from "./teamConnection.js";
 import Database from "better-sqlite3";
@@ -925,7 +925,21 @@ export class TeamRepositories {
     }
     const row = this.db.prepare(`INSERT INTO team_records(file_id,project,kind,key,revision,content,author,createdAt)
       VALUES (@fileId,@project,@kind,@key,@revision,@content,@author,@createdAt)${this.returningId()}`).run({ ...record, fileId });
-    this.trackChange(record.project, "record_id", row.lastInsertRowid);
+    // 治理记录含未审核信息。SQLite 旧触发器在当前写事务内生成的最后一行
+    // 必须一并撤回，连草稿的键、作者和游标也不能对成员公开。
+    if (record.kind === "capture" || record.kind === "experience" || record.kind === "governance") {
+      if (this.storageKind() === "sqlite") {
+        const removed = this.db.prepare(`DELETE FROM team_changes WHERE id=(SELECT MAX(id) FROM team_changes)
+          AND project=? AND record_id=?`).run(record.project, row.lastInsertRowid);
+        if (removed.changes !== 1) throw new Error("Missing private record projection");
+      }
+    } else this.trackChange(record.project, "record_id", row.lastInsertRowid);
+  }
+
+  experienceHistory(project: string, key: string, offset: number, limit: number) {
+    return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records
+      WHERE project=? AND kind='experience' AND key=? ORDER BY revision DESC LIMIT ? OFFSET ?`)
+      .all(project, key, limit, offset) as TeamStoredRecord[];
   }
 
   records(input: TeamContextInput, latest: boolean, offset: number, limit: number) {
@@ -1362,3 +1376,118 @@ export const businessSql = {
     };
   },
 };
+
+// Anonymous, disposable join table. SQLite can spill pages instead of keeping
+// every call site in the JS heap. No connection to a project or a team DB.
+export function openScanJoins() {
+  const db = new Database("");
+  try {
+    db.exec(`PRAGMA journal_mode=OFF;
+      PRAGMA cache_size=-2048;
+      CREATE TABLE facts (kind TEXT, lookup TEXT, value TEXT);
+      CREATE INDEX matching ON facts(kind, lookup);
+      BEGIN`);
+    const insert = db.prepare("INSERT INTO facts VALUES (?, ?, ?)");
+    const clients = db.prepare("SELECT value FROM facts WHERE kind='client' ORDER BY rowid").pluck();
+    const find = db.prepare("SELECT value FROM facts WHERE kind=? AND lookup=? ORDER BY rowid LIMIT ?").pluck();
+    return {
+      add(kind: "client" | "server" | "use", key: string, value: string) { insert.run(kind, key, value); },
+      clients() { return clients.iterate() as IterableIterator<string>; },
+      find(kind: "server" | "use", key: string, limit: number) {
+        return find.all(kind, key, limit) as string[];
+      },
+      close() { db.close(); },
+    };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+// 每组输入与参数使用独立的本地缓存。正在扫描的结果单独暂存，只有 finish 才替换成功基线。
+const scanState = `CREATE TABLE scan_state (
+  id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT NOT NULL, generation INTEGER NOT NULL,
+  active INTEGER NOT NULL CHECK(active IN (0,1))
+) STRICT`;
+const scanFiles = `CREATE TABLE scan_files (
+  key TEXT PRIMARY KEY, saved TEXT, pending TEXT, seen INTEGER NOT NULL,
+  CHECK(saved IS NOT NULL OR pending IS NOT NULL)
+) STRICT`;
+
+export function scanCacheStore(file: string, identity: string, resume: boolean, create: boolean) {
+  let db: Database.Database;
+  const noScan = new Error("没有相同参数的未完成扫描可供续扫");
+  const busy = new Error("本地扫描缓存已有其他写入，请稍后重试");
+  function close() {
+    if (db?.open) db.close(); // 自动回滚未提交的批次。
+  }
+  function protect<T>(fn: () => T): T {
+    try { return fn(); }
+    catch (error) {
+      close();
+      if (error === noScan) throw noScan;
+      if (error === busy || (error instanceof Database.SqliteError && error.code === "SQLITE_BUSY")) throw busy;
+      throw new Error("本地扫描缓存损坏、版本不兼容或不可读写");
+    }
+  }
+  return protect(() => {
+    db = new Database(file, { fileMustExist: true, timeout: 0 });
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; BEGIN IMMEDIATE");
+    if (create) {
+      db.exec(scanState);
+      db.exec(scanFiles);
+      db.prepare("INSERT INTO scan_state VALUES (1, ?, 0, 0)").run(identity);
+    } else {
+      const schema = db.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name").pluck().all();
+      if (schema.length !== 2 || schema[0] !== scanFiles || schema[1] !== scanState ||
+          db.pragma("journal_mode", { simple: true }) !== "delete" ||
+          db.pragma("quick_check", { simple: true }) !== "ok") throw new Error();
+      const state = db.prepare("SELECT identity, active FROM scan_state").get() as { identity: string; active: number } | undefined;
+      if (state?.identity !== identity) throw new Error();
+      if (resume && !state.active) throw noScan;
+    }
+    if (!resume) db.exec("DELETE FROM scan_files WHERE saved IS NULL; UPDATE scan_files SET pending=NULL WHERE pending IS NOT NULL");
+    const generation = db.prepare("UPDATE scan_state SET generation=generation+1, active=1 RETURNING generation").pluck().get();
+    const current = db.prepare("SELECT generation FROM scan_state").pluck();
+    // 提交后立即重新独占写入。间隙内若有其他进程接手，本进程不得继续。
+    function checkpoint() {
+      protect(() => {
+        db.exec("COMMIT; BEGIN IMMEDIATE");
+        if (current.get() !== generation) throw busy;
+      });
+    }
+    checkpoint();
+    const read = db.prepare("UPDATE scan_files SET seen=? WHERE key=? RETURNING coalesce(pending,saved)").pluck();
+    const write = db.prepare(`INSERT INTO scan_files(key,pending,seen) VALUES(?,?,?)
+      ON CONFLICT(key) DO UPDATE SET pending=excluded.pending,seen=excluded.seen`);
+    const digest = (key: string, value: string) => hash("sha256", identity + key + value);
+    return {
+      get(key: string) {
+        return protect(() => {
+          const record = read.get(generation, key) as string | undefined;
+          if (record === undefined) return;
+          const value = record.slice(64);
+          if (digest(key, value) !== record.slice(0, 64)) throw new Error();
+          return value;
+        });
+      },
+      put(key: string, value: string) {
+        protect(() => {
+          if (!/^[0-9a-f]{64}$/.test(key)) throw new Error();
+          JSON.parse(value);
+          write.run(key, digest(key, value) + value, generation);
+        });
+      },
+      checkpoint,
+      finish() {
+        protect(() => {
+          db.prepare("DELETE FROM scan_files WHERE seen<>?").run(generation);
+          db.exec(`UPDATE scan_files SET saved=pending,pending=NULL WHERE pending IS NOT NULL;
+            UPDATE scan_state SET active=0; COMMIT`);
+          close();
+        });
+      },
+      close,
+    };
+  });
+}

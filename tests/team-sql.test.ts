@@ -244,6 +244,64 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
     }
   }, 30000);
 
+  it.skipIf(skip)(`${kind} 经验草稿隔离、跨连接审核、状态过滤与双写审计`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    expect(teamDatabaseConfig()?.kind ?? "sqlite").toBe(kind);
+    const service = new TeamService(dir), peer = new TeamService(dir);
+    const project = randomUUID(), member = randomUUID(), reader = randomUUID();
+    const archives = (folder: "records" | "audit") => readdirSync(join(dir, folder)).map(file =>
+      JSON.parse(readFileSync(join(dir, folder, file), "utf8")));
+    try {
+      service.addProject(project, "经验治理");
+      const token = service.addMember(member), other = service.addMember(reader);
+      service.grant(project, member, "editor");
+      service.grant(project, reader, "reader");
+      const admin = service.adminRotate();
+      const list = (status?: string) => peer.adminGovernance(admin, { project, action: "list", status });
+      expect(list()).toMatchObject({ policy: { enabled: false, revision: 0 }, items: [] });
+      const task = { project, key: "联调 ?@key' 🌱" };
+      service.taskWrite(token, { ...task, action: "create", expectedRevision: 0, title: "验证发布" });
+      const claimed = service.taskWrite(token, { ...task, action: "claim", expectedRevision: 1, session: "client" });
+      service.adminGovernance(admin, { project, action: "policy", enabled: true, ttlDays: 60, expectedRevision: 0 });
+      const after = peer.start(other, { project }).changeCursor;
+      const draft = { category: "practice", title: "回归 café", content: '核对 "École" 🌱', source: "docs/check.md" } as const;
+      const { key, revision } = service.capture(token, {
+        project, task: task.key, expectedRevision: claimed.revision, lease: claimed.lease!, draft,
+      });
+      expect(revision).toBe(1);
+      expect(list("pending")).toMatchObject({
+        policy: { enabled: true, ttlDays: 60, revision: 1 }, items: [{ ...draft, key, revision, status: "pending" }],
+      });
+      expect(list("published")).toMatchObject({ items: [] });
+      expect(peer.experiences(other, { project }).items).toEqual([]);
+      expect(peer.context(other, { project }).items).toEqual([]);
+      expect(peer.changes(other, { project, after }).items).toEqual([]);
+      expect(peer.start(other, { project }).changeCursor).toBe(after);
+
+      const review = { project, action: "review", decision: "publish", key, expectedRevision: revision, reason: "已复核" };
+      peer.adminGovernance(admin, review);
+      expect(() => service.adminGovernance(admin, review)).toThrow(expect.objectContaining({ code: "conflict" }));
+      expect(list("pending")).toMatchObject({ items: [] });
+      expect(list("published")).toMatchObject({ items: [{ key, revision: 2, status: "published" }] });
+      expect(service.experiences(other, { project }).items).toMatchObject([{ ...draft, key, revision: 2 }]);
+
+      const records = archives("records").filter(row => row.key === key).sort((a, b) => a.revision - b.revision);
+      expect(records.map(row => [row.revision, JSON.parse(row.content).status])).toEqual([[1, "pending"], [2, "published"]]);
+      const audit = peer.adminOverview(admin, { project }).audit.items;
+      expect(audit.filter(row => row.target === key)).toMatchObject([
+        { actor: "@admin", revision: 2 }, { actor: member, revision: 1 },
+      ]);
+      expect(archives("audit").filter(row => row.project === project).sort((a, b) => b.id - a.id)).toEqual(audit);
+      const files = JSON.stringify([records, audit]);
+      expect(files).not.toContain(claimed.lease);
+      expect(JSON.stringify(audit)).not.toContain(draft.title);
+      service.adminRevoke();
+    } finally {
+      peer.close();
+      service.close();
+    }
+  }, 30000);
+
   it.skipIf(skip)(`${kind} 跨连接范围冲突、知识导入与退役、规范提案及版本化完成审核`, () => {
     if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
     expect(teamDatabaseConfig()?.kind ?? "sqlite").toBe(kind);

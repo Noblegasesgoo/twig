@@ -370,7 +370,7 @@ export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
 }
 
 /** Reserved record types. Only reviewed knowledge and effective policy reach readers. */
-export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate";
+export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate" | "experience" | "governance" | "capture";
 export type TeamStoredRecord = Omit<TeamRecord, "kind"> & { kind: TeamKind | TeamLibraryKind };
 export interface TeamKnowledge {
   kind: "stack" | "rule" | "archive" | "api" | "table" | "impact";
@@ -597,7 +597,28 @@ export interface TeamChanges {
   hasMore: boolean;
 }
 
+export interface TeamExperience {
+  key: string;
+  revision: number;
+  category: "pitfall" | "practice" | "decision";
+  title: string;
+  content: string;
+  source: string;
+  task: string;
+  taskRevision: number;
+  author: string;
+  expiresAt: string;
+  score: number;
+  breakdown: string[];
+}
+
+export interface TeamExperiencePage {
+  items: TeamExperience[];
+  nextOffset: number | null;
+}
+
 export interface TeamStart extends TeamProject {
+  experiences?: TeamExperiencePage & { ttlDays: number; guidance: string };
   knowledge: TeamKnowledgePage;
   member: string;
   role: TeamRole;
@@ -618,6 +639,7 @@ export type TeamAuditAction = "admin.rotate" | "admin.revoke" | "project.add" | 
   | "member.revoke" | "grant" | "ungrant" | "invite.create" | "invite.revoke" | "invite.redeem"
   | "knowledge.import" | "knowledge.retire" | "policy.update" | "spec.propose" | "spec.approve" | "spec.reject" | "gate.review"
   | "record.publish" | "memory.write" | "memory.invalidate" | `task.${TeamTaskAction}`
+  | `experience.${"policy" | "capture" | "skip" | "publish" | "reject" | "merge" | "retire" | "revalidate" | "rollback"}`
   | `${"source" | "secret"}.${"create" | "rotate" | "revoke"}`
   | "source.authorize" | "source.catalog" | "source.read";
 

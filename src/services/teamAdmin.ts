@@ -10,6 +10,7 @@ import { currentTask } from "./teamTasks.js";
 import { StagedFiles } from "./stagedFiles.js";
 
 const messages = {
+  capture_required: "项目已启用自动记忆。先用 team_memory_capture 提交当前任务的可复用经验，或用 skipReason 说明跳过，再重试交接或完成。",
   invalid: "团队参数无效或指定的成员、项目或授权不存在",
   unauthorized: "团队令牌无效或已撤销",
   forbidden: "没有该项目的操作权限",

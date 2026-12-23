@@ -14,7 +14,7 @@ import { teamDatabaseConfig } from "../storage/teamConnection.js";
 import { TeamRepositories, TeamUpgradeRequired } from "../storage/repositories.js";
 import { checkedPath } from "./dataPaths.js";
 import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
-import { TeamLibrary } from "./teamLibrary.js";
+import { TeamGovernance } from "./teamGovernance.js";
 
 export { TeamError };
 const kind = z.enum(["spec", "decision", "progress", "handoff"]);
@@ -89,7 +89,7 @@ function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): 
   return { ...event, status: invalidated ? "invalidated" : expired ? "expired" : "active" };
 }
 
-export class TeamService extends TeamLibrary {
+export class TeamService extends TeamGovernance {
   protected readonly repos: TeamRepositories;
   protected readonly dir: string;
 
@@ -153,6 +153,7 @@ export class TeamService extends TeamLibrary {
       }, member, asOf, 0, limit + 1).map(row => memoryRecord(row, asOf)));
       return {
         project, name, member, role, asOf,
+        ...this.experienceContext(project, role, asOf),
         knowledge: this.knowledgePage({ project, limit }),
         specs: records("spec"), decisions: records("decision"),
         progress: records("progress", feature), handoffs: records("handoff", feature),
@@ -277,6 +278,7 @@ export class TeamService extends TeamLibrary {
       const query = parse(teamInputs.taskWrite, input);
       if (this.repos.role(query.project, author) !== "editor") throw new TeamError("forbidden");
       this.checkGate(query);
+      this.checkCapture(query, author);
       const change = writeTask(this.repos, query, author, fileId);
       if (typeof change === "string") throw new TeamError(change);
       lease = change.lease;

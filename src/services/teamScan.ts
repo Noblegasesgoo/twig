@@ -1,7 +1,9 @@
 import { KnowledgeIndex } from "./teamScanKnowledge.js";
+import { IndexBudget, scanLimits } from "./teamScanBudget.js";
+import { paused, ScanBatches } from "./teamScanBatches.js";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { basename, extname, join, parse, resolve } from "node:path";
-import type { ScanItem, ScanKind, ScanOptions, ScanReport } from "../domain/teamScan.js";
+import type { ScanItem, ScanKind, ScanOptions, ScanReport, ScanRepository } from "../domain/teamScan.js";
 
 const kinds: ScanKind[] = ["stack", "rule", "archive", "api", "table", "impact"];
 const skipDirectory = /^(?:node_modules|vendor|target|dist|out|build|coverage|cache|temp|tmp|public|lib|fixtures?|samples?|uploads?|docker|data|generated|__pycache__)$/i;
@@ -35,18 +37,6 @@ function roots(inputs: string[]) {
     dirs.add(root);
     return { repo, root };
   });
-}
-
-function readText(file: string, remaining: number): string | undefined {
-  // A link or FIFO substituted after readdir must never cause a read or block.
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > Math.min(remaining, 512 * 1024)) return;
-    const bytes = Buffer.alloc(stat.size);
-    if (readSync(fd, bytes) !== stat.size || bytes.includes(0)) return;
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } finally { closeSync(fd); }
 }
 
 function stack(name: string, body: string): string | undefined {
@@ -107,32 +97,81 @@ function markdown(repo: string, source: string, body: string): ScanItem[] {
 
 export function scanTeam(inputs: string[], options: ScanOptions = {}): ScanReport {
   const repos = roots(inputs);
+  const modes = [options.full, options.incremental, options.resume].filter(Boolean).length;
+  if (modes > 1) throw new Error("--full、--incremental、--resume 只能选择一种扫描模式");
+  if (options.maxBatches !== undefined && (!(options.incremental || options.resume) ||
+      !Number.isSafeInteger(options.maxBatches) || options.maxBatches <= 0)) {
+    throw new Error("--max-batches 需为正整数，且只能与 --incremental 或 --resume 一起使用");
+  }
   const filters = options.kind?.split(",").map(k => k.trim());
   if (filters?.some(k => !kinds.includes(k as ScanKind))) throw new Error("未知扫描类型，可选 " + kinds.join(","));
   if (options.repo !== undefined && !repos.some(r => r.repo === options.repo)) throw new Error("未知仓库别名");
   const report: ScanReport = { version: 1, preview: true, repositories: [], items: [] };
   const query = options.query?.trim().toLowerCase();
   const wants = (kind: ScanKind) => !filters || filters.includes(kind);
+  const groups = new Map(repos.map(({ repo }) => [repo, [] as ScanItem[]]));
+  function matches(item: ScanItem) {
+    if (!wants(item.kind) || (options.repo && item.repo !== options.repo)) return false;
+    return !query || [item.source, item.title, item.summary].some(v => v.toLowerCase().includes(query));
+  }
   function add(item: ScanItem) {
-    if (!wants(item.kind)) return;
-    if (options.repo && item.repo !== options.repo) return;
-    if (query && ![item.source, item.title, item.summary].some(v => v.toLowerCase().includes(query))) return;
-    report.items.push(item);
+    if (matches(item)) groups.get(item.repo)!.push(item);
+  }
+  function flush() {
+    for (const items of groups.values()) {
+      for (const item of items) report.items.push(item);
+      items.length = 0;
+    }
+  }
+  const safe = (value: string) => !sensitive.test(value);
+  const batches = modes ? new ScanBatches(repos, options, { wants, safe, matches, add }) : undefined;
+  if (batches) report.scan = batches.progress;
+
+  // Limit scratch storage to the largest accepted file in this scan.
+  let buffer: Buffer | undefined;
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  function readText(file: string, allowance: { remaining: number }): { body: string; bytes: Buffer } | undefined | null {
+    // A link or FIFO substituted after readdir must never cause a read or block.
+    let fd: number;
+    try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+    catch { return; }
+    try {
+      let stat;
+      try { stat = fstatSync(fd); } catch { return; }
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 512 * 1024) return;
+      batches?.beforeRead(stat.size);
+      if (stat.size > allowance.remaining) return null;
+      if (!buffer || buffer.length < stat.size) buffer = Buffer.alloc(stat.size);
+      const bytes = buffer.subarray(0, stat.size);
+      try {
+        const length = readSync(fd, bytes);
+        allowance.remaining -= length; // Count raw bytes including BOM and rejected content.
+        if (length !== stat.size || bytes.includes(0)) return;
+        return { body: decoder.decode(bytes), bytes };
+      } catch { return; }
+    } finally { closeSync(fd); }
   }
 
-  const index = new KnowledgeIndex(add, value => !sensitive.test(value), wants);
+  const slots = new IndexBudget();
+  const index = new KnowledgeIndex(slots, add, safe, wants);
+  const walkers = new Map<string, Generator<void>>();
 
   for (const { repo, root } of repos) {
-    const stats = { repo, files: 0, skipped: 0, truncated: false };
+    const stats: ScanRepository = { repo, files: 0, skipped: 0, truncated: false };
     report.repositories.push(stats);
+    function truncate(reason: keyof NonNullable<ScanRepository["limits"]>) {
+      stats.truncated = true;
+      const limits = stats.limits ??= {};
+      limits[reason] = (limits[reason] ?? 0) + 1;
+    }
     // HTTP impact may depend on servers in other repositories.
     const selected = !options.repo || options.repo === repo;
     const routes = wants("impact") || (selected && wants("api"));
     const rules = selected && wants("rule");
     const counts = new Map<string, { count: number; source: string }>();
-    let remaining = 128 * 1024 * 1024;
+    const bytes = batches?.bytes ?? { remaining: scanLimits.bytes };
     let budget = 50_000;
-    function walk(relative: string, depth: number) {
+    function* walk(relative: string, depth: number): Generator<void> {
       const directory = join(root, relative);
       let entries;
       try {
@@ -144,7 +183,8 @@ export function scanTeam(inputs: string[], options: ScanOptions = {}): ScanRepor
         return;
       }
       for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-        if (--budget < 0 || remaining <= 0) { stats.truncated = true; break; }
+        if (batches) batches.entry();
+        else if (--budget < 0) { truncate("entries"); return; }
         const name = entry.name;
         const source = relative ? relative + "/" + name : name;
         if (source.length > 242 || name.startsWith(".") || !/^[\p{L}\p{N} ()_.+-]+$/u.test(name)
@@ -153,9 +193,10 @@ export function scanTeam(inputs: string[], options: ScanOptions = {}): ScanRepor
           continue;
         }
         if (entry.isDirectory()) {
-          if (depth >= 32) stats.truncated = true;
+          if (depth >= 32) truncate("depth");
           if (depth >= 32 || skipDirectory.test(name)) stats.skipped++;
-          else walk(source, depth + 1);
+          else yield* walk(source, depth + 1);
+          if (budget < 0) return;
           continue;
         }
         if (!entry.isFile()) { stats.skipped++; continue; }
@@ -177,25 +218,49 @@ export function scanTeam(inputs: string[], options: ScanOptions = {}): ScanRepor
             || (/^(?:doc[s]?|archive[s]?|features?|spec[s]?)\//i.test(source) && /\.md$/i.test(name)));
         const manifest = selected && wants("stack") && (name === "package.json" || name === "pom.xml");
         if (!technical && !doc && !manifest) { stats.skipped++; continue; }
-        let body;
-        try { body = readText(join(root, source), remaining); } catch { /* unavailable or invalid UTF-8 */ }
-        if (body === undefined) { stats.skipped++; continue; }
-        remaining -= Buffer.byteLength(body);
-        stats.files++;
-        if (technical) {
-          if (!index.inspect(repo, source, body, selected)) stats.truncated = true;
-        } else if (doc) markdown(repo, source, body).forEach(add);
-        else {
-          const summary = stack(name, body);
-          if (summary) add({ kind: "stack", repo, source, title: name, summary });
+        // The stack still includes this extension. Do not even open a technical
+        // file if the global index has no slots left after redistribution.
+        if (!batches && technical && !slots.remaining && !(yield* slots.available())) {
+          truncate("knowledge");
+          stats.skipped++;
+          continue;
         }
+        const text = readText(join(root, source), bytes);
+        if (text === null) truncate("bytes");
+        if (!text) { stats.skipped++; continue; }
+        const { body } = text;
+        stats.files++;
+        const describe = (): ScanItem[] => {
+          if (doc) return markdown(repo, source, body);
+          const summary = stack(name, body);
+          return summary ? [{ kind: "stack", repo, source, title: name, summary }] : [];
+        };
+        if (batches) batches.file(repo, source, text, selected, technical, describe);
+        else if (technical) {
+          if (!(yield* index.inspect(repo, source, body, selected))) truncate("knowledge");
+        } else describe().forEach(add);
       }
     }
-    walk("", 0);
-    for (const [title, { source, count }] of counts) {
-      add({ kind: "stack", repo, source, title, summary: `${title} · ${count} 个文件，来源为首个示例` });
+    function* scan() {
+      yield* walk("", 0);
+      for (const [title, { source, count }] of counts) {
+        add({ kind: "stack", repo, source, title, summary: `${title} · ${count} 个文件，来源为首个示例` });
+      }
     }
+    walkers.set(repo, scan());
   }
-  if (wants("impact")) index.link();
-  return report;
+  try {
+    slots.run(walkers, scanLimits.knowledge);
+    // A resumed root may finish last. Preserve the CLI's input order.
+    flush();
+    if (batches) batches.finish(index);
+    else if (wants("impact")) index.link();
+    flush();
+    return report;
+  } catch (error) {
+    if (error !== paused) throw error;
+    return report; // No partial previews: only flush after every walker finished.
+  } finally {
+    batches?.close();
+  }
 }

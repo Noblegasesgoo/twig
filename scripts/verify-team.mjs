@@ -1,6 +1,6 @@
 // Run after npm run build. --docker exercises the shipped Compose file with a fresh, private volume.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -110,6 +110,17 @@ try {
   const writer = await connect(alice);
   const initial = await invoke(writer, "team_start", { project: "atlas" });
   assert.equal(initial.changeCursor, null);
+  // Use the same consumer and server address across both reads. Keep raw diagnostics local.
+  const measure = () => {
+    const result = spawnSync(process.execPath, ["dist/cli.js", "team", "watch", "--url", base + "/mcp",
+      "--project", "atlas", "--agent", "pilot", "--once", "--metrics"], {
+      env: { ...env, TWIG_HOME: join(dir, "watch-client"), TWIG_TEAM_TOKEN: bob },
+      encoding: "utf8", timeout: 20_000,
+    });
+    assert.equal(result.status, 0);
+    return result.stderr;
+  };
+  const idle = measure();
   const publish = await writer.callTool({ name: "team_publish", arguments: {
     ...record, content: "已联调，下一步补退款用例", expectedRevision: 0,
   } });
@@ -133,6 +144,27 @@ try {
   assert.equal(page.hasMore, true);
   assert.equal(page.nextCursor, page.items[1].cursor);
   assert.match(page.nextCursor, /^[a-f0-9]{32}$/);
+  const catchup = measure();
+  const summary = (input, ...args) => spawnSync(process.execPath, ["scripts/watch-summary.mjs", ...args],
+    { input, encoding: "utf8", env });
+  const diagnostics = idle + "private diagnostic\n" + catchup + idle + catchup;
+  const cleanRows = summary(diagnostics, "--extract");
+  assert.equal(cleanRows.status, 0);
+  assert.ok(!cleanRows.stdout.includes("private"));
+  const report = JSON.parse(summary(cleanRows.stdout).stdout);
+  assert.equal(report.sessions, 4);
+  const [empty, busy] = report.groups;
+  assert.equal(empty.firstChangeMs, null);
+  assert.equal(empty.totals.emptyPages, 2);
+  assert.equal(busy.totals.changesEmitted, 10);
+  assert.equal(busy.totals.cursorSaves, 10);
+  assert.ok(busy.firstChangeMs.p95 >= 0);
+  for (const invalid of [diagnostics, JSON.stringify({ ...JSON.parse(cleanRows.stdout.split("\n")[0]), extra: "private" })]) {
+    const rejected = summary(invalid);
+    assert.equal(rejected.status, 1);
+    assert.equal(rejected.stdout, "");
+    assert.ok(!rejected.stderr.includes("private"));
+  }
   await writer.close();
 
   await start(true);

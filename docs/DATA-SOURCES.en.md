@@ -78,6 +78,8 @@ export TWIG_TEAM_DATABASE_URL_FILE="$HOME/.config/twig-atlas/team.url"
 
 Alternatively, inject `TWIG_TEAM_DATABASE_URL` directly. Set only one variable. The file limit is 16 KiB. The only supported options are `sslmode=verify-full` and `sslmode=disable`. Without an option TLS defaults off only for `localhost`, `127.0.0.1` and `::1`. Use a trusted certificate and matching DNS name for remote connections. MySQL full verification requires a DNS name. Disable TLS only in a trusted, isolated environment.
 
+**First connection to MySQL 8.** When `caching_sha2_password` requires full authentication, initialization can fail even on loopback with TLS off. Use a hostname that matches the certificate and specify `?sslmode=verify-full` explicitly. For local tests, use `localhost` with a certificate covering that name. For a private CA, set `NODE_EXTRA_CA_CERTS` to the trusted CA certificate file in PEM format before starting Node.js. Give the service, admin commands and integration tests read access to that file. Both team and business database checks passed with this configuration on a fresh MySQL 8.0.46 instance.
+
 <a id="key"></a>
 ## 3. Configure an optional master key and allowed hosts
 

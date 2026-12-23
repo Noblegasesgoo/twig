@@ -4,6 +4,7 @@ import type { TeamChange, TeamChanges, TeamKnowledgePage, TeamMemoryPage, TeamPa
   TeamTask, TeamTaskPage } from "../domain/types.js";
 import { gitPosition, gitSummary, linkCommit, pendingCommits } from "./teamGit.js";
 import { activeTask, credential, endpoint, Offline, withClient, type CallTeam } from "./teamGitClient.js";
+import type { WatchMetrics } from "./teamWatchMetrics.js";
 import { checkpoint, cursor, digestFields } from "./teamWatchState.js";
 
 interface WatchOptions {
@@ -36,7 +37,7 @@ async function latest(call: CallTeam, change: TeamChange) {
   const { kind } = change;
   if (kind === "knowledge") return (await call<TeamKnowledgePage>("team_knowledge", { key })).items[0] ?? null;
   if (kind === "policy") return (await call<TeamKnowledgePage>("team_knowledge", { limit: 1 })).policy;
-  if (kind === "proposal" || kind === "gate") return null;
+  if (kind !== "spec" && kind !== "decision" && kind !== "progress" && kind !== "handoff") return null;
   return (await call<TeamPage>("team_context", { key, kind })).items[0] ?? null;
 }
 
@@ -51,6 +52,7 @@ async function snapshot(start: TeamStart, opts: WatchOptions, emit: Emit) {
     ["tasks", "team_task_list", { key: opts.feature }],
     ["myTasks", "team_task_list", { mine: true }],
     ["knowledge", "team_knowledge", {}],
+    ["experiences", "team_experiences", {}],
   ] as const;
   const more = sections.flatMap(([section, tool, filters]) => {
     const page = start[section];
@@ -124,7 +126,7 @@ async function updateTask(call: CallTeam, opts: WatchOptions, state: State, now:
   }
 }
 
-export async function watchTeam(opts: WatchOptions, emit: Emit, signal: AbortSignal) {
+export async function watchTeam(opts: WatchOptions, emit: Emit, signal: AbortSignal, metrics?: WatchMetrics) {
   const url = endpoint(opts.url);
   const interval = opts.interval ?? "15";
   if (!/^[0-9]{1,2}$/.test(interval) || +interval < 2 || +interval > 60) throw new Error("轮询间隔应为 2 至 60 秒");
@@ -144,7 +146,8 @@ export async function watchTeam(opts: WatchOptions, emit: Emit, signal: AbortSig
   });
   while (!signal.aborted) {
     try {
-      await withClient(url, opts.project, async call => {
+      await withClient(url, opts.project, async request => {
+        const call = metrics?.wrap(request) ?? request;
         const began = performance.now();
         const start = await call<TeamStart>("team_start", { feature: opts.feature });
         if (start.project !== opts.project || !start.member || (member && start.member !== member) ||
@@ -182,11 +185,14 @@ export async function watchTeam(opts: WatchOptions, emit: Emit, signal: AbortSig
             if (!value || !cursor.safeParse(value).success || seen.has(value)) throw new Error("变更游标无效或重复");
             seen.add(value);
           }
+          metrics?.page(page.items.length);
           for (const event of page.items) {
             if (signal.aborted) return;
             const current = await latest(call, event);
             await emit({ type: "change", event, current });
+            metrics?.emitted();
             state.save({ ...state.position!, cursor: event.cursor });
+            metrics?.saved();
           }
           retry = 1;
           if (!page.hasMore) {
@@ -200,6 +206,7 @@ export async function watchTeam(opts: WatchOptions, emit: Emit, signal: AbortSig
       if (signal.aborted) return;
       if (!(error instanceof Offline) || opts.once) throw error;
       await emit({ type: "offline", retrySeconds: retry });
+      metrics?.retry();
       await wait(retry);
       retry = Math.min(60, retry * 2);
     }

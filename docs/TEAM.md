@@ -263,6 +263,8 @@ team_memory_search({"project":"atlas","feature":"checkout","query":"退款","inc
 
 以下示例使用默认策略。开启 `requireScope` 时，先用 `team_task_check` 预检，再在每次 `claim` 时传入相同的 `scope`。开启 `requireReview` 时，接手人须用自己的租约提交进度，停止自动写入并等待管理员验收。通过 `team_task_check` 确认审核仍有效，再用获批版本完成。详见[范围检查](SCOPES.md)与[审核流程](TEAM-V2.md)。
 
+**开发中 · v2.1.0**　若项目启用了[自动记忆与知识治理](GOVERNANCE.md#zh)，下例中 Alice 交接前和 Bob 完成前须各用自己的租约调用 `team_memory_capture`，提交经验草稿或跳过原因。默认关闭。
+
 **Alice 建任务并领取。** 先查列表，确认两个键都未用。先建退款测试，再建依赖它的发布任务。`dependsOn` 最多填 32 个同项目已有任务，创建后固定。同一任务最多可被 128 个任务直接依赖。依赖全部完成后才能领取。发布任务此时为 `blocked`，`blockedBy` 中有 `refund-test`。
 
 ```text
@@ -343,6 +345,21 @@ team_task_list({"project":"atlas","mine":true,"before":42})
 2. **再次接入**　客户端在本地按服务、项目、成员和 Agent 分别保存游标。先用上次保存的值补读，直接用新快照的值覆盖会漏掉离线期间的变更。
 3. **逐页处理**　整页处理成功后才保存 `nextCursor`，下次作为 `after`。若 `hasMore` 为真，继续读取。否则等客户端下次轮询，服务器不会推送。
 4. **游标失效或服务回退**　重新读取快照和各类列表建立基线。旧服务没有 `team_changes` 时，按可用工具查询记录、记忆、任务列表和任务事件，省略 `mine` 和 `before`。
+
+<a id="watch-metrics"></a>
+### 可选的补读计量
+
+从 v2.0.2 起，`team watch --metrics` 在退出时向标准错误写一行 `type=watch-metrics` 的 JSON。默认关闭。标准输出仍是消费端使用的 JSONL。计量不改变逐条复核、输出后保存游标和默认 15 秒轮询。参见[四机试点步骤](TEAM-V2.md#pilot)。
+
+| 字段 | 口径 |
+| --- | --- |
+| `status`、`elapsedMs` | 一次监听完成、收到中止信号或出错（`completed`、`stopped`、`failed`）。从进入监听到结束，含连接、输出、轮询等待和重连，排除 CLI 启动。强制终止或诊断管道关闭可能没有报告 |
+| `toolCalls`、`toolFailures`、`toolMs` | MCP 工具调用尝试数、失败数及全部调用累计毫秒，含快照、复核及可选自动操作。握手不计入，不能据此推算 HTTP 请求总数或纯网络耗时 |
+| `emptyPages`、`changePages`、`retries` | 轮询中游标校验通过的空页、有变更页及断线进入退避的次数。一页可只处理一部分 |
+| `changesEmitted`、`firstChangeMs` | 完成输出的 `change` 条数及首条输出完成距监听开始的毫秒数。无变更输出时为 `null`。未测量跨机写入到显示的延迟 |
+| `cursorSaves`、`cursorSaveMs` | 变更游标成功逐条保存的次数和累计毫秒，含校验、同步写入和替换文件，排除初始化和 Git 检查点。输出后保存失败会在下次重放 |
+
+在已构建的源码目录用 `node scripts/watch-summary.mjs --extract` 从本机标准错误流中筛选报告。只保留筛选后的 JSONL，切勿汇集原始日志。向 `node scripts/watch-summary.mjs` 的标准输入提供 1–10,000 行有效报告。脚本按 `status` 和是否已输出变更（`hasChanges`）分组，列出会话数、各项累计值，以及总耗时与首条等待的最近秩 P50、P95。未输出组的首条等待为 `null`。未输出也可能是中止或失败，分析空闲轮询时须核对状态与页数。
 
 <a id="audit"></a>
 ## 7. 权限与审计
