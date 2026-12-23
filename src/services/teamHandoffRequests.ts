@@ -1,0 +1,121 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { z } from "zod";
+import type {
+  TeamHandoffRequest, TeamHandoffRequestPage, TeamHandoffRequestRow, TeamTaskWriteInput,
+} from "../domain/types.js";
+import type { StagedFiles } from "./stagedFiles.js";
+import { TeamError, digest, id, key, nonblank, parse, safe } from "./teamAdmin.js";
+import { checkPrivateText } from "./teamMessages.js";
+import { TeamSubscriptions } from "./teamSubscriptions.js";
+import { currentTask, writeTask } from "./teamTasks.js";
+
+const requestId = z.string().regex(/^[a-f0-9]{64}$/);
+const write = z.strictObject({
+  project: id,
+  action: z.enum(["request", "cancel", "decline", "accept"])
+    .describe("编辑请求接手、请求人取消、当前持有人拒绝或同意。仅同意时生成定向交接，仍需请求人另行领取"),
+  key: key.optional().describe("仅 request 必填，须为同项目另一编辑正在持有的任务"),
+  expectedRevision: z.int().positive().optional().describe("仅 request 必填，传当前任务 revision。每人每任务版本只能请求一次"),
+  reason: nonblank(1024).refine(value => value.length <= 1024).optional().describe("仅 request 可选，限双方可读，勿附凭证或对话"),
+  id: requestId.optional().describe("除 request 外必填，传 team_handoff_requests 返回的请求 id"),
+  lease: nonblank(128).optional().describe("仅 accept 必填，持有人的当前任务租约，勿写入共享字段"),
+  progress: nonblank(4096).refine(value => value.length <= 4096).optional().describe("仅 accept 必填，交接进度对整个项目可见"),
+}).refine(({ action, id, key, expectedRevision, reason, lease, progress }) => {
+  if (action === "request") return id === undefined && key !== undefined && expectedRevision !== undefined &&
+    lease === undefined && progress === undefined;
+  return id !== undefined && key === undefined && expectedRevision === undefined && reason === undefined &&
+    (action === "accept") === (lease !== undefined) && (action === "accept") === (progress !== undefined);
+});
+const list = z.strictObject({
+  project: id, box: z.enum(["inbox", "sent"]).optional().describe("默认 inbox 查收到的请求，sent 查本人发起的请求"),
+  key: key.optional().describe("精确匹配任务标识"),
+  before: requestId.optional().describe("原样传上页 nextBefore，保持同一方向和任务筛选"),
+  limit: z.int().min(1).max(20).optional().describe("每页条数，默认 10"),
+});
+export const handoffRequestInputs = { write, list };
+
+// 仅投影双方需要的字段，审计位置和重试签名始终留在存储层。
+function requestView(project: string, row: TeamHandoffRequestRow, now: string): TeamHandoffRequest {
+  const { key, taskRevision, owner, reason, expiresAt } = JSON.parse(row.content);
+  const status = row.resolution ? JSON.parse(row.resolution).status
+    : row.active_revision === taskRevision && expiresAt > now ? "pending" : "stale";
+  return {
+    project, id: row.key, key, taskRevision, owner, requester: row.author, createdAt: row.createdAt,
+    expiresAt, status, ...(reason && { reason }), ...(row.resolved_at && { resolvedAt: row.resolved_at }),
+    ...(status === "accepted" && { handoffRevision: taskRevision + 1 }),
+  };
+}
+
+export abstract class TeamHandoffRequests extends TeamSubscriptions {
+  handoffRequests(token: string, input: unknown): TeamHandoffRequestPage {
+    return safe(() => this.repos.read(() => {
+      const actor = this.member(token);
+      const { project, box = "inbox", key, before, limit = 10 } = parse(list, input);
+      if (this.repos.role(project, actor) !== "editor") throw new TeamError("forbidden");
+      const rows = this.repos.handoffRequestRows(project, actor, { box, key, before, limit: limit + 1 });
+      if (!rows) throw new TeamError("invalid");
+      const now = new Date().toISOString();
+      return { items: rows.slice(0, limit).map(row => requestView(project, row, now)),
+        nextBefore: rows.length > limit ? rows[limit - 1].key : null };
+    }));
+  }
+
+  handoffRequest(token: string, input: unknown): TeamHandoffRequest {
+    return this.privateWrite(staged => {
+      const actor = this.member(token);
+      const { project, action, id, key, expectedRevision, reason, lease, progress } = parse(write, input);
+      if (this.repos.role(project, actor) !== "editor") throw new TeamError("forbidden");
+      checkPrivateText(token, key, reason, progress);
+      const request = id ?? digest(JSON.stringify([project, actor, key, expectedRevision]));
+      const box = action === "request" || action === "cancel" ? "sent" : "inbox";
+      const read = () => this.repos.handoffRequestRows(project, actor, { box, id: request, limit: 1 })?.[0];
+      const row = read();
+      if (action === "request") {
+        if (row) {
+          const previous = requestView(project, row, new Date().toISOString());
+          if (previous.reason !== reason) throw new TeamError("conflict");
+          return previous;
+        }
+        const [head] = this.repos.taskHeads({ project, key }, 0, 1);
+        const task = head && currentTask(head, new Date().toISOString());
+        if (!task || task.revision !== expectedRevision || task.state !== "active" || !task.owner ||
+          this.repos.activeRole(project, task.owner) !== "editor") throw new TeamError("conflict");
+        if (task.owner === actor) throw new TeamError("invalid");
+        const audit = String(this.repos.audit({}, 1)[0]?.id ?? 0);
+        this.appendLibrary(staged, project, "handoff_request", request, 0, {
+          key, taskRevision: task.revision, owner: task.owner, reason, expiresAt: task.expiresAt, audit,
+        }, actor);
+      } else {
+        if (!row) throw new TeamError("forbidden");
+        const current = requestView(project, row, new Date().toISOString());
+        const status = action === "accept" ? "accepted" : action === "cancel" ? "cancelled" : "declined";
+        const signature = action === "accept" ? digest(JSON.stringify([request, lease, progress])) : undefined;
+        if (current.status === status && row.resolution && JSON.parse(row.resolution).signature === signature) return current;
+        if (current.status !== "pending") throw new TeamError("conflict");
+        if (action === "accept") {
+          this.acceptHandoff(staged, actor, {
+            project, action: "handoff", key: current.key, expectedRevision: current.taskRevision,
+            to: current.requester, lease, progress,
+          });
+        }
+        this.appendLibrary(staged, project, "handoff_request", request, 1, { status, signature }, actor);
+      }
+      const saved = read();
+      if (!saved) throw new TeamError("internal");
+      return requestView(project, saved, new Date().toISOString());
+    });
+  }
+
+  // 与普通交接共用校验、任务事件和审计。私有请求的处理结果与交接同事务发布。
+  private acceptHandoff(staged: StagedFiles, actor: string, input: TeamTaskWriteInput) {
+    this.checkGate(input);
+    this.checkCapture(input, actor);
+    const fileId = randomUUID();
+    const change = writeTask(this.repos, input, actor, fileId);
+    if (typeof change === "string") throw new TeamError(change);
+    const { project, key, revision } = change.event;
+    staged.add(join(this.dir, "tasks", fileId + ".json"), JSON.stringify(change.event) + "\n");
+    this.stageAudit(staged, { actor, project, action: "task.handoff", target: key, revision });
+  }
+}

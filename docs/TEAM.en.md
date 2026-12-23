@@ -261,6 +261,8 @@ Writes return the new record with `revision`, `author` and `status` (`active`, `
 
 ## 6. Claim and hand off tasks across machines
 
+For the local v2.3.0 development build, see [ordered claims, pre-edit checks and handoff requests](WORK.md#en). The examples below use manual claims and direct handoffs available in stable v2.2.0.
+
 > Check the atlas task list and recent changes. Which tasks are waiting on dependencies? Which have been handed to me? Keep this read-only and leave tasks unclaimed.
 
 All project members can read tasks and events. Only editors can write. Try this in a test project. Bob is a reader in section 2, so an administrator who approves giving Bob project-wide edit access first runs `twig_admin grant atlas bob editor`. Team tasks are independent of local locks. The handoff note in section 4 shares information without transferring a task.

@@ -1,4 +1,5 @@
 import { registerTeamMessages } from "./teamMessagesCli.js";
+import { registerTeamWork } from "./teamWorkCli.js";
 import { registerTeamScan } from "./teamScanCli.js";
 import { registerTeamWatch } from "./teamWatchCli.js";
 import { registerTeamGit } from "./teamGitCli.js";
@@ -17,6 +18,7 @@ export function registerTeamCommands(program: Command): void {
   registerTeamGit(team);
   registerTeamWatch(team);
   registerTeamMessages(team);
+  registerTeamWork(team);
 
   async function withTeam(action: (service: TeamService) => void | Promise<void>) {
     const dir: string = team.opts().dataDir ?? process.env.TWIG_TEAM_HOME ?? join(homedir(), ".twig-team");

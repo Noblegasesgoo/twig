@@ -64,6 +64,38 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("团队 MCP 双客户端", () => {
+  it("围绕同一任务从编辑检查、自动领取、私下申请到批准后重新领取", async () => {
+    const owner = await connect(alice), peer = await connect(bob);
+    const task = { project: "demo", key: "refund" };
+    const scope = ["api/src"];
+    const claim = { project: task.project, session: "first", optIn: true,
+      candidates: [{ key: task.key, expectedRevision: 1, scope }] };
+    await call(owner, "team_task_write", { ...task, action: "create", title: "退款", expectedRevision: 0 });
+    expect(await call(peer, "team_auto_claim", claim, true)).toMatchObject({ code: "forbidden" });
+    expect(await call(owner, "team_auto_claim", { ...claim, optIn: false }, true)).toMatchObject({ code: "invalid" });
+    const held = await call(owner, "team_auto_claim", claim);
+    service.grant(task.project, "bob", "editor");
+    const check = { ...task, session: "first", lease: held.lease, scope: ["api/src/refund.ts"] };
+    expect(await call(owner, "team_edit_check", check)).toMatchObject({ canEdit: true });
+    expect(await call(peer, "team_edit_check", check)).toMatchObject({ canEdit: false });
+    const req = await call(peer, "team_handoff_request", {
+      ...task, action: "request", expectedRevision: held.revision, reason: "接手联调",
+    });
+    expect(await call(owner, "team_handoff_requests", { project: task.project })).toMatchObject({ items: [req] });
+    expect(await call(owner, "team_edit_check", check)).toMatchObject({ canEdit: true });
+    const accepted = await call(owner, "team_handoff_request", {
+      project: task.project, action: "accept", id: req.id, lease: held.lease, progress: "接口就绪",
+    });
+    expect(accepted).toMatchObject({ status: "accepted", handoffRevision: 3 });
+    expect(await call(owner, "team_edit_check", check)).toMatchObject({ canEdit: false, canClaim: false });
+    const next = await call(peer, "team_auto_claim", { ...claim, session: "second",
+      candidates: [{ key: task.key, expectedRevision: accepted.handoffRevision, scope }] });
+    expect(next.lease).not.toBe(held.lease);
+    const result = await call(peer, "team_edit_check", { ...check, session: "second", lease: next.lease });
+    expect(result).toMatchObject({ canEdit: true, owner: "bob", revision: 4 });
+    expect(JSON.stringify([result, accepted, req])).not.toContain(held.lease);
+  });
+
   it("成员页只挂载静态资源，沿用原 MCP 的令牌、项目和来源校验", async () => {
     const page = await fetch(base + "/messages");
     expect(page.status).toBe(200);
@@ -166,6 +198,7 @@ describe("团队 MCP 双客户端", () => {
       team_memory_capture: false, team_experiences: true,
       team_inbox_status: true, team_message_send: false, team_messages: true, team_message_ack: false,
       team_subscriptions: true, team_subscription_write: false, team_subscription_events: true,
+      team_edit_check: true, team_auto_claim: false, team_handoff_requests: true, team_handoff_request: false,
       team_task_write: false, team_task_list: true, team_task_events: true, team_start: true, team_changes: true,
     });
     await expect(reader.callTool({ name: "get_spec", arguments: { root: dir } })).rejects.toThrow();

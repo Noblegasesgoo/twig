@@ -3,18 +3,21 @@ import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type {
+  TeamAutoClaimInput, TeamEditCheck, TeamEditCheckInput,
   TeamContextInput, TeamHistoryInput, TeamPage, TeamPublishInput, TeamRecord, TeamTaskEvent,
   TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemoryPage, TeamMemoryRecord, TeamMemorySearchInput,
   TeamMemoryWriteInput, TeamTaskEvents, TeamTaskEventsInput, TeamTaskListInput, TeamTaskPage, TeamMyTasksPage,
   TeamTaskCheck, TeamTaskCheckInput, TeamTaskResult, TeamTaskWriteInput, TeamStart, TeamStartInput, TeamChanges, TeamChangesInput,
 } from "../domain/types.js";
-import { scopeConflicts, taskScope } from "./teamScopes.js";
-import { claimable, currentTask, validTaskCommand, writeTask } from "./teamTasks.js";
+import { editInputs, selectClaim } from "./teamEdit.js";
+import { checkPrivateText } from "./teamMessages.js";
+import { scopeConflicts, taskScope, uncoveredPaths } from "./teamScopes.js";
+import { claimable, currentTask, validTaskCommand, verifiedLease, writeTask } from "./teamTasks.js";
 import { teamDatabaseConfig } from "../storage/teamConnection.js";
 import { TeamRepositories, TeamUpgradeRequired } from "../storage/repositories.js";
 import { checkedPath } from "./dataPaths.js";
 import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
-import { TeamSubscriptions } from "./teamSubscriptions.js";
+import { TeamHandoffRequests } from "./teamHandoffRequests.js";
 
 export { TeamError };
 const kind = z.enum(["spec", "decision", "progress", "handoff"]);
@@ -56,6 +59,7 @@ export const teamInputs = {
     includeInactive: z.boolean().optional().describe("同时返回已过期和已作废的最新版本"), ...page,
   }).refine(value => !value.feature || !value.scope || value.scope === "feature"),
   memoryHistory: z.strictObject({ ...memoryKey, ...page }).refine(validScope),
+  ...editInputs,
   taskCheck: z.strictObject({ project: id, key, scope: taskScope.optional() }),
   taskWrite: z.strictObject({
     project: id, key, action: z.enum(["create", "claim", "renew", "progress", "release", "handoff", "complete"]),
@@ -89,7 +93,7 @@ function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): 
   return { ...event, status: invalidated ? "invalidated" : expired ? "expired" : "active" };
 }
 
-export class TeamService extends TeamSubscriptions {
+export class TeamService extends TeamHandoffRequests {
   protected readonly repos: TeamRepositories;
   protected readonly dir: string;
 
@@ -250,36 +254,75 @@ export class TeamService extends TeamSubscriptions {
   taskCheck(token: string, input: TeamTaskCheckInput): TeamTaskCheck {
     return safe(() => this.repos.read(() => {
       const member = this.member(token);
-      const { project, key, scope: proposed } = parse(teamInputs.taskCheck, input);
-      const role = this.repos.role(project, member);
-      if (!role) throw new TeamError("forbidden");
-      const [head] = this.repos.taskHeads({ project, key }, 0, 1);
-      if (!head) throw new TeamError("invalid");
-      const now = new Date().toISOString();
-      const task = currentTask(head, now);
-      const limit = 20;
-      const scope = proposed ?? task.scope ?? [];
-      const conflicts = scopeConflicts(this.repos, project, scope, now, limit + 1, key);
-      const policy = this.policy(project);
-      const scopeAllowed = this.allowedScope(policy, scope);
-      const gate = policy.requireReview && task.state === "active" ? this.taskGate(project, key) : undefined;
+      return this.inspectTask(member, parse(teamInputs.taskCheck, input)).check;
+    }));
+  }
+
+  editCheck(token: string, input: TeamEditCheckInput): TeamEditCheck {
+    return safe(() => this.repos.read(() => {
+      const member = this.member(token);
+      const query = parse(teamInputs.editCheck, input);
+      const { check, task, role, policy, now } = this.inspectTask(member, query);
+      // 范围会原样返回。凭证嵌在文件名中时也不能随 scope 或 uncovered 回显。
+      const credentials = query.lease?.length === 43 ? [token, query.lease] : [token];
+      checkPrivateText(credentials, query.session, query.key, ...query.scope);
+      const uncovered = uncoveredPaths(task.scope, query.scope);
+      const scopeAllowed = check.scopeAllowed !== false &&
+        (task.state !== "active" || this.allowedScope(policy, task.scope));
+      const leaseValid = task.session === query.session && !!verifiedLease(this.repos, task, member, query.lease);
+      const hasUnscopedLeases = !this.repos.activeLeases(query.project, now, false).next().done;
       return {
-        key, revision: task.revision, state: task.state, blockedBy: task.blockedBy, scope,
-        conflicts: conflicts.slice(0, limit), hasMoreConflicts: conflicts.length > limit,
-        ...(policy.revision && { scopeAllowed }),
-        ...(gate && { review: !gate.revision ? "pending" as const
-          : gate.stale || gate.taskRevision !== task.revision || gate.policyRevision !== policy.revision ? "stale" as const
-          : gate.approve ? "approved" as const : "rejected" as const }),
-        canClaim: scopeAllowed && role === "editor" && claimable(task, member) && !conflicts.length,
+        ...check, scopeAllowed, uncovered, leaseValid, hasUnscopedLeases,
+        ...(task.owner && { owner: task.owner, expiresAt: task.expiresAt }),
+        canEdit: role === "editor" && leaseValid && scopeAllowed && !uncovered.length &&
+          !check.conflicts.length && !check.blockedBy.length,
       };
     }));
   }
 
+  private inspectTask(member: string, { project, key, scope: proposed }: TeamTaskCheckInput) {
+    const role = this.repos.role(project, member);
+    if (!role) throw new TeamError("forbidden");
+    const [head] = this.repos.taskHeads({ project, key }, 0, 1);
+    if (!head) throw new TeamError("invalid");
+    const now = new Date().toISOString();
+    const task = currentTask(head, now);
+    const limit = 20;
+    const scope = proposed ?? task.scope ?? [];
+    const conflicts = scopeConflicts(this.repos, project, scope, now, limit + 1, key);
+    const policy = this.policy(project);
+    const scopeAllowed = this.allowedScope(policy, scope);
+    const gate = policy.requireReview && task.state === "active" ? this.taskGate(project, key) : undefined;
+    const check: TeamTaskCheck = {
+      key, revision: task.revision, state: task.state, blockedBy: task.blockedBy, scope,
+      conflicts: conflicts.slice(0, limit), hasMoreConflicts: conflicts.length > limit,
+      ...(policy.revision && { scopeAllowed }),
+      ...(gate && { review: !gate.revision ? "pending" as const
+        : gate.stale || gate.taskRevision !== task.revision || gate.policyRevision !== policy.revision ? "stale" as const
+        : gate.approve ? "approved" as const : "rejected" as const }),
+      canClaim: scopeAllowed && role === "editor" && claimable(task, member) && !conflicts.length,
+    };
+    return { check, task, role, policy, now };
+  }
+
   taskWrite(token: string, input: TeamTaskWriteInput): TeamTaskResult {
+    return this.saveTask(token, () => parse(teamInputs.taskWrite, input));
+  }
+
+  autoClaim(token: string, input: TeamAutoClaimInput): TeamTaskResult {
+    return this.saveTask(token, () => parse(teamInputs.autoClaim, input));
+  }
+
+  private saveTask(token: string, validate: () => TeamTaskWriteInput | TeamAutoClaimInput): TeamTaskResult {
     let lease: string | undefined;
     const event = this.appendFile(token, "tasks", (author, fileId) => {
-      const query = parse(teamInputs.taskWrite, input);
-      if (this.repos.role(query.project, author) !== "editor") throw new TeamError("forbidden");
+      const input = validate();
+      if (this.repos.role(input.project, author) !== "editor") throw new TeamError("forbidden");
+      let query: TeamTaskWriteInput;
+      if ("candidates" in input) {
+        const policy = this.policy(input.project);
+        query = selectClaim(this.repos, input, token, author, scope => this.allowedScope(policy, scope));
+      } else query = input;
       this.checkGate(query);
       this.checkCapture(query, author);
       const change = writeTask(this.repos, query, author, fileId);

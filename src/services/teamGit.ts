@@ -4,6 +4,7 @@ import { devNull } from "node:os";
 import { delimiter, isAbsolute } from "node:path";
 import type { GitPosition, GitSummary } from "../domain/teamGit.js";
 import type { TeamTask } from "../domain/types.js";
+import { comparablePath } from "./teamScopes.js";
 import { credential, type CallTeam } from "./teamGitClient.js";
 
 const hash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -66,9 +67,8 @@ export function gitSummary(repo: string, ref = "HEAD", repository?: string, scop
   if (!parent && git(repo, ["rev-parse", "--is-shallow-repository"]) === "true") {
     throw new Error("浅克隆缺少父提交，无法准确统计");
   }
-  const comparable = (path: string) => path.toUpperCase().toLowerCase().normalize("NFC");
-  const allowed = scope?.map(comparable);
-  if (allowed?.length && (!repository || !allowed.some(path => path.startsWith(repository + "/")))) {
+  const allowed = scope?.map(comparablePath);
+  if (allowed?.length && (!repository || !allowed.some(path => path.startsWith(comparablePath(repository) + "/")))) {
     throw new Error("请指定任务范围内的 --repo-id");
   }
   const fields = git(repo, ["diff-tree", "--no-commit-id", "-r", "-z", "--name-status", "--no-renames",
@@ -77,7 +77,7 @@ export function gitSummary(repo: string, ref = "HEAD", repository?: string, scop
     added: 0, modified: 0, deleted: 0 };
   for (let i = 0; i + 1 < fields.length; i += 2) {
     if (allowed?.length) {
-      const path = comparable(repository + "/" + fields[i + 1]);
+      const path = comparablePath(repository + "/" + fields[i + 1]);
       if (path.includes("\ufffd") || !allowed.some(item => path === item || path.startsWith(item + "/"))) {
         throw new Error("提交包含任务范围外的文件，请核对 --repo-id 与任务范围");
       }

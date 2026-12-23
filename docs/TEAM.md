@@ -261,6 +261,8 @@ team_memory_search({"project":"atlas","feature":"checkout","query":"退款","inc
 
 ## 6. 跨机器领取和交接任务
 
+**另见本地开发版 v2.3.0 的[按序领取、编辑前检查与交接请求](WORK.md#zh)。** 下文演示稳定版 v2.2.0 已有的手动领取和直接交接。
+
 > 查一下 atlas 的任务和最近变更，列出哪些任务还在等依赖，哪些已交给我。只读，不领取。
 
 项目成员都能查任务和事件，只有 `editor` 能写。以下在测试项目中演练。第 2 节的 Bob 是 `reader`，管理员确认可以授予项目编辑权后，先执行 `twig_admin grant atlas bob editor`。任务与本机锁独立。第 4 节的交接记录只传递信息，不会转移任务。

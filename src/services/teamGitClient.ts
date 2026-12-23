@@ -58,7 +58,10 @@ export async function withClient<T>(url: string, project: string, run: (call: Ca
         case "unauthorized": case "forbidden": throw new AccessDenied();
         case "unavailable": case "internal": throw new Offline();
         case "scope_required": throw new Error("任务范围不符合项目规范，请核对最新规则");
+        case "capture_required": throw new Error("请先用 team_memory_capture 提交经验或跳过原因，再交接");
         case "conflict":
+          if (name === "team_auto_claim") throw new Error("无可领取任务或本会话已持有候选任务，请先核对本人任务");
+          if (name === "team_handoff_request") throw new Error("请求、任务或租约已变化，请刷新交接请求并核对任务");
           if (name === "team_message_send") throw new Error("请求号已用于其他消息，请核对后重试");
           if (name === "team_subscription_write") throw new Error("订阅版本或游标已变化，或已达到数量上限，请重新列出订阅");
           throw new Error("任务或租约已变化，请核对后重试");
