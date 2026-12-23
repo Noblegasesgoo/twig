@@ -27,12 +27,12 @@ const ack = z.strictObject({ project: id, id: messageId });
 const status = z.strictObject({ project: id });
 export const messageInputs = { send, list, ack, status };
 
-export function checkPrivateText(token: string, ...values: (string | undefined)[]) {
-  const hash = digest(token);
+export function checkPrivateText(credentials: string | string[], ...values: (string | undefined)[]) {
+  const secrets = (Array.isArray(credentials) ? credentials : [credentials]).flatMap(value => [value, digest(value)]);
   // 分字段检查，避免正文末尾的 Bearer 与下一字段拼成凭证，或把 task- 当成 sk-。
   for (const text of values) {
     if (text === undefined) continue;
-    if (text.includes(token) || text.includes(hash) || !libraryText(text.length).safeParse(text).success ||
+    if (secrets.some(secret => text.includes(secret)) || !libraryText(text.length).safeParse(text).success ||
       /(?:^|[^\w-])[\w-]{43}(?![\w-])|\bbearer\s+\S+|\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}/i.test(text) ||
       /(?:password|secret|token|api[_-]?key)["']\s*[:=]\s*\S+/i.test(text))
       throw new TeamError("invalid");

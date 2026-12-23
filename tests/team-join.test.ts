@@ -55,6 +55,8 @@ it("只允许 HTTPS 源或本机开发地址，页面只发放清单中的资源
   const text = await page.text();
   expect(text).not.toContain(code);
   expect(text).toContain("/team-assets/join.js");
+  const script = await (await fetch(base + "/team-assets/join.js")).text();
+  for (const tool of ["team_edit_check", "team_auto_claim", "team_handoff_requests"]) expect(script).toContain(tool);
   for (const path of ["/join/redeem", "/join?code=x", "/team-assets/team.db", "/team-assets/%2e%2e%2fpackage.json"]) {
     expect((await fetch(base + path)).status).toBe(404);
   }

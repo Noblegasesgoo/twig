@@ -24,6 +24,8 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 
 **本版新增[消息中心](docs/MESSAGES.md#zh)。** 编辑者可向同项目成员发送消息并查看已读回执。每位成员都能按功能订阅记录、任务和记忆变更。
 
+**本地开发版 v2.3.0**　[领取、编辑前检查与交接请求](docs/WORK.md#zh)需使用开发版团队服务。下方安装命令和下载仍对应稳定版 v2.2.0。
+
 **从旧版升级**　运行新版服务或管理命令前，先[停服并完整备份](docs/TEAM.md#upgrade)。v2.2.0 沿用 v2.0.0、v2.0.1 和 v2.1.0 的数据库版本（个人 SQLite 8、团队 SQLite 7、团队 MySQL 和 PostgreSQL 2）。从更早版本升级时，服务或管理命令首次打开团队 SQLite 库 1–6 就会自动迁移。MySQL 或 PostgreSQL 团队库若为 1，须在启动服务前执行 [`team db upgrade`](docs/DATA-SOURCES.md#upgrade)。
 
 <a name="team-v2"></a>
@@ -84,6 +86,8 @@ ming 把退款通知的去重任务交给 ling。ling 的 Agent 读取项目约�
 | 记忆与出处 | `team_memory_search`、`team_memory_history` | `team_memory_write` |
 | [自动记忆](docs/GOVERNANCE.md#zh) | `team_experiences` | `team_memory_capture`（草稿或跳过原因） |
 | 任务、依赖、范围与验收 | `team_task_list`、`team_task_events`、`team_task_check` | `team_task_write` |
+| [仅 v2.3.0 开发版 · 领取与编辑](docs/WORK.md#zh) | `team_edit_check` | `team_auto_claim`（需明确授权） |
+| [仅 v2.3.0 开发版 · 交接请求](docs/WORK.md#zh) | `team_handoff_requests` | `team_handoff_request` |
 | [业务库授权与只读预览](docs/DATA-SOURCES.md#agent) | `team_sources`、`team_source_preview` | — |
 
 个人记忆存于服务器，仅作者可通过 MCP 访问。任务变更由客户端主动轮询。领取后请私密保存租约 `lease`，交接时接收人自行领取新租约。本机任务锁、Git 工作区和聊天记录不会自动上传。
@@ -380,6 +384,10 @@ npm run dev -- status   # tsx 直跑 CLI
 <a name="roadmap"></a>
 ## 🗺️ 路线图
 
+### 本地开发中 · v2.3.0 任务协作
+
+[按授权领取候选任务](docs/WORK.md#zh)，编辑前核对会话、租约和路径。已有持有人时，可请求接手。持有人同意后，申请人再自行领取。
+
 ### 已发布 · v2.2.0 Agent 消息中心
 
 - [定向通信](docs/MESSAGES.md#zh)支持编辑向同项目的其他成员发送消息。收件人可标记已读，发件人可在发件箱查看回执。
@@ -387,7 +395,6 @@ npm run dev -- status   # tsx 直跑 CLI
 
 | 计划版本 | 方向 |
 | --- | --- |
-| v2.3.0 | 编辑前冲突检查、自动领取任务、任务交接请求 |
 | v2.4.0 | 代码知识图谱、调用链与依赖影响分析 |
 | v2.5.0 | GitHub、Codeup 与 CI 集成 |
 

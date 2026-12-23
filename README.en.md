@@ -24,6 +24,8 @@ twig helps developers and AI agents pick up work from project records. Work offl
 
 **New in this release** · [Agent message center](docs/MESSAGES.md#en). Editors can message teammates and check read receipts. Any member can subscribe to record, task and memory changes by feature.
 
+**Local development build v2.3.0** · [Task claims, pre-edit checks and handoff requests](docs/WORK.md#en) require the development team server. The installation commands and downloads below still target stable v2.2.0.
+
 **Upgrading an existing server?** [Stop the service and take a full backup](docs/TEAM.en.md#upgrade) before running the new server or admin commands. v2.2.0 uses the same schemas as v2.0.0, v2.0.1 and v2.1.0 (personal SQLite 8, team SQLite 7, team MySQL and PostgreSQL 2). For older installations, the server or an admin command migrates team SQLite schemas 1–6 on first open. For MySQL or PostgreSQL schema 1, run [`team db upgrade`](docs/DATA-SOURCES.en.md#upgrade) before starting the server.
 
 <a name="team-v2"></a>
@@ -84,6 +86,8 @@ This demo was recorded on v1.5.0 using a test project. The browser recording sho
 | Memories and sources | `team_memory_search`, `team_memory_history` | `team_memory_write` |
 | [Automatic memory](docs/GOVERNANCE.md#en) | `team_experiences` | `team_memory_capture` (draft or skip reason) |
 | Tasks, dependencies, scopes and reviews | `team_task_list`, `team_task_events`, `team_task_check` | `team_task_write` |
+| [v2.3.0 development only · Claims and edits](docs/WORK.md#en) | `team_edit_check` | `team_auto_claim` (explicit opt-in) |
+| [v2.3.0 development only · Handoff requests](docs/WORK.md#en) | `team_handoff_requests` | `team_handoff_request` |
 | [Business data grants and read-only previews](docs/DATA-SOURCES.en.md#agent) | `team_sources`, `team_source_preview` | — |
 
 Personal memories live on the server. Only their authors can access them through MCP. Clients poll for task changes. Keep the `lease` returned by a claim private. After a handoff, the recipient claims a new lease. Local locks, Git worktrees and chats stay on each machine.
@@ -383,6 +387,10 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 <a name="roadmap"></a>
 ## 🗺️ Roadmap
 
+### In local development · v2.3.0 task coordination
+
+[Opt in to claim a task from a shortlist](docs/WORK.md#en), then check your session, lease and paths before editing. If another editor holds the task, request a handoff. Once the owner accepts, claim a fresh lease.
+
 ### Released in v2.2.0 · Agent message center
 
 - [Direct messages](docs/MESSAGES.md#en) let an editor contact another member of the same project. Recipients can mark messages as read. The sender can check receipts in Sent.
@@ -390,7 +398,6 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Planned release | Focus |
 | --- | --- |
-| v2.3.0 | Pre-edit conflict checks, automatic task claims and handoff requests |
 | v2.4.0 | Code knowledge graph, call chains and dependency impact analysis |
 | v2.5.0 | GitHub, Codeup and CI integrations |
 

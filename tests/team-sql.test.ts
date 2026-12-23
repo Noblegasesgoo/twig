@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { TeamStoredRecord } from "../src/domain/types.js";
+import type { TeamAutoClaimInput, TeamStoredRecord } from "../src/domain/types.js";
 import { TeamService } from "../src/services/teamService.js";
 import { StagedFiles } from "../src/services/stagedFiles.js";
 import { initializeTeamDatabase, TeamRepositories } from "../src/storage/repositories.js";
@@ -84,10 +84,8 @@ it("SQLite v6 已有库补扩展表并升级到 v7，保留业务数据", () => 
   finally { check.close(); }
 });
 
-// A writer in a separate process holds the metadata lock after staging its update.
-// The other writer must check the project existence only after the first COMMIT.
-async function compete(service: TeamService) {
-  const id = randomUUID();
+// 子进程已发布暂存文件但尚未提交，第二个写者必须等锁后再检查最新状态。
+async function compete(winner: { project: string } | { token: string; claim: TeamAutoClaimInput }, attempt: () => unknown) {
   const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
     import { TeamService } from "./src/services/teamService.ts";
     import { StagedFiles } from "./src/services/stagedFiles.ts";
@@ -98,17 +96,18 @@ async function compete(service: TeamService) {
       process.stdout.write("locked");
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
     };
-    try { service.addProject(process.env.TEST_PROJECT, "winner"); }
-    finally { service.close(); }
-  `], { env: { ...process.env, TEST_PROJECT: id, TEST_DIR: dir }, stdio: ["ignore", "pipe", "inherit"] });
+    const winner = JSON.parse(process.env.TEST_WINNER);
+    try {
+      if (winner.claim) service.autoClaim(winner.token, winner.claim);
+      else service.addProject(winner.project, "winner");
+    } finally { service.close(); }
+  `], { env: { ...process.env, TEST_WINNER: JSON.stringify(winner), TEST_DIR: dir }, stdio: ["ignore", "pipe", "inherit"] });
   const done = once(child, "exit");
   try {
     const [notice] = await Promise.race([once(child.stdout, "data"), done]);
     expect(String(notice)).toBe("locked");
-    expect(() => service.addProject(id, "loser")).toThrow("版本冲突");
+    expect(attempt).toThrow(expect.objectContaining({ code: "conflict" }));
     expect((await done)[0]).toBe(0);
-    expect(service.access().projects).toContainEqual({ project: id, name: "winner" });
-    expect(readdirSync(join(dir, "audit"))).toHaveLength(1);
   } finally {
     if (child.exitCode === null) child.kill();
   }
@@ -132,7 +131,10 @@ for (const kind of ["mysql", "postgresql"] as const) {
       checkIntegrations(repo);
       const service = new TeamService(dir);
       try {
-        await compete(service);
+        const id = randomUUID();
+        await compete({ project: id }, () => service.addProject(id, "loser"));
+        expect(service.access().projects).toContainEqual({ project: id, name: "winner" });
+        expect(readdirSync(join(dir, "audit"))).toHaveLength(1);
         const project = randomUUID(), member = randomUUID();
         service.addProject(project, "数据库验收");
         const token = service.addMember(member);
@@ -208,6 +210,99 @@ function recordArchives(): TeamStoredRecord[] {
 for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
   const raw = kind === "sqlite" ? undefined : process.env[kind === "mysql" ? "TWIG_TEST_MYSQL_URL" : "TWIG_TEST_POSTGRESQL_URL"];
   const skip = kind !== "sqlite" && (!raw || process.env.TWIG_TEST_DISPOSABLE !== "1");
+  it.skipIf(skip)(`${kind} 跨进程争领任务只提交一次，同会话重放不多领`, async () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir);
+    const project = randomUUID(), owner = randomUUID(), rival = randomUUID();
+    try {
+      service.addProject(project, "争领");
+      const token = service.addMember(owner), other = service.addMember(rival);
+      service.grant(project, owner, "editor");
+      service.grant(project, rival, "editor");
+      const candidates = ["支付", "退款"].map(key => ({ key, expectedRevision: 1, scope: [`app/${key}`] }));
+      for (const { key } of candidates) {
+        service.taskWrite(token, { project, key, action: "create", expectedRevision: 0, title: key });
+      }
+      const claim: TeamAutoClaimInput = { project, session: "one", optIn: true, candidates };
+      const race = { ...claim, session: "two", candidates: [candidates[0]] };
+      await compete({ token, claim }, () => service.autoClaim(other, race));
+      expect(() => service.autoClaim(token, claim)).toThrow(expect.objectContaining({ code: "conflict" }));
+      expect(service.taskList(other, { project, key: "退款" }).items).toMatchObject([{ state: "todo", revision: 1 }]);
+      const events = service.taskEvents(other, { project }).items;
+      expect(events.map(e => e.action)).toEqual(["create", "create", "claim"]);
+      expect(events[2]).toMatchObject({ key: "支付", owner, revision: 2, scope: ["app/支付"] });
+      const files = readdirSync(join(dir, "tasks")).map(f => JSON.parse(readFileSync(join(dir, "tasks", f), "utf8")));
+      expect(files.sort((a, b) => a.cursor - b.cursor)).toEqual(events);
+    } finally { service.close(); }
+  }, 30000);
+
+  it.skipIf(skip)(`${kind} 跨连接接手审批与任务交接原子提交，文件失败可安全重试`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir), peer = new TeamService(dir);
+    const project = randomUUID(), owner = randomUUID(), requester = randomUUID();
+    const task = { project, key: "联调 ?@key' 🌱" }, scope = ["app/联调"];
+    const files = (folder: string) => readdirSync(join(dir, folder)).sort().map(name =>
+      JSON.parse(readFileSync(join(dir, folder, name), "utf8")));
+    try {
+      service.addProject(project, "交接");
+      const alice = service.addMember(owner), bob = service.addMember(requester);
+      service.grant(project, owner, "editor");
+      service.grant(project, requester, "editor");
+      service.taskWrite(alice, { ...task, action: "create", expectedRevision: 0, title: "验收" });
+      const { lease } = service.taskWrite(alice, { ...task, action: "claim", expectedRevision: 1, scope, session: "s1" });
+      const edit = { ...task, session: "s1", scope: ["app/联调/src"], lease };
+      expect(peer.editCheck(alice, edit)).toMatchObject({ canEdit: true, leaseValid: true, uncovered: [] });
+      const request = { ...task, action: "request", expectedRevision: 2, reason: "私有申请理由" } as const;
+      const pending = peer.handoffRequest(bob, request);
+      expect(pending).toMatchObject({ owner, requester, status: "pending", taskRevision: 2 });
+      expect(service.handoffRequest(bob, request)).toEqual(pending);
+      expect(peer.handoffRequests(alice, { project, key: task.key + " " }).items).toEqual([]);
+      expect(recordArchives()).toHaveLength(1);
+      const before = [files("tasks"), files("audit"), recordArchives()];
+      const accept = { project, action: "accept", id: pending.id, lease: lease!, progress: "已完成第一轮" } as const;
+      const publish = StagedFiles.prototype.publish;
+      vi.spyOn(StagedFiles.prototype, "publish").mockImplementationOnce(function(this: StagedFiles) {
+        publish.call(this);
+        throw new Error("file conflict");
+      });
+      expect(() => service.handoffRequest(alice, accept)).toThrow(expect.objectContaining({ code: "internal" }));
+      expect([files("tasks"), files("audit"), recordArchives()]).toEqual(before);
+      expect(peer.handoffRequests(alice, task).items).toEqual([pending]);
+      expect(peer.editCheck(alice, edit).canEdit).toBe(true);
+      const approved = peer.handoffRequest(alice, accept);
+      expect(approved).toMatchObject({ status: "accepted", handoffRevision: 3 });
+      expect(service.handoffRequests(bob, { ...task, box: "sent" }).items).toEqual([approved]);
+      expect(service.editCheck(alice, edit).canEdit).toBe(false);
+      expect(service.taskList(bob, { ...task, mine: true }).items)
+        .toMatchObject([{ state: "handoff", to: requester, progress: accept.progress, revision: 3 }]);
+      const claim = service.autoClaim(bob, { project, session: "s2", optIn: true,
+        candidates: [{ key: task.key, scope, expectedRevision: 3 }] });
+      expect(claim).toMatchObject({ state: "active", owner: requester, revision: 4 });
+      const events = peer.taskEvents(alice, { project }).items;
+      expect(events.map(e => e.action)).toEqual(["create", "claim", "handoff", "claim"]);
+      expect(files("tasks").sort((a, b) => a.cursor - b.cursor)).toEqual(events);
+      const rows = recordArchives().sort((a, b) => a.revision - b.revision);
+      expect(rows).toMatchObject([
+        { kind: "handoff_request", key: pending.id, revision: 1, author: requester },
+        { kind: "handoff_request", key: pending.id, revision: 2, author: owner },
+      ]);
+      const audit = files("audit");
+      expect(JSON.stringify([audit, events])).not.toContain(request.reason);
+      const archived = JSON.stringify([audit, events, rows]);
+      for (const secret of [lease, claim.lease, alice, bob]) expect(archived).not.toContain(secret);
+
+      // 只撤销申请人再恢复。持有人、任务版本和租约都没有变化，旧申请仍须失效。
+      const reverse = service.handoffRequest(alice, { ...request, expectedRevision: claim.revision });
+      service.ungrant(project, owner);
+      service.grant(project, owner, "editor");
+      expect(peer.handoffRequests(bob, task).items).toEqual([{ ...reverse, status: "stale" }]);
+      expect(() => peer.handoffRequest(bob, { ...accept, id: reverse.id, lease: claim.lease }))
+        .toThrow(expect.objectContaining({ code: "conflict" }));
+      expect(service.taskEvents(alice, { project }).items).toEqual(events);
+      expect(recordArchives()).toHaveLength(3);
+    } finally { peer.close(); service.close(); }
+  }, 30000);
+
   it.skipIf(skip)(`${kind} 跨连接定向通信、收件箱翻页、回执与撤权隔离`, () => {
     if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
     const service = new TeamService(dir), peer = new TeamService(dir);

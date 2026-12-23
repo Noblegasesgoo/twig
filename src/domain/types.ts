@@ -371,7 +371,7 @@ export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
 
 /** Reserved record types. Only reviewed knowledge and effective policy reach readers. */
 export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate" | "experience" | "governance" | "capture"
-  | "message" | "receipt" | "unread" | "subscription";
+  | "message" | "receipt" | "unread" | "subscription" | "handoff_request";
 export type TeamStoredRecord = Omit<TeamRecord, "kind"> & { kind: TeamKind | TeamLibraryKind };
 export interface TeamKnowledge {
   kind: "stack" | "rule" | "archive" | "api" | "table" | "impact";
@@ -493,6 +493,32 @@ export interface TeamTaskCheck {
   scopeAllowed?: boolean;
   review?: "pending" | "approved" | "rejected" | "stale";
   canClaim: boolean;
+}
+
+export interface TeamEditCheckInput {
+  project: string;
+  key: string;
+  scope: string[];
+  session: string;
+  lease?: string;
+}
+
+export interface TeamEditCheck extends TeamTaskCheck {
+  canEdit: boolean;
+  scopeAllowed: boolean;
+  uncovered: string[];
+  hasUnscopedLeases: boolean;
+  owner?: string;
+  expiresAt?: string;
+  leaseValid: boolean;
+}
+
+export interface TeamAutoClaimInput {
+  project: string;
+  session: string;
+  optIn: true;
+  candidates: { key: string; expectedRevision: number; scope: string[] }[];
+  ttlSeconds?: number;
 }
 
 export interface TeamTaskListInput {
@@ -633,6 +659,36 @@ export interface TeamMessage {
 export interface TeamMessagePage {
   items: TeamMessage[];
   nextBefore: string | null;
+}
+
+export interface TeamHandoffRequest {
+  id: string;
+  project: string;
+  key: string;
+  taskRevision: number;
+  requester: string;
+  owner: string;
+  reason?: string;
+  createdAt: string;
+  expiresAt: string;
+  status: "pending" | "cancelled" | "declined" | "accepted" | "stale";
+  resolvedAt?: string;
+  handoffRevision?: number;
+}
+
+export interface TeamHandoffRequestPage {
+  items: TeamHandoffRequest[];
+  nextBefore: string | null;
+}
+
+export interface TeamHandoffRequestRow {
+  key: string;
+  author: string;
+  content: string;
+  createdAt: string;
+  resolution: string | null;
+  resolved_at: string | null;
+  active_revision: number | null;
 }
 
 export interface TeamSubscription {

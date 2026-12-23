@@ -37,6 +37,12 @@ function leaseDigest(lease: string) {
   return createHash("sha256").update(lease).digest("hex");
 }
 
+export function verifiedLease(repos: TeamRepositories, task: TeamTask, author: string, lease?: string) {
+  if (task.state !== "active" || task.owner !== author || !lease) return;
+  const hash = leaseDigest(lease);
+  if (repos.matchesLease(task.project, task.key, hash)) return hash;
+}
+
 type Change = { event: TeamTaskEvent; lease?: string };
 
 // 调用方持有团队库写锁，权限、依赖、租约及修订号均在同一事务内校验。
@@ -74,9 +80,8 @@ export function writeTask(repos: TeamRepositories, input: TeamTaskWriteInput, au
       task = { ...shared, state: "active", owner: author, session: input.session,
         ...(input.scope && { scope: input.scope }), expiresAt: expiresAt() };
     } else {
-      if (prior.state !== "active" || prior.owner !== author || !input.lease) return "conflict";
-      const digest = leaseDigest(input.lease);
-      if (!repos.matchesLease(project, key, digest)) return "conflict";
+      const digest = verifiedLease(repos, prior, author, input.lease);
+      if (!digest || !input.lease) return "conflict";
       if (progress && (progress.includes(input.lease) || progress.includes(digest))) return "invalid";
       if (action === "renew" || action === "progress") {
         hash = digest;

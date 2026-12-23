@@ -105,7 +105,7 @@ export abstract class TeamAdmin {
     });
   }
 
-  private stageAudit(staged: StagedFiles, audit: TeamAuditData) {
+  protected stageAudit(staged: StagedFiles, audit: TeamAuditData) {
     const file = randomUUID();
     const entry = this.repos.appendAudit(audit, new Date().toISOString(), file);
     staged.add(join(this.dir, "audit", file + ".json"), JSON.stringify(entry) + "\n");

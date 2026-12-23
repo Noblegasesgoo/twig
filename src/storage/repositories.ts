@@ -6,7 +6,7 @@ import type { ProjectRecords, ArchiveLocation, DecisionEntry, Feature, Project, 
 import type {
   TeamAdminProject, TeamAdminQuery, TeamAuditData, TeamAuditEntry,
   TeamAccess, TeamChange, TeamContextInput, TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemorySearchInput,
-  TeamInvitation, TeamInvitationEvent, TeamInvitationState,
+  TeamHandoffRequestRow, TeamInvitation, TeamInvitationEvent, TeamInvitationState,
   TeamLibraryKind, TeamMessage, TeamStoredRecord, TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
 } from "../domain/types.js";
 
@@ -925,10 +925,11 @@ export class TeamRepositories {
     }
     const row = this.db.prepare(`INSERT INTO team_records(file_id,project,kind,key,revision,content,author,createdAt)
       VALUES (@fileId,@project,@kind,@key,@revision,@content,@author,@createdAt)${this.returningId()}`).run({ ...record, fileId });
-    // 治理、消息和订阅记录不公开。SQLite 旧触发器在当前写事务内生成的最后一行
+    // 治理、消息、订阅和接手请求不公开。SQLite 旧触发器在当前写事务内生成的最后一行
     // 必须一并撤回，连草稿的键、作者和游标也不能对成员公开。
     if (record.kind === "capture" || record.kind === "experience" || record.kind === "governance" ||
-      record.kind === "message" || record.kind === "receipt" || record.kind === "unread" || record.kind === "subscription") {
+      record.kind === "message" || record.kind === "receipt" || record.kind === "unread" ||
+      record.kind === "subscription" || record.kind === "handoff_request") {
       if (this.storageKind() === "sqlite") {
         const removed = this.db.prepare(`DELETE FROM team_changes WHERE id=(SELECT MAX(id) FROM team_changes)
           AND project=? AND record_id=?`).run(record.project, row.lastInsertRowid);
@@ -939,7 +940,7 @@ export class TeamRepositories {
 
   // 同表也有纯文本记录，不依赖优化器对 WHERE 的求值顺序。精确比较顶层属性，
   // 避免把正文中的收件人、嵌套 JSON 或转义字符串当成授权或路由信息。
-  private messageField(field: "to" | "feature" | "agent") {
+  private privateField(kind: "message" | "handoff_request", field: "to" | "feature" | "agent" | "owner" | "key" | "audit") {
     const engine = this.storageKind();
     const json = `json_extract(r.content,'$.${field}')`;
     // 先检查 JSON 类型。直接转成文本会将数字 123 投递给成员 "123"。
@@ -947,11 +948,11 @@ export class TeamRepositories {
       : engine === "mysql" ? `json_type(${json})='STRING'` : `json_type(r.content,'$.${field}')='text'`;
     const value = engine === "postgresql" ? `(r.content::json->>'${field}') COLLATE "C"`
       : engine === "mysql" ? `json_unquote(${json}) COLLATE utf8mb4_0900_bin` : json;
-    return `(CASE WHEN r.kind='message' THEN CASE WHEN ${isString} THEN ${value} END END)`;
+    return `(CASE WHEN r.kind='${kind}' THEN CASE WHEN ${isString} THEN ${value} END END)`;
   }
 
   private messageSource(box: "inbox" | "sent" | "either") {
-    const recipient = this.messageField("to") + "=@member";
+    const recipient = this.privateField("message", "to") + "=@member";
     const sender = "r.author=@member";
     const visible = box === "inbox" ? recipient : box === "sent" ? sender : `(${sender} OR ${recipient})`;
     return `FROM team_records r LEFT JOIN team_records a
@@ -967,8 +968,8 @@ export class TeamRepositories {
     const params: Record<string, string | number> = { project, member, limit };
     let source = this.messageSource(box);
     if (id) { source += " AND r.key=@id"; params.id = id; }
-    if (agent) { source += ` AND ${this.messageField("agent")}=@agent`; params.agent = agent; }
-    if (feature) { source += ` AND ${this.messageField("feature")}=@feature`; params.feature = feature; }
+    if (agent) { source += ` AND ${this.privateField("message", "agent")}=@agent`; params.agent = agent; }
+    if (feature) { source += ` AND ${this.privateField("message", "feature")}=@feature`; params.feature = feature; }
     if (before) {
       // 已确认的上一页末项仍是有效锚点，不暴露跨项目的自增序号。
       const anchor = this.db.prepare(`SELECT r.id ${source} AND r.key=@before`)
@@ -986,6 +987,43 @@ export class TeamRepositories {
       return { id: row.key, from: row.author, to, content, createdAt: row.createdAt, readAt: row.read_at,
         ...(feature && { feature }), ...(agent && { agent }), ...(replyTo && { replyTo }) };
     });
+  }
+
+  // 以创建行定位和翻页。取消、拒绝或同意只追加同键的第 2 版，不改变排序和锚点。
+  handoffRequestRows(project: string, member: string, options: {
+    box: "inbox" | "sent"; limit: number; id?: string; before?: string; key?: string;
+  }): TeamHandoffRequestRow[] | null {
+    const { box, limit, id, before, key } = options;
+    const params: Record<string, string | number> = { project, member, limit };
+    const owner = this.privateField("handoff_request", "owner");
+    const task = this.privateField("handoff_request", "key");
+    const visible = box === "inbox" ? owner : "r.author";
+    let filter = `r.project=@project AND r.kind='handoff_request' AND r.revision=1 AND ${visible}=@member`;
+    if (key) { filter += ` AND ${task}=@key`; params.key = key; }
+    if (id) { filter += " AND r.key=@id"; params.id = id; }
+    if (before) {
+      const anchor = this.db.prepare(`SELECT r.id FROM team_records r WHERE ${filter} AND r.key=@before`)
+        .pluck().get({ ...params, before }) as number | undefined;
+      if (anchor === undefined) return null;
+      filter += " AND r.id<@anchor";
+      params.anchor = anchor;
+    }
+    // 持有人失权会清空指派。请求人没有指派，须核对创建后的撤权审计，避免恢复授权复活旧请求。
+    const audit = this.privateField("handoff_request", "audit");
+    const integer = this.storageKind() === "mysql" ? "SIGNED" : "BIGINT";
+    return this.db.prepare(`SELECT r.key,r.author,r.content,r.createdAt,
+      a.content AS resolution,a.createdAt AS resolved_at,
+      CASE WHEN a.id IS NULL AND t.lease_hash IS NOT NULL AND t.assignee=${owner}
+        AND ${audit} IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM team_audit x WHERE x.id>CAST(${audit} AS ${integer}) AND x.target=r.author
+          AND (x.action='member.revoke' OR (x.project=r.project AND
+            (x.action='ungrant' OR (x.action='grant' AND x.role='reader'))))
+        ) THEN e.revision END AS active_revision
+      FROM team_records r LEFT JOIN team_records a
+        ON a.project=r.project AND a.kind=r.kind AND a.key=r.key AND a.revision=2
+      LEFT JOIN team_tasks t ON t.project=r.project AND t.key=${task}
+      LEFT JOIN team_task_events e ON e.project=t.project AND e.cursor=t.cursor
+      WHERE ${filter} ORDER BY r.id DESC LIMIT @limit`).all(params) as TeamHandoffRequestRow[];
   }
 
   experienceHistory(project: string, key: string, offset: number, limit: number) {
