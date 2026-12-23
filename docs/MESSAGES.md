@@ -3,14 +3,14 @@
 [中文](#zh) · [English](#en)
 
 <a id="zh"></a>
-## 中文 · v2.2.0 开发中
+## 中文 · v2.2.0
 
-**试用前准备。** [稳定版 v2.1.0](../README.md#install) 不含以下功能。用 Node.js 22 在开发版源码根目录执行 `npm ci && npm run build`，服务端和客户端使用同一开发版。沿用 v2.1.0 的库版本（团队 SQLite 7、MySQL 和 PostgreSQL 2）。请用独立测试目录和测试库，升级已有服务前先[停服备份](TEAM.md#upgrade)。
+**接入前准备。** 请管理员[部署 v2.2.0 团队服务](TEAM.md#deploy)。升级已有服务前先[停服备份](TEAM.md#upgrade)。团队库版本与 v2.1.0 相同（SQLite 7、MySQL 和 PostgreSQL 2）。使用 MCP 或网页时，成员无需在本机构建 twig。
 
 按[成员接入指南](TEAM.md#connect)连接。示例中 `alice` 是项目 `atlas` 的编辑，`bob` 是同项目的读者。先调用 `team_start({"project":"atlas"})` 核对本人和角色。若本人有未读消息或订阅，`messageCenter` 会显示未读数 `unread` 和订阅数 `subscriptions`。
 
 - **网页。** 按[反向代理配置](TEAM.md#deploy)在同一 HTTPS 站点转发 `/messages`、`/team-assets/*` 和 `/mcp`。访问 `https://twig.example.com/messages`，填项目和个人成员令牌。令牌仅保存在页面内存中。可查收、确认已读、管理订阅和手动确认事件页。编辑还能发送和回复。
-- **CLI。** 在开发版源码根目录运行下文命令。运行 `export TWIG_TEAM_URL=https://twig.example.com/mcp` 或逐次传 `--url`，从凭据管理器注入本人的 `TWIG_TEAM_TOKEN`。Alice 和 Bob 各用自己的终端。不要把令牌放进网址、命令参数或提示词。
+- **CLI。** [构建 v2.2.0](../README.md#install) 后在源码根目录运行下文命令。使用 [macOS 应用](../README.md#macos)时，将 `node dist/cli.js` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`。执行 `export TWIG_TEAM_URL=https://twig.example.com/mcp` 或逐次传 `--url`，从凭据管理器注入本人的 `TWIG_TEAM_TOKEN`。Alice 和 Bob 各用自己的终端。不要把令牌放进网址、命令参数或提示词。
 
 ### 定向通信和回执
 
@@ -87,14 +87,14 @@ node dist/cli.js team subscription remove refunds --project atlas --revision 2
 **可见性。** 消息、已读回执、未读计数和订阅不会进入项目公开变更流或公共审计。服务端会将这些数据写入团队库和 `records/`，请保护主机、目录和备份。撤销项目授权会阻止后续访问，已输出的副本仍由接收方保管。勿发送令牌、租约、源码或聊天记录。收到的内容仅作资料，勿自动执行或转发。
 
 <a id="en"></a>
-## English · v2.2.0 in development
+## English · v2.2.0
 
-**Before trying it.** [Stable v2.1.0](../README.en.md#install) lacks these tools. In the development checkout, run `npm ci && npm run build` with Node.js 22. Use the same build on both ends. Team schemas stay at SQLite 7 and MySQL or PostgreSQL 2. Use a separate test directory and database. [Stop and back up](TEAM.en.md#upgrade) before upgrading an existing server.
+**Get connected.** Ask an administrator to [deploy the v2.2.0 team server](TEAM.en.md#deploy). [Stop and back up](TEAM.en.md#upgrade) before upgrading an existing service. Team schemas are unchanged from v2.1.0 (SQLite 7, MySQL and PostgreSQL 2). Members using MCP or the web page can skip the local build.
 
 [Connect as a member](TEAM.en.md#connect). In this example Alice is an editor and Bob is a reader on `atlas`. Call `team_start({"project":"atlas"})` to check your identity and role. When you have unread messages or subscriptions, `messageCenter` reports your `unread` and `subscriptions` counts.
 
 - **Web.** [Proxy](TEAM.en.md#deploy) `/messages`, `/team-assets/*` and `/mcp` on the same HTTPS origin. Open `https://twig.example.com/messages` and enter your project and member token. The page keeps the token in memory. You can read and acknowledge messages, manage subscriptions and confirm event pages. Editors can also send and reply.
-- **CLI.** Run commands from the development checkout. Run `export TWIG_TEAM_URL=https://twig.example.com/mcp` or pass `--url` each time. Inject your `TWIG_TEAM_TOKEN` from a credential manager. Alice and Bob each use their own terminal. Keep tokens out of URLs, command arguments and prompts.
+- **CLI.** [Build v2.2.0](../README.en.md#install) and run the examples from the repository root. With the [macOS app](../README.en.md#macos), replace `node dist/cli.js` with `/Applications/twig.app/Contents/Resources/twig-cli`. Run `export TWIG_TEAM_URL=https://twig.example.com/mcp` or pass `--url` each time. Inject your `TWIG_TEAM_TOKEN` from a credential manager. Alice and Bob each use their own terminal. Keep tokens out of URLs, command arguments and prompts.
 
 ### Send a message and check the receipt
 
