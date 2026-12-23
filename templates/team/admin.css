@@ -392,3 +392,27 @@ aside :focus-visible { outline-color: var(--bud); }
   .book-search input, .repo-rule input { grid-column: 1/-1; }
   .leaf { padding-left: 17px; }
 }
+
+.memory-bar { flex-wrap: wrap; }
+.memory-bar select { width: auto; }
+.memory-bar p { margin: 4px 0 0; }
+.memory small { display: block; }
+.memory details, .memory .integration-buttons { margin-top: 9px; }
+.memory ul { margin: 6px 0; padding-inline-start: 1.4em; }
+.memory summary span { margin-left: 14px; }
+.memory-text > summary span { margin: 0; color: var(--ink); font-weight: 400; }
+.memory-text[open] > summary span { display: none; }
+#fields .memory-text { margin-top: 8px; }
+#fields .memory-text p { white-space: pre-wrap; }
+.memory-match { padding: 12px 16px; margin-top: 8px; background: var(--cloud); }
+#fields .tick { display: flex; align-items: center; gap: 8px; }
+#fields .tick input { margin: 0; }
+#fields textarea {
+  width: 100%; display: block; resize: vertical; margin-top: 5px; padding: 9px 12px;
+  border: 1px solid var(--muted); border-radius: 7px; background: inherit; color: var(--ink);
+  font: inherit; font-size: 16px; font-weight: 400;
+}
+@media (max-width: 480px) {
+  #tabs:has(#governance:not([hidden])) { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; }
+  #tabs button:focus-visible { outline-offset: -3px; }
+}

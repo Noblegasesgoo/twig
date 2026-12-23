@@ -162,3 +162,33 @@ it("uses only fetch options for the HTTP method, never request body fields", () 
   const { items } = scanTeam(repos, { kind: "api" });
   expect(items.map(item => item.title)).toEqual(["POST /products", "DELETE /products", "POST /long"]);
 });
+
+it("retains rule-only files, mixed-case annotations and calls separated by comments", () => {
+  writeFileSync(join(root, "server/A.JAVA"), "/*\r\n * Business RULE: require review\r\n */");
+  writeFileSync(join(root, "server/B.java"), '@tAbLeNaMe("orders")');
+  writeFileSync(join(root, "server/C.java"), "class C {\n@GetMapping\n}");
+  writeFileSync(join(root, "web/api.ts"), [
+    "export function list", "() {", 'return client.GeT /**/ ("/")', "}",
+    'FeTcH /* note */ ("/items")',
+  ].join("\r\n"));
+  writeFileSync(join(root, "web/component.vue"), [
+    'import { list as run } from "./api"', "run()",
+  ].join("\n"));
+  const { items } = scanTeam(repos, { kind: "rule,api,impact" });
+  expect(items.map(i => [i.source, i.title])).toEqual([
+    ["A.JAVA:2", "业务规则"], ["B.java:1", "orders"], ["C.java:2", "GET /"],
+    ["api.ts:3", "GET /"], ["api.ts:5", "GET /items"], ["api.ts:3", "GET /"],
+  ]);
+  expect(items[3].summary).toContain("list");
+  expect(items[5].summary).toContain("web/component.vue:2");
+});
+
+it("limits each decode to its current file, including after invalid UTF-8 and binary input", () => {
+  writeFileSync(join(root, "web/a.ts"), Buffer.concat([Buffer.alloc(4096, 32), Buffer.from('fetch("/hidden")\0')]));
+  writeFileSync(join(root, "web/b.ts"), Buffer.from([0xE2, 0x82]));
+  writeFileSync(join(root, "web/c.ts"), "");
+  writeFileSync(join(root, "web/d.ts"), '\uFEFFfetch("/ok")');
+  const report = scanTeam(repos, { kind: "api" });
+  expect(report.repositories[1]).toMatchObject({ files: 2, skipped: 2 });
+  expect(report.items).toMatchObject([{ source: "d.ts:1", title: "GET /ok" }]);
+});

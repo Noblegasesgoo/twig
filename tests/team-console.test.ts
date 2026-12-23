@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Script } from "node:vm";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { TeamService } from "../src/services/teamService.js";
 import { startTeamServer } from "../src/mcp/teamServer.js";
@@ -84,4 +85,46 @@ it("管理员创建项目与邀请，指定公开域名签发私密链接，授�
   for (const secret of [key, code, token]) expect(JSON.stringify(state)).not.toContain(secret);
   expect((await act({ action: "member.revoke", member })).status).toBe(200);
   expect(service.authenticate(token)).toBeNull();
+});
+
+it("管理页的知识治理入口默认隐藏，脚本可解析且不将项目文本作为 HTML 或持久缓存", async () => {
+  const page = await fetch(origin + "/admin");
+  expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
+  const html = await page.text();
+  expect(html).toMatch(/<button id="governance" hidden>知识治理<\/button>/);
+  expect(html).toContain('/team-assets/admin.js');
+  const script = await (await fetch(origin + "/team-assets/admin.js")).text();
+  expect(() => new Script(script)).not.toThrow();
+  expect(script).toContain('post("governance"');
+  expect(script).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|localStorage|sessionStorage/);
+});
+
+it("治理操作校验管理员和来源，策略按项目重新读取并拒绝过期的表单", async () => {
+  const admin = service.adminRotate();
+  const member = service.addMember("lin");
+  for (const project of ["atlas", "bamboo"]) service.addProject(project, project);
+  service.grant("atlas", "lin", "editor");
+  const path = "/admin/governance";
+  const list = { action: "list", project: "atlas", offset: 0 };
+  const save = { action: "policy", project: "atlas", enabled: true, ttlDays: 45, expectedRevision: 0 };
+  expect((await fetch(origin + path)).status).toBe(404);
+  expect((await request(member, list, path)).status).toBe(401);
+  expect((await request(member, save, path)).status).toBe(401);
+  expect((await request(admin, save, path, "https://elsewhere.example")).status).toBe(403);
+  expect((await request(admin, { action: "list" }, path)).status).toBe(400);
+  expect((await request(admin, { ...save, ttlDays: 366 }, path)).status).toBe(400);
+  const initial = await request(admin, list, path);
+  expect(initial.headers.get("cache-control")).toBe("no-store");
+  const defaults = await initial.json();
+  expect(defaults).toMatchObject({ policy: { enabled: false, revision: 0 }, items: [], nextOffset: null });
+  expect((await request(admin, save, path)).status).toBe(200);
+  expect((await request(admin, { ...save, enabled: false }, path)).status).toBe(409);
+  const updated = await (await request(admin, { ...list, status: "pending" }, path)).json();
+  expect(updated.policy).toMatchObject({ enabled: true, ttlDays: 45, revision: 1 });
+  expect(await (await request(admin, { ...list, project: "bamboo" }, path)).json()).toEqual(defaults);
+  const files = readdirSync(join(dir, "records"));
+  expect(files).toHaveLength(1);
+  const record = JSON.parse(readFileSync(join(dir, "records", files[0]), "utf8"));
+  expect(record).toMatchObject({ project: "atlas", revision: 1 });
+  expect(JSON.parse(record.content)).toMatchObject({ enabled: true, ttlDays: 45 });
 });

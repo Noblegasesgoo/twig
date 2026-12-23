@@ -24,6 +24,7 @@ const releases = [
   ["b33180f7ca88b19b1aba48f8f95ecd087d3f9509", 8, "twig"],
   ["74d1cee66348c7a21319ecdaa2aaa044984a3ec2", 8, "project"],
   ["45b7f43564e726a5dfa1ebe35373f5f4db589931", 8, "twig"],
+  ["fa06004f057b3b786d0180847d0aa405459e79e4", 8, "project"],
 ];
 
 // 包括项目配置、档案、SQLite 主文件及可能存在的 WAL/SHM。
@@ -120,6 +121,19 @@ for (const [commit, schema, location] of releases) {
     const current = (...args) => call(process.cwd(), args);
     const db = () => readFileSync(join(home, "twig.db"));
     mkdirSync(root);
+    if (version === "2.0.1") {
+      // 旧客户端在真实 Git 仓库生成证据，新客户端应原样认出三个层次的内容。
+      const git = (...args) => execFileSync("git", args, { cwd: root,
+        env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+      git("init", "-q");
+      writeFileSync(join(root, "入口.ts"), "original");
+      git("add", "入口.ts");
+      git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
+      writeFileSync(join(root, "入口.ts"), "staged");
+      git("add", "入口.ts");
+      writeFileSync(join(root, "入口.ts"), "edited");
+      writeFileSync(join(root, "other.ts"), "draft");
+    }
     writeFileSync(join(root, ".twig.json"), JSON.stringify({ qualityCommands: { test: "echo OK" } }));
     legacy("init", "--archive-location", location, "--archive-root", "notes", "--spec-file", "guide.md", "--no-agents-md");
     legacy("append-session", "--key", "api", "--title", "old", "--content", "历史会话", "--started-at", "2026-12-10");
@@ -144,6 +158,13 @@ for (const [commit, schema, location] of releases) {
     const before = db();
     const overview = () => JSON.parse(current("collaboration", "--json"));
     const view = overview();
+    if (version === "2.0.1") {
+      assert.equal(view.quality.evidence.state, "current");
+      writeFileSync(join(root, "other.ts"), "other");
+      assert.equal(overview().quality.evidence.state, "stale");
+      writeFileSync(join(root, "other.ts"), "draft");
+      assert.equal(overview().quality.evidence.state, "current");
+    }
     if (schema === 8) assert.deepEqual(view.features[0].paths, [scope]);
     assert.equal(view.features[0].lock.sessionId, "A");
     assert.equal(view.quality.ok, true);

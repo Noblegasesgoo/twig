@@ -373,6 +373,23 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 <a name="roadmap"></a>
 ## 🗺️ Roadmap
 
+### In development · v2.1.0 automatic memory and knowledge review
+
+- Admins can enable [automatic memory](docs/GOVERNANCE.md#en) per project. It defaults to off. Once enabled, the task owner’s agent calls `team_memory_capture` with one draft lesson or a reason to skip before handoff or completion.
+- Admins check sources, scores and potential conflicts before publishing. Members use `team_start` and `team_experiences` to read published lessons that are still current.
+
+### In development · v2.0.3 large repository scans
+
+- With the CLI built from this branch, run `twig team scan app=../app --full` to process successive batches. Repository aliases, relative paths, line numbers and cross-batch HTTP links stay intact. The default preview retains its original limits.
+- Use `--incremental` to reuse parsed facts. Twig reads eligible files again to check content, including edits that preserve timestamps and size. Add `--max-batches 1` to pause, then replace both flags with `--resume` using the same ordered roots and filters.
+- Incremental scans keep a private SQLite index in `$TWIG_HOME/team-scan` (default `~/.twig/team-scan`). It contains derived knowledge and link metadata. Keep it outside the scanned roots and out of version control. A paused JSON report has `scan.complete: false` and an empty `items` list. Check completion and each repository’s `truncated` flag before import. The 512 KiB per-file limit, path exclusions and depth limit still apply. See [scan modes](docs/SCAN.md#large-repos).
+
+### In development · v2.0.2 quality checks and team pilot
+
+- [Multi-repository scans](docs/SCAN.md) divide 30,000 technical index slots across repositories and redistribute unused slots. Cross-repository links are preserved. When a repository reports `truncated: true`, check `limits` for affected files (`bytes`, `knowledge`), directory depth (`depth`) or the traversal cap (`entries`). Retry with a narrower scope. After index exhaustion, documents and manifests still use the remaining read allowance of up to 128 MiB per repository.
+- Quality checks read the Git index and untracked paths together. They still verify file contents before and after each command and when preparing the report. Evidence from v2.0.1 remains readable.
+- Opt in to [`team watch --metrics`](docs/TEAM.en.md#watch-metrics) to measure tool calls and cursor saves separately. The four-machine pilot can aggregate anonymous counts and P50/P95 timings locally without running a collection service.
+
 ### Released in v2.0.1 · Compatibility and performance
 
 - The archive picker loads project names without checking quality evidence across repositories. The dashboard still checks freshness and now shows recovery steps for incompatible local schemas.

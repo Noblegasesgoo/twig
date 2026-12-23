@@ -12,6 +12,7 @@ import { FEATURE_STATUSES, TASK_TYPES } from "../src/domain/types.js";
 
 let root: string;
 let repos: Repositories;
+let initialBranch: string;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "twig-branch-"));
@@ -19,6 +20,7 @@ beforeEach(() => {
   execFileSync("git", ["-C", root, "config", "user.email", "test@twig.local"]);
   execFileSync("git", ["-C", root, "config", "user.name", "test"]);
   execFileSync("git", ["-C", root, "commit", "-q", "--allow-empty", "-m", "init"]);
+  initialBranch = currentBranch();
   repos = new Repositories(openMemoryDb());
   repos.upsertProject("demo", root, "doc/development", "doc/development/spec.md");
   mkdirSync(join(root, "doc/development"), { recursive: true });
@@ -39,7 +41,7 @@ function currentBranch(): string {
 
 /** 测试仓库的开发分支名（git init 默认 master/main 因环境而异） */
 function devBranch(): string {
-  return "master";
+  return initialBranch;
 }
 
 describe("BranchService 新需求临时分支规则", () => {

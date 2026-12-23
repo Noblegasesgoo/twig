@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { startTeamServer } from "../src/mcp/teamServer.js";
 import { TeamService } from "../src/services/teamService.js";
 import { watchTeam } from "../src/services/teamWatch.js";
+import { WatchMetrics, watchMetricsSchema } from "../src/services/teamWatchMetrics.js";
 
 let dir: string, url: string, token: string, service: TeamService;
 let server: Awaited<ReturnType<typeof startTeamServer>>;
@@ -77,9 +78,41 @@ it("保留 null 快照位置，分页补读 20+ 条，消费者中断后精确�
   }
 }, 15000);
 
+it("完整快照翻页只带已发布经验，内部审核和关闭设置不产生共享事件", async () => {
+  const admin = service.adminRotate();
+  const manage = (input: object) => service.adminGovernance(admin, { project, ...input });
+  manage({ action: "policy", ttlDays: 30, enabled: true, expectedRevision: 0 });
+  const key = "onboarding";
+  service.taskWrite(token, { project, key, action: "create", title: "接入", expectedRevision: 0 });
+  const { lease, revision } = service.taskWrite(token, { project, key, action: "claim", session: "first", expectedRevision: 1 });
+  const cursor = service.start(token, { project }).changeCursor;
+  for (let n = 0; n < 7; n++) {
+    const result = service.capture(token, { project, task: key, expectedRevision: revision, lease,
+      draft: { title: n === 6 ? "pending-note" : "经验" + n, category: "practice", content: "先核对版本", source: "README.md" } });
+    if (n !== 6) manage({ action: "review", key: result.key, expectedRevision: result.revision,
+      decision: "publish", reason: "private-review" });
+  }
+  const reader = service.addMember("reader");
+  service.grant(project, "reader", "reader");
+  vi.stubEnv("TWIG_TEAM_TOKEN", reader);
+  const result = await poll({ full: true });
+  expect(result).toMatchObject([
+    { type: "context", data: { changeCursor: cursor }, more: ["experiences"] },
+    { type: "context-page", section: "experiences", items: [{ title: "经验0" }], next: null },
+  ]);
+  expect(result[0].data.experiences.items).toHaveLength(5);
+  expect(JSON.stringify(result)).not.toMatch(/pending-note|private-review/);
+  manage({ action: "policy", ttlDays: 30, enabled: false, expectedRevision: 1 });
+  const after = await poll({ full: true });
+  expect(after).toHaveLength(1);
+  expect(after[0].data.changeCursor).toBe(cursor);
+  expect(after[0].data).not.toHaveProperty("experiences");
+});
+
 it("断网重连保留旧游标，收到撤权后不再重试", async () => {
   const port = server.port;
   const seen: string[] = [];
+  const metrics = new WatchMetrics();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 9000);
   try {
@@ -94,7 +127,8 @@ it("断网重连保留旧游标，收到撤权后不再重试", async () => {
         expect(msg.current.content).toBe("note-offline-0");
         service.ungrant(project, "user");
       }
-    }, controller.signal)).rejects.toThrow(/授权/);
+    }, controller.signal, metrics)).rejects.toThrow(/授权/);
+    expect(metrics.report("failed")).toMatchObject({ retries: 1, changesEmitted: 1, cursorSaves: 1 });
     expect(seen).toEqual(["context", "offline", "change"]);
   } finally { clearTimeout(timeout); }
 }, 12000);
@@ -113,22 +147,98 @@ it("知识与仍生效的记忆按键回查，失效记忆不输出旧正文", a
   for (const message of [write, invalidate]) expect(message.current).toEqual({ status: "invalidated" });
 });
 
-it("CLI 真实进程只读接入，输出 JSONL，不打印凭据", async () => {
-  const placeholder = "q".repeat(43);
-  vi.stubEnv("TWIG_TEAM_LEASE", placeholder);
-  service.publish(token, { project, key: "redact", kind: "progress", content: placeholder, expectedRevision: 0 });
+async function watchCli(flags: string[], stopOnOutput = false) {
   const child = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "team", "watch",
-    "--project", project, "--agent", agent, "--url", url, "--once"], {
+    "--project", project, "--agent", agent, "--url", url, ...flags], {
     env: process.env, stdio: ["ignore", "pipe", "pipe"], timeout: 10000,
   });
   let stdout = "", stderr = "";
-  child.stdout.on("data", data => { stdout += data; });
+  child.stdout.on("data", data => {
+    if (stopOnOutput && !stdout) child.kill("SIGTERM");
+    stdout += data;
+  });
   child.stderr.on("data", data => { stderr += data; });
   const status = await new Promise(resolve => child.once("close", resolve));
-  expect(status, stderr).toBe(0);
   expect(stdout + stderr).not.toContain(token);
+  return { status, stdout, stderr };
+}
+
+it("CLI 真实进程只读接入，输出 JSONL，不打印凭据，默认无统计", async () => {
+  const placeholder = "q".repeat(43);
+  vi.stubEnv("TWIG_TEAM_LEASE", placeholder);
+  service.publish(token, { project, key: "redact", kind: "progress", content: placeholder, expectedRevision: 0 });
+  const { status, stdout, stderr } = await watchCli(["--once"]);
+  expect(status, stderr).toBe(0);
+  expect(stderr).not.toContain("watch-metrics");
   expect(JSON.parse(stdout).data.progress.items[0].content).toBe("[redacted]");
 }, 12000);
+
+it("--metrics 只在 stderr 输出固定字段，区分空转与跨页补读，不计初始化落盘", async () => {
+  const first = await watchCli(["--once", "--metrics"]);
+  expect(first.status).toBe(0);
+  expect(JSON.parse(first.stdout).type).toBe("context");
+  expect(JSON.parse(first.stderr)).toEqual({
+    type: "watch-metrics", status: "completed", elapsedMs: expect.any(Number),
+    toolCalls: 2, toolFailures: 0, toolMs: expect.any(Number), emptyPages: 1, changePages: 0,
+    changesEmitted: 0, firstChangeMs: null, cursorSaves: 0, cursorSaveMs: 0, retries: 0,
+  });
+  for (let i = 0; i < 21; i++) publish("private-key-" + i);
+  const result = await watchCli(["--once", "--metrics"]);
+  expect(result.status).toBe(0);
+  const lines = result.stdout.trim().split("\n").map(line => JSON.parse(line));
+  expect(lines).toHaveLength(22);
+  expect(lines.slice(1).every(line => line.type === "change")).toBe(true);
+  const report = watchMetricsSchema.parse(JSON.parse(result.stderr));
+  expect(report).toMatchObject({ status: "completed", toolCalls: 24, toolFailures: 0, retries: 0,
+    emptyPages: 0, changePages: 2, changesEmitted: 21, cursorSaves: 21 });
+  expect(report.firstChangeMs).toBeGreaterThan(0);
+  expect(report.cursorSaveMs).toBeGreaterThan(0);
+  expect(report.toolMs).toBeGreaterThan(0);
+  expect(await poll()).toHaveLength(1);
+}, 25000);
+
+it("--metrics 正常中止时给出部分统计，撤权仍返回原错误和非零退出码", async () => {
+  const stopped = await watchCli(["--metrics"], true);
+  expect(stopped.status).toBe(0);
+  expect(JSON.parse(stopped.stderr).status).toBe("stopped");
+  service.ungrant(project, "user");
+  const failed = await watchCli(["--metrics", "--once"]);
+  expect(failed.status).toBe(1);
+  expect(failed.stderr).toMatch(/授权/);
+  const [line] = failed.stderr.split("\n");
+  expect(watchMetricsSchema.parse(JSON.parse(line))).toMatchObject({
+    status: "failed", retries: 0, toolFailures: 1, cursorSaves: 0, firstChangeMs: null,
+  });
+}, 25000);
+
+it("计量期间页中撤权仍逐条复核，恢复授权后从上一条接续", async () => {
+  await poll();
+  publish("first");
+  publish("second");
+  const metrics = new WatchMetrics();
+  await expect(watchTeam({ url, project, agent, once: true }, async (msg: any) => {
+    if (msg.type === "change") service.ungrant(project, "user");
+  }, new AbortController().signal, metrics)).rejects.toThrow(/授权/);
+  expect(metrics.report("failed")).toMatchObject({ toolCalls: 4, toolFailures: 1, changePages: 1,
+    changesEmitted: 1, cursorSaves: 1, retries: 0 });
+  service.grant(project, "user", "editor");
+  expect((await poll()).slice(1).map(msg => msg.event.key)).toEqual(["second"]);
+});
+
+it("已输出但落盘失败时不计成功保存，下次重放", async () => {
+  await poll();
+  publish("replay");
+  const path = join(dir, "client", "team-watch");
+  const lock = join(path, readdirSync(path)[0] + ".lock");
+  writeFileSync(lock, "");
+  const metrics = new WatchMetrics();
+  await expect(watchTeam({ url, project, agent, once: true }, async () => {},
+    new AbortController().signal, metrics)).rejects.toThrow(/独占写入/);
+  expect(metrics.report("failed")).toMatchObject({ changesEmitted: 1, firstChangeMs: expect.any(Number),
+    cursorSaves: 0, cursorSaveMs: 0 });
+  rmSync(lock);
+  expect((await poll())[1].event.key).toBe("replay");
+});
 
 it("首次 --full 翻页断开，重连沿用已输出的快照起点，补读期间所有变更", async () => {
   for (let i = 0; i < 6; i++) publish("k" + i);

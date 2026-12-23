@@ -6,6 +6,9 @@
   const roles = { reader: "只读", editor: "可编辑" };
   const inviteState = { pending: "待领取", redeemed: "已领取", revoked: "已撤销", expired: "已过期", conflict: "身份冲突" };
   const actions = {
+    "experience.policy": "修改自动记忆设置", "experience.capture": "采集记忆", "experience.skip": "跳过采集",
+    "experience.publish": "发布记忆", "experience.reject": "退回记忆", "experience.merge": "合并记忆",
+    "experience.retire": "停用记忆", "experience.revalidate": "复核记忆", "experience.rollback": "恢复历史记忆",
     "knowledge.import": "审核入库", "knowledge.retire": "停用知识", "policy.update": "修改项目规范",
     "spec.propose": "提交规范", "spec.approve": "通过规范", "spec.reject": "驳回规范", "gate.review": "核验任务",
     "admin.rotate": "签发管理员令牌", "admin.revoke": "吊销管理员令牌", "project.add": "新建项目",
@@ -25,7 +28,7 @@
   const firstPage = { project: "", tab: "overview", actor: "", history: [], offset: 0 };
   let page = firstPage;
   let data;
-  let integrations, library;
+  let integrations, library, governance;
   let token = "";
   let inviteUrl = "";
   let request;
@@ -53,7 +56,7 @@
 
   function signOut(message = "") {
     request?.abort();
-    request = data = library = integrations = pending = undefined;
+    request = data = library = governance = integrations = pending = undefined;
     token = inviteUrl = "";
     page = firstPage;
     closeEditor();
@@ -92,6 +95,12 @@
         if (!response.ok || result.code) throw new Error(integrationError(result.code, body.action));
         return result;
       }
+      if (path === "governance" && !response.ok) {
+        if (response.status === 409) throw new Error("版本或状态已变动，请刷新后重新核对。");
+        if (response.status === 403) throw new Error("当前操作无权限，请核对项目与成员授权。");
+        if (response.status === 400) throw new Error("请核对有效期、审核理由和所选版本，避免填写敏感信息。");
+        throw new TypeError();
+      }
       if (path === "library" && !response.ok) {
         const error = await response.json();
         if (request !== controller) return;
@@ -109,7 +118,8 @@
     } catch (error) {
       if (request !== controller) return;
       if (error.constructor === Error) throw error;
-      const writing = (path === "library" && !["list", "compare"].includes(body.action)) || path === "action" || (path === "integrations" && !["list", "catalog"].includes(body.action));
+      const writing = (path === "governance" && ["policy", "review"].includes(body.action)) ||
+        (path === "library" && !["list", "compare"].includes(body.action)) || path === "action" || (path === "integrations" && !["list", "catalog"].includes(body.action));
       throw new Error(writing
         ? "未确认操作结果。请取消并刷新，核对状态后再决定是否重试。"
         : "暂时无法连接管理服务。请检查网络和服务器后重试。");
@@ -137,6 +147,10 @@
         query: next.search || undefined, kind: next.kind || undefined, offset: next.bookOffset || 0,
         taskOffset: next.offset || 0, proposalOffset: next.proposalOffset || 0 }) : undefined;
       if (shared && !details) return;
+      const reviewing = next.project && next.tab === "governance";
+      const memories = reviewing ? await post("governance", governanceQuery(next)) : undefined;
+      if (reviewing && !memories) return;
+      governance = memories;
       library = details;
       const changed = page.project !== next.project || page.tab !== next.tab;
       data = result;
@@ -146,16 +160,24 @@
       $("workspace").hidden = $("session").hidden = false;
       $("message").textContent = notice;
       render();
-      if (changed || loggingIn) {
+      if (changed || loggingIn || reviewing) {
         $("workspace").inert = false;
-        $("title").focus({ preventScroll: true });
-        window.scrollTo(0, 0);
+        if (reviewing) {
+          const focus = notice ? $("message") : $("memory-heading");
+          focus.tabIndex = -1;
+          focus.focus({ preventScroll: true });
+          focus.scrollIntoView({ block: "nearest" });
+        } else {
+          $("title").focus({ preventScroll: true });
+          window.scrollTo(0, 0);
+        }
       }
     } catch (error) {
       if (loggingIn) {
         signOut(error.message);
       } else {
         $("project-select").value = integrations ? "@settings" : page.project;
+        if ($("memory-status")) $("memory-status").value = page.memoryStatus || "";
         $("message").replaceChildren(notice + " " + error.message + " 仍显示上次同步的数据。",
           button("重试", () => load(next, notice)));
       }
@@ -177,7 +199,7 @@
       if (page.tab === tab.id) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
-    $("library").hidden = $("govern").hidden = !current;
+    $("library").hidden = $("govern").hidden = $("governance").hidden = !current;
     $("tabs").hidden = $("invite").hidden = !!integrations;
     $("add-integration").hidden = !integrations || page.tab === "storage";
     $("title").textContent = settings[page.tab] || current?.name || "全部项目";
@@ -201,6 +223,7 @@
     for (const tab of $("tabs").children) tab.setAttribute("aria-pressed", String(page.tab === tab.id));
     $("content").replaceChildren();
     if (page.tab === "library") renderLibrary();
+    else if (page.tab === "governance") renderMemories();
     else if (page.tab === "govern") renderGovernance();
     else if (integrations) renderSettings();
     else if (page.tab === "audit") renderAudit();
@@ -515,6 +538,202 @@
     }
     const n = page.bookOffset || 0;
     pager("books", n / 10, library.nextOffset, forward => load({ ...page, bookOffset: n + (forward ? 10 : -10) }));
+  }
+
+  const memoryStatus = { pending: "待审核", published: "已发布", rejected: "已退回", merged: "已合并", retired: "已停用" };
+  const memoryCategory = { pitfall: "踩坑记录", practice: "实践经验", decision: "决策" };
+  const relations = { similar: "相似", conflict: "冲突", duplicate: "重复" };
+  const decisions = { publish: "发布", reject: "退回", merge: "合并", retire: "停用", revalidate: "复核通过", rollback: "恢复为待审核" };
+
+  function governanceQuery({ project, context, memoryStatus, memoryOffset = 0 }) {
+    if (context?.action === "history") return { project, action: "history", key: context.item.key, offset: context.offset };
+    if (context?.action === "merge") return { project, action: "list", status: "published", offset: context.offset };
+    return { project, action: "list", status: memoryStatus || undefined, offset: memoryOffset };
+  }
+
+  function memoryText(text) {
+    if (text.length <= 240 && text.split("\n").length <= 5) return node("p", text);
+    const full = node("details", undefined, "memory-text");
+    const preview = Array.from(text.replace(/\s+/g, " ")).slice(0, 100).join("");
+    const summary = node("summary", "查看全文");
+    summary.prepend(node("span", preview + "… "));
+    full.ontoggle = () => { summary.lastChild.textContent = full.open ? "收起全文" : "查看全文"; };
+    full.append(summary, node("p", text));
+    return full;
+  }
+
+  function memoryRow(item) {
+    const row = node("section", undefined, "leaf memory");
+    const meta = node("div", undefined, "resources");
+    meta.append(node("strong", memoryStatus[item.status], item.status === "published" && !item.stale ? "enabled" : ""),
+      node("span", memoryCategory[item.category]), node("span", "第 " + item.revision + " 版"));
+    if (page.context?.action === "history" && item.createdAt) meta.append(node("span", date(item.createdAt)));
+    if (item.status === "pending" || item.status === "published") {
+      meta.append(item.stale ? node("span", "已失效", "blocked") : node("span", "到期 " + date(item.expiresAt)));
+    }
+    row.append(meta, node("h3", item.title), memoryText(item.content),
+      node("small", item.author + " 提交，任务 " + item.task + "，来源 " + item.source));
+    if (item.knowledge) row.append(node("small", "关联知识第 " + item.knowledge.revision + " 版 " + item.knowledge.key));
+    if (item.knowledge && item.currentKnowledgeRevision !== undefined && item.currentKnowledgeRevision !== item.knowledge.revision) {
+      const history = page.context?.action === "history";
+      row.append(node("small", item.currentKnowledgeRevision
+        ? "当前知识已更新至第 " + item.currentKnowledgeRevision + " 版。" + (history ? "恢复时将关联当前版本。" : "请核对后再复核。")
+        : history ? "关联知识已停用，无法恢复。" : "关联知识已停用，无法复核。", "blocked"));
+    }
+    if (page.context) row.append(node("small", "编号 " + item.key));
+    if (item.reason) row.append(node("p", "审核理由　" + item.reason));
+    if (item.target) row.append(node("small", "已合并至 " + item.target + " 第 " + item.targetRevision + " 版"));
+    if (item.restoreRevision) row.append(node("small", "恢复自第 " + item.restoreRevision + " 版"));
+    return row;
+  }
+
+  function memoryEvidence(row, item) {
+    const evidence = node("details");
+    const score = node("summary", "质量评分 " + item.score + " / 100");
+    const matches = item.matches;
+    for (const [key, label] of Object.entries(relations)) {
+      const count = matches.filter(m => m.relation === key).length;
+      if (count) score.append(node("span", label + " " + count, key === "conflict" ? "blocked" : ""));
+    }
+    const breakdown = node("ul", undefined, "muted");
+    for (const line of item.breakdown) breakdown.append(node("li", line));
+    evidence.append(score, breakdown, node("small", "编号 " + item.key));
+    if (item.status === "pending") {
+      evidence.append(node("p", "仅比对最近 60 条记忆，最多显示 5 条可能相关的内容。请人工核对。", "muted"));
+    }
+    for (const match of matches) {
+      const pair = node("div", undefined, "memory-match");
+      pair.append(node("small", relations[match.relation] + " / " + memoryStatus[match.status] + " / 第 " + match.revision + " 版"),
+        node("h3", match.title), memoryText(match.content), node("small", match.key));
+      evidence.append(pair);
+    }
+    row.append(evidence);
+  }
+
+  function renderMemories() {
+    const { items, policy, nextOffset } = governance;
+    const { context, memoryOffset = 0 } = page;
+    const history = context?.action === "history";
+    const content = $("content");
+    const bar = node("div", undefined, "section-title memory-bar");
+    const heading = node("h2", history ? "版本历史" : context ? "选择合并目标" : "知识治理");
+    heading.id = "memory-heading";
+    bar.append(heading);
+    if (context) {
+      bar.append(button("返回列表", () => load({ ...page, context: undefined }), "secondary"));
+      content.append(bar);
+      if (!history) content.append(memoryRow(context.item));
+      content.append(node("p", history
+        ? "当前选择「" + context.item.title + "」第 " + context.item.revision + " 版。恢复旧版本后需重新审核。"
+        : "请选择一条有效的已发布记忆。合并后保留目标正文，待审条目标为已合并。", "muted"));
+    } else {
+      const info = node("div");
+      info.append(node("strong", "自动记忆" + (policy.enabled ? "已开启" : "已关闭")),
+        node("p", policy.enabled ? "有效期 " + policy.ttlDays + " 天。交接或完成任务前，Agent 须提炼经验或说明跳过原因。"
+          : "暂停采集和推荐，仍可管理历史记忆。", "muted"));
+      const panel = node("div", undefined, "section-title review-panel memory-bar");
+      panel.append(info, button("记忆设置", () => edit("policy", policy), "secondary"));
+      const filter = node("select");
+      filter.id = "memory-status";
+      filter.setAttribute("aria-label", "审核状态");
+      filter.append(new Option("全部状态", ""));
+      for (const [value, title] of Object.entries(memoryStatus)) filter.append(new Option(title, value));
+      filter.value = page.memoryStatus || "";
+      filter.onchange = () => load({ ...page, memoryStatus: filter.value, memoryOffset: 0 });
+      bar.append(filter);
+      content.append(panel, bar);
+    }
+    if (!items.length) empty(history ? "暂无版本记录。" : context ? "暂无已发布记忆。"
+      : page.memoryStatus ? "当前状态下没有记忆，请切换审核状态。"
+      : policy.enabled ? "暂无记忆。Agent 提交的内容会出现在这里。" : "暂无记忆。可在记忆设置中开启自动记忆。");
+    for (const item of items) {
+      const row = memoryRow(item);
+      const controls = node("div", undefined, "integration-buttons");
+      const decide = (decision, style = "secondary") => {
+        const current = context?.item || item;
+        const control = button(decisions[decision], () => edit("review", { decision, current, item }), style);
+        control.setAttribute("aria-label", decisions[decision] + " " + item.title + " 第 " + item.revision + " 版");
+        controls.append(control);
+      };
+      const open = action => load({ ...page, context: { action, item, offset: 0 } });
+      if (history) {
+        if (item.revision < context.item.revision && item.status !== "merged" && item.currentKnowledgeRevision !== 0) decide("rollback");
+      } else if (context) {
+        if (item.status === "published" && !item.stale && item.key !== context.item.key) decide("merge");
+      } else {
+        memoryEvidence(row, item);
+        if (item.status === "pending") {
+          if (item.authorEligible === false) row.append(node("p", "原作者已失去项目编辑权限，无法发布或合并。", "blocked"));
+          else if (item.stale) row.append(node("p", "有效期已过或项目规范、关联知识有变。请退回后重新提交。", "blocked"));
+          else {
+            decide("publish");
+            const merge = button("选择合并目标", () => open("merge"));
+            merge.setAttribute("aria-label", "选择合并目标 " + item.title);
+            controls.append(merge);
+          }
+          decide("reject", "quiet danger");
+        } else if (item.status === "published") {
+          if (item.stale) row.append(node("p", "有效期已过或项目规范、关联知识有变。已暂停推荐，请复核。", "blocked"));
+          if (item.currentKnowledgeRevision !== 0) decide("revalidate");
+          decide("retire", "quiet danger");
+        }
+        const versions = button("版本历史", () => open("history"));
+        versions.setAttribute("aria-label", "版本历史 " + item.title);
+        controls.append(versions);
+      }
+      if (controls.childElementCount) row.append(controls);
+      content.append(row);
+    }
+    if (context && !history && items.length && !items.some(item => item.status === "published" && !item.stale)) {
+      empty(nextOffset == null ? "本页没有有效的合并目标。" : "本页没有有效的合并目标，请查看下一页。");
+    }
+    const offset = context?.offset ?? memoryOffset;
+    pager("memories", offset / 10, nextOffset, forward => {
+      const next = forward ? nextOffset : offset - 10;
+      load(context ? { ...page, context: { ...context, offset: next } } : { ...page, memoryOffset: next });
+    });
+  }
+
+  function editMemory(action, options) {
+    const fields = $("fields");
+    pending.project = page.project;
+    if (action === "policy") {
+      pending.expectedRevision = options.revision;
+      $("editor-title").textContent = "记忆设置";
+      $("submit").textContent = "保存设置";
+      const enabled = check("开启自动记忆", options.enabled);
+      enabled.firstChild.name = "enabled";
+      const label = node("label", "有效期（天，1 至 365）");
+      const days = node("input");
+      Object.assign(days, { type: "number", name: "ttlDays", min: 1, max: 365, value: options.ttlDays, required: true });
+      label.append(days);
+      fields.append(enabled, label);
+      return "项目 " + page.project + " 开启后，Agent 在交接或完成任务前须提炼一条可共享的经验，或说明跳过原因。请勿提交对话、源码或凭据。仅推荐已发布且有效的记忆。关闭后停止采集和推荐，保留历史记录。";
+    }
+    const { decision, current, item } = options;
+    Object.assign(pending, { decision, key: current.key, expectedRevision: current.revision });
+    $("editor-title").textContent = $("submit").textContent = decisions[decision];
+    let hint = "项目 " + page.project + "，第 " + current.revision + " 版「" + current.title + "」（" + current.key + "）。";
+    if (decision === "merge") {
+      Object.assign(pending, { target: item.key, targetRevision: item.revision });
+      hint += "将合并至「" + item.title + "」第 " + item.revision + " 版（" + item.key + "），保留目标正文。";
+    } else if (decision === "rollback") {
+      pending.restoreRevision = item.revision;
+      hint += "将恢复第 " + item.revision + " 版的内容，需重新审核。";
+    } else if (decision === "revalidate") {
+      pending.reviewStamp = current.reviewStamp;
+      hint += "请核对当前规范和关联知识。复核后将更新绑定版本和有效期。";
+    }
+    if (decision === "merge" || decision === "rollback") {
+      fields.append(node("p", decision === "merge" ? "合并后保留的正文" : "将恢复的正文", "muted"), memoryText(item.content));
+    }
+    const label = node("label", "审核理由（最多 512 字）");
+    const reason = node("textarea");
+    Object.assign(reason, { name: "reason", maxLength: 512, rows: 3, required: true });
+    reason.oninput = () => reason.setCustomValidity(reason.value.trim() ? "" : "请填写审核理由。");
+    label.append(reason);
+    fields.append(label);
+    return hint;
   }
 
   function renderGovernance() {
@@ -955,7 +1174,8 @@
 
   function edit(action, item = {}) {
     if (request) return;
-    const danger = ["ungrant", "member.revoke", "invite.revoke", "revoke", "authorize"].includes(action);
+    const danger = ["reject", "retire"].includes(item.decision) ||
+      ["ungrant", "member.revoke", "invite.revoke", "revoke", "authorize"].includes(action);
     $("editor").className = "";
     $("submit").hidden = $("submit").disabled = false;
     pending = { action };
@@ -966,6 +1186,10 @@
     $("submit").textContent = danger ? "确认" + actions[action] : actions[action];
     let hint;
     switch (action) {
+      case "policy":
+      case "review":
+        hint = editMemory(action, item);
+        break;
       case "project.add":
         hint = "项目 ID 用于接入和授权，可用小写英文字母、数字、下划线和连字符。";
         field("项目 ID", "project");
@@ -1024,6 +1248,17 @@
     $("submit").disabled = $("cancel").disabled = true;
     $("action-error").textContent = "";
     try {
+      if (input.action === "policy" || input.action === "review") {
+        if (input.action === "policy") {
+          input.enabled = input.enabled === "on";
+          input.ttlDays = Number(input.ttlDays);
+        } else input.reason = input.reason.trim();
+        const result = await post("governance", input);
+        if (!result) return;
+        closeEditor();
+        await load({ ...page, context: undefined, memoryOffset: 0 }, $("submit").textContent + "成功。");
+        return;
+      }
       const integration = integrations && input.action !== "project.add";
       const operation = integration ? post("integrations", integrationInput(input)) : post("action", input);
       if ("value" in input) {
@@ -1054,6 +1289,7 @@
     pending = undefined;
     $("action-form").reset();
     $("fields").replaceChildren();
+    $("instructions").replaceChildren();
     $("editor").close();
   }
 
@@ -1114,7 +1350,7 @@
     load();
   });
   $("logout").onclick = () => signOut();
-  $("refresh").onclick = () => load({ ...page, history: [], offset: 0 });
+  $("refresh").onclick = () => load({ ...page, history: [], offset: 0, context: undefined, memoryOffset: 0 });
   $("new-project").onclick = () => edit("project.add");
   $("invite").onclick = () => edit("invite.create");
   $("project-select").onchange = event => load({ ...firstPage, project: event.target.value });

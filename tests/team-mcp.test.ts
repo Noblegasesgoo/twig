@@ -64,6 +64,41 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("团队 MCP 双客户端", () => {
+  it("项目启用后由持有人 Agent 提炼，另一会话仅能读到审核有效的经验", async () => {
+    const [writer, reader] = await Promise.all([connect(alice), connect(bob)]);
+    const admin = service.adminRotate();
+    const project = { project: "demo" };
+    const task = { ...project, key: "orders" };
+    const manage = (input: object) => service.adminGovernance(admin, { ...project, ...input });
+    expect(await call(writer, "team_start", project)).not.toHaveProperty("experiences");
+    manage({ action: "policy", enabled: true, ttlDays: 30, expectedRevision: 0 });
+    expect((await call(writer, "team_start", project)).experiences.guidance).toContain("team_memory_capture");
+    await call(writer, "team_task_write", { ...task, action: "create", title: "订单预览", expectedRevision: 0 });
+    const { lease, revision } = await call(writer, "team_task_write", { ...task, action: "claim", session: "one", expectedRevision: 1 });
+    const complete = { ...task, action: "complete", lease, expectedRevision: revision };
+    expect(await call(writer, "team_task_write", complete, true)).toMatchObject({ code: "capture_required" });
+    const before = await call(reader, "team_start", project);
+    const draft = { category: "practice", title: "验收订单", source: "spec/orders.md", content: "先核对返回字段" };
+    const input = { ...project, task: task.key, lease, expectedRevision: revision, draft };
+    expect(await call(reader, "team_memory_capture", input, true)).toMatchObject({ code: "forbidden" });
+    expect(await call(writer, "team_memory_capture", input)).toEqual({ recorded: true, skipped: false });
+    expect(await call(reader, "team_experiences", project)).toEqual({ items: [], nextOffset: null });
+    expect((await call(reader, "team_start", project)).changeCursor).toBe(before.changeCursor);
+    expect(await call(writer, "team_task_write", complete)).toMatchObject({ state: "done" });
+    const { items: [row] } = manage({ action: "list" }) as any;
+    manage({ action: "review", key: row.key, expectedRevision: row.revision, decision: "publish", reason: "内部审核注释" });
+    const list = await call(reader, "team_experiences", { ...project, query: "订单", task: task.key });
+    expect(list.items).toMatchObject([{ ...draft, score: 60, task: task.key }]);
+    expect(JSON.stringify(list)).not.toContain("内部审核注释");
+    expect((await call(reader, "team_start", project)).experiences.items).toEqual(list.items);
+    expect(await call(reader, "team_experiences", { project: "private" }, true)).toMatchObject({ code: "forbidden" });
+    expect((await call(reader, "team_memory_search", project)).items).toEqual([]);
+    manage({ action: "policy", enabled: false, ttlDays: 30, expectedRevision: 1 });
+    expect((await call(reader, "team_experiences", project)).items).toEqual([]);
+    expect(await call(writer, "team_start", project)).not.toHaveProperty("experiences");
+    expect(manage({ action: "list" })).toMatchObject({ items: [{ status: "published" }] });
+  });
+
   it("仅公开团队工具，进度与交接由授权成员显式发布，读者可接续查看历史", async () => {
     const [writer, reader] = await Promise.all([connect(alice), connect(bob)]);
     const { tools } = await reader.listTools();
@@ -72,6 +107,7 @@ describe("团队 MCP 双客户端", () => {
       team_projects: true, team_context: true, team_history: true, team_publish: false,
       team_knowledge: true, team_propose: false, team_task_check: true, team_sources: true, team_source_preview: true,
       team_memory_write: false, team_memory_search: true, team_memory_history: true,
+      team_memory_capture: false, team_experiences: true,
       team_task_write: false, team_task_list: true, team_task_events: true, team_start: true, team_changes: true,
     });
     await expect(reader.callTool({ name: "get_spec", arguments: { root: dir } })).rejects.toThrow();

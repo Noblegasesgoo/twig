@@ -1,6 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync,
+  symlinkSync, utimesSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -265,6 +268,79 @@ describe("质量证据与执行结果独立", () => {
     expect(check()).toMatchObject({ ok: false, evidence: { state: "stale" } });
     expect(check().issues.some(i => i.check === "quality" && i.level === "error")).toBe(true);
     expect(repos.listQualityRuns(project().id)).toHaveLength(6);
+  });
+
+  it("跳过工作树、假定不变、形似索引的未跟踪文件仍按实际内容与执行位取证", async () => {
+    writeConfig({ qualityCommands: { test: "exit 0" } });
+    const names = ["skip", "assumed", process.platform === "win32" ? "H fake.ts" : "? 100644 fake 0\tname\n.ts"];
+    for (const name of names) writeFileSync(join(root, name), "A");
+    git("add", "skip", "assumed");
+    git("commit", "-qm", "base");
+    git("update-index", "--skip-worktree", "skip");
+    git("update-index", "--assume-unchanged", "assumed");
+    const quality = new QualityService(repos, project());
+    const report = await quality.run();
+    expect(report.evidence?.state).toBe("current");
+    for (const name of names) {
+      const path = join(root, name);
+      const { atime, mtime } = statSync(path);
+      writeFileSync(path, "B");
+      utimesSync(path, atime, mtime);
+      expect(quality.evidence(report).state).toBe("stale");
+      writeFileSync(path, "A");
+      expect(quality.evidence(report).state).toBe("current");
+    }
+    if (process.platform === "win32") return;
+    chmodSync(join(root, "skip"), 0o755);
+    expect(quality.evidence(report).state).toBe("stale");
+  });
+
+  it("被忽略的目录链接不能代替已跟踪源码的上级目录", async () => {
+    writeConfig({ qualityCommands: { test: "exit 0" } });
+    writeFileSync(join(root, ".gitignore"), "src\n");
+    mkdirSync(join(root, "src/nested"), { recursive: true });
+    writeFileSync(join(root, "src/nested/file.ts"), "A");
+    git("add", "-f", "src/nested/file.ts");
+    const quality = new QualityService(repos, project());
+    const report = await quality.run();
+    expect(report.evidence?.state).toBe("current");
+    const moved = join(root, ".git/moved");
+    renameSync(join(root, "src"), moved);
+    expect(quality.evidence(report).state).toBe("stale");
+    symlinkSync(moved, join(root, "src"), "junction");
+    expect(quality.evidence(report).state).toBe("unknown");
+  });
+
+  it("无提交仓可留证，同名冲突每一阶段独立参与指纹，HEAD 对象损坏不能视作初始仓", async () => {
+    writeConfig({ qualityCommands: { test: "exit 0" } });
+    writeFileSync(join(root, "file"), "A");
+    const a = git("hash-object", "-w", "file").toString().trim();
+    const b = git("hash-object", "-w", ".twig.json").toString().trim();
+    const stages = (ids: string[]) => execFileSync("git", ["update-index", "--index-info"], {
+      cwd: root, input: ids.map((id, i) => `100644 ${id} ${i + 1}\tfile\n`).join(""),
+    });
+    stages([a, a, a]);
+    const quality = new QualityService(repos, project());
+    const report = await quality.run();
+    expect(report.evidence?.state).toBe("current");
+    for (const ids of [[b, a, a], [a, b, a], [a, a, b]]) {
+      stages(ids);
+      expect(quality.evidence(report).state).toBe("stale");
+    }
+    stages([a, a, a]);
+    expect(quality.evidence(report).state).toBe("current");
+    writeFileSync(join(root, ".git/HEAD"), "1".repeat(a.length) + "\n");
+    expect(quality.evidence(report).state).toBe("unknown");
+  });
+
+  it("HEAD 所指分支的引用内容损坏时不能沿用无提交仓的证据", async () => {
+    writeConfig({ qualityCommands: { test: "exit 0" } });
+    const quality = new QualityService(repos, project());
+    const report = await quality.run();
+    expect(report.evidence?.state).toBe("current");
+    git("symbolic-ref", "HEAD", "refs/heads/broken");
+    writeFileSync(join(root, ".git/refs/heads/broken"), "broken\n");
+    expect(quality.evidence(report).state).toBe("unknown");
   });
 
   it("旧摘要、非 Git 及命令执行中改动均不能给出仍有效", async () => {

@@ -11,8 +11,9 @@ import { currentTask } from "./teamTasks.js";
 const revision = z.int().nonnegative();
 const repo = z.string().regex(/^[a-z0-9_-]{1,64}$/);
 const category = z.enum(["stack", "rule", "archive", "api", "table", "impact"]);
-const text = (size: number) => nonblank(size).refine(value =>
+export const libraryText = (size: number) => nonblank(size).refine(value =>
   !/[\x01-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069]|-----BEGIN .*PRIVATE KEY-----|(?:password|secret|token|api[_-]?key)\s*[:=]\s*\S+|:\/\/[^/\s@]+@/i.test(value));
+const text = libraryText;
 const item = z.strictObject({
   kind: category, repo, title: text(160), summary: text(3000),
   source: text(256).refine(value => !/^[~/]|^[a-z]:|\\|[\r\n]|(^|\/)\.\.?(\/|$)/i.test(value)),
@@ -74,7 +75,7 @@ export abstract class TeamLibrary extends TeamIntegrations {
     }));
   }
 
-  private appendLibrary(staged: StagedFiles, project: string, kind: TeamStoredRecord["kind"], key: string,
+  protected appendLibrary(staged: StagedFiles, project: string, kind: TeamStoredRecord["kind"], key: string,
     expectedRevision: number, data: unknown, author = "@admin") {
     if (this.repos.revision(project, kind, key) !== expectedRevision) throw new TeamError("conflict");
     const file = randomUUID();
@@ -103,7 +104,7 @@ export abstract class TeamLibrary extends TeamIntegrations {
   }
 
   // 规范只追加，项目内最后一条发布记录的键和修订号可标识整组规范。草稿不影响验收。
-  private specStamp(project: string) {
+  protected specStamp(project: string) {
     const [latest] = this.repos.records({ project, kind: "spec" }, false, 0, 1);
     return latest ? digest(JSON.stringify([latest.key, latest.revision])) : null;
   }

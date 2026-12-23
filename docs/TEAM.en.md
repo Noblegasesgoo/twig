@@ -263,6 +263,8 @@ All project members can read tasks and events. Only editors can write. Try this 
 
 The examples use default policies. With `requireScope` enabled, preflight each claim with `team_task_check` and pass the same `scope` to `claim`. With `requireReview` enabled, the recipient must submit progress under their own lease, stop automatic writes and wait for administrator approval. Use `team_task_check` to verify the review is still valid and complete the approved revision. See [scope checks](SCOPES.md) and [review steps](TEAM-V2.md) in Chinese.
 
+**In development for v2.1.0.** [Automatic memory](GOVERNANCE.md#en) defaults to off. If enabled, Alice calls `team_memory_capture` before handing off and Bob calls it before completing the task. Each uses their own lease to submit a lesson or a skip reason.
+
 **Alice creates two tasks and claims one.** First check that both keys are unused. Create the refund test before the release that depends on it. List up to 32 existing tasks in the same project in `dependsOn`. Dependencies are fixed at creation and must all be complete before a claim. A task can have up to 128 direct dependents. The release is now `blocked` with `refund-test` in `blockedBy`.
 
 ```text
@@ -343,6 +345,37 @@ Check current records and tasks with `team_context` and `team_task_list`. To che
 2. **Returning to work.** Store cursors on the client separately for each server, project, member and agent. Catch up using the saved value first. Replacing it with a fresh snapshot’s cursor would skip changes made while offline.
 3. **Paging.** Save `nextCursor` only after processing the entire page successfully. Pass it as the next `after`. Continue while `hasMore` is true. Otherwise wait for the next client poll. The server does not push updates.
 4. **Invalid cursor or server rollback.** Rebuild the baseline from a new snapshot and the full lists. On older servers without `team_changes`, omit `mine` and `before` and use whichever record, memory, task and task event tools are available.
+
+<a id="watch-metrics"></a>
+### Optional catch-up metrics
+
+Starting with the v2.0.2 client, `team watch --metrics` writes one JSON line with `type=watch-metrics` to stderr on exit. Metrics are off by default. The consumer still receives JSONL on stdout. The client continues to check changes individually, save each cursor after output and poll every 15 seconds by default.
+
+| Fields | What they measure |
+| --- | --- |
+| `status`, `elapsedMs` | One watch session ended normally (`completed`), received a stop signal (`stopped`) or failed (`failed`). Elapsed time includes connection, output, polling waits and reconnects, excluding CLI startup. A forced kill or closed diagnostic pipe can leave no report |
+| `toolCalls`, `toolFailures`, `toolMs` | MCP tool attempts, failures and cumulative milliseconds across all attempts, including snapshot, checks and optional automation. These exclude handshakes and cannot measure total HTTP requests or network time alone |
+| `emptyPages`, `changePages`, `retries` | Empty and nonempty poll pages that passed cursor checks, and entries into offline backoff. A page can be processed only partly |
+| `changesEmitted`, `firstChangeMs` | Completed `change` outputs and milliseconds from watch start to the first completed output of that type. The time is `null` if none were emitted. Measure write-to-display latency separately with a real consumer |
+| `cursorSaves`, `cursorSaveMs` | Successful per-change checkpoint saves and cumulative milliseconds, including validation, synchronous write and file replacement. Excludes initialization and Git checkpoints. If a save fails after output, expect replay on restart |
+
+For a four-machine pilot, use a dedicated test project and a fixed, independent agent on each machine. Establish the cursor with `--once`, then measure idle runs separately from catch-up after synthetic changes. With the source checkout built and credentials injected, run the following in Bash. **This discards normal output and advances the test cursor.** Keep it separate from production consumers.
+
+```bash
+umask 077
+set -o pipefail
+pilot_dir=$(mktemp -d)
+pilot_watch() {
+  TWIG_HOME="$pilot_dir/client" node dist/cli.js team watch --project shop --agent pilot-a --once "$@"
+}
+pilot_watch >/dev/null
+pilot_watch --metrics 2>&1 >/dev/null | node scripts/watch-summary.mjs --extract >> "$pilot_dir/idle.jsonl"
+# Publish synthetic changes from another machine before the next run.
+pilot_watch --metrics 2>&1 >/dev/null | node scripts/watch-summary.mjs --extract >> "$pilot_dir/catchup.jsonl"
+node scripts/watch-summary.mjs < "$pilot_dir/catchup.jsonl"
+```
+
+Set `TWIG_TEAM_URL` and inject `TWIG_TEAM_TOKEN` securely before starting. Check each pipeline’s exit status. Collect only locally extracted JSONL. Keep stdout and raw stderr private. Combine comparable runs by passing 1–10,000 valid reports to the summary script on stdin. It groups by `status` and whether any changes were emitted (`hasChanges`), reporting session counts, totals and nearest-rank P50/P95 for elapsed and first-change times. Groups with no change output have a null first-change distribution. Check status and page counts before classifying a run as idle.
 
 <a id="audit"></a>
 ## 7. Access and audit history

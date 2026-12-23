@@ -78,6 +78,8 @@ export TWIG_TEAM_DATABASE_URL_FILE="$HOME/.config/twig-atlas/team.url"
 
 也可由部署系统直接注入 `TWIG_TEAM_DATABASE_URL`，两种方式只能选一种。文件最大 16 KiB。仅支持 `sslmode=verify-full` 或 `sslmode=disable`。省略时仅 `localhost`、`127.0.0.1`、`::1` 默认关闭 TLS。远端用可信证书和匹配的 DNS 名称，MySQL 完整验证要求域名。仅在可信隔离环境关闭 TLS。
 
+**MySQL 8 首次连接**　`caching_sha2_password` 需要完整认证时，即使连接本机，默认关闭 TLS 也可能导致初始化失败。请使用与证书匹配的主机名，并显式指定 `?sslmode=verify-full`。本机测试使用包含 `localhost` 的证书和主机名 `localhost`。若使用私有 CA，启动 Node.js 前将 `NODE_EXTRA_CA_CERTS` 指向可信 CA 的 PEM 证书文件。服务、管理命令和实库测试都需能读取该文件。此配置已在 MySQL 8.0.46 的新实例上通过团队与业务库验证。
+
 <a id="key"></a>
 ## 3. 按需配置主密钥和业务库地址
 

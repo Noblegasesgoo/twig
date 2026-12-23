@@ -84,3 +84,27 @@ node dist/cli.js team scan backend=../server frontend=../web --query checkout --
 同机脚本模拟四个身份。四台真实电脑上的内网试点尚未完成。
 
 在自己的内网入口上用四台工作机分别完成邀请、读取、并发争抢、交接、撤权和重新接入。验证实际 TLS、代理超时、重启、备份恢复和断网后补读。至少走完一个完整需求，核查遗漏与误报，确认无人需要共享他人令牌。遇到数据串项目、重复持有或审核绕过时暂停试点并保留现场。
+
+### 记录空闲与断网补读
+
+在四台机器上分别使用独立的试点账号、固定的 `--agent` 和专用测试项目。先用 `--once` 建立本地游标。随后在无新事件时测空闲轮次，暂停监听并让另一台机器写入约定数量的合成变更，再测追赶轮次。首次接入、空闲、追赶、长时间轮询分开收集。每次改一个条件，保持默认轮询间隔不变。
+
+以下 Bash 示例要求已构建 v2.0.2 客户端，已安全注入 `TWIG_TEAM_TOKEN` 并配置 `TWIG_TEAM_URL`。在仓库根目录执行。初始化只做一次，保留同一目录和标识以便接续。示例丢弃正常输出并推进试点游标，**不要用于实际消费端**。要检查内容、顺序与重放，请在受控终端另用试点消费端核对。
+
+```bash
+umask 077
+set -o pipefail
+pilot_dir=$(mktemp -d)
+pilot_watch() {
+  TWIG_HOME="$pilot_dir/client" node dist/cli.js team watch --project shop --agent pilot-a --once "$@"
+}
+pilot_watch >/dev/null
+pilot_watch --metrics 2>&1 >/dev/null | node scripts/watch-summary.mjs --extract >> "$pilot_dir/idle.jsonl"
+# 另一台机器写入合成变更后再运行下一行
+pilot_watch --metrics 2>&1 >/dev/null | node scripts/watch-summary.mjs --extract >> "$pilot_dir/catchup.jsonl"
+node scripts/watch-summary.mjs < "$pilot_dir/catchup.jsonl"
+```
+
+只汇集各机本地筛选后的同类 JSONL，禁止收集标准输出、原始标准错误、凭据、源码、业务内容和身份。检查每条管道的退出状态。失败时在本机核对原因，记录缺失的报告。按[计量字段说明](TEAM.md#watch-metrics)查看工具调用、重试、首条输出与逐条保存耗时。合并同类试点记录时可把多个文件用 `cat` 拼接后传给汇总脚本。脚本无法验证报告来自几台机器。
+
+事件写入到首次可见需要另测。用单条合成变更、校准时钟和真实消费端，核对写入成功到首次正确显示的时间，记录时钟误差，只保留汇总。再覆盖页中撤权、租约到期、断线重连、进程中断与重启，核实最后成功保存的位置和重放范围。漏读、越权或无法从正确位置恢复时，停止性能比较。
