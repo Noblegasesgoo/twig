@@ -234,6 +234,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 
 | Goal | Entry point |
 | --- | --- |
+| Local code graph (v2.4.0 development build) | [Trace a Java method back to its front-end callers and check each source line](docs/GRAPH.md#en) |
 | Task coordination | [Ordered claims, pre-edit checks and handoff requests](docs/WORK.md#en) |
 | Agent message center | [Send a message, confirm receipt and subscribe to project events](docs/MESSAGES.md#en) |
 | Automatic memory and knowledge review | [Enable capture, review drafts and restore versions](docs/GOVERNANCE.md#en) |
@@ -388,6 +389,10 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 <a name="roadmap"></a>
 ## 🗺️ Roadmap
 
+### In development · v2.4.0 local code graph
+
+[Trace calls and file dependencies](docs/GRAPH.md#en) with `twig team graph` or the local stdio MCP tool `code_graph`. Start at the method you plan to change, follow callers upstream and check each source line for possible impact. The remote team service has no access to local files through this tool. Stable downloads remain at v2.3.0.
+
 ### Released in v2.3.0 · Task coordination
 
 [Opt in to claim a task from a shortlist](docs/WORK.md#en), then check your session, lease and paths before editing. If another editor holds the task, request a handoff. Once the owner accepts, claim a fresh lease.
@@ -399,7 +404,6 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Planned release | Focus |
 | --- | --- |
-| v2.4.0 | Code knowledge graph, call chains and dependency impact analysis |
 | v2.5.0 | GitHub, Codeup and CI integrations |
 
 ### Released in v2.1.0 · Automatic memory and large repository scans

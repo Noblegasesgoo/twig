@@ -139,7 +139,7 @@ export class KnowledgeIndex {
     private readonly wants: (kind: ScanKind) => boolean,
   ) {}
 
-  *inspect(repo: string, source: string, body: string, selected: boolean): Generator<void, boolean> {
+  *inspect(repo: string, source: string, body: string, selected: boolean, mappingBases?: ReadonlyMap<number, number>): Generator<void, boolean> {
     // Comments and masked literals never join tokens. A missing required token
     // rules out the fact, but any possible match still needs full parsing.
     // Relative imports alone may contribute upstream calls to a different file.
@@ -164,7 +164,7 @@ export class KnowledgeIndex {
       if (!(yield* this.budget.take())) return false;
       this.emit(comment);
     }
-    if (spring && !(yield* this.spring(repo, source, lines))) return false;
+    if (spring && !(yield* this.spring(repo, source, lines, mappingBases))) return false;
     if (web && !(yield* this.web(repo, source, lines, selected))) return false;
     if (tables) {
       for (const item of tableFacts(repo, source, lines)) {
@@ -192,7 +192,9 @@ export class KnowledgeIndex {
     return true;
   }
 
-  private *spring(repo: string, file: string, lines: string[]) {
+  private *spring(repo: string, file: string, lines: string[], mappingBases?: ReadonlyMap<number, number>) {
+    // Graph callers supply Java declaration locations. Plain scan keeps its existing extraction.
+    const prefixes = new Map<number, string | undefined>();
     let base: string | undefined = "";
     let inClass = false;
     for (const [i, line] of lines.entries()) {
@@ -204,7 +206,15 @@ export class KnowledgeIndex {
       const literal = /(?:^\(|\b(?:value|path)\s*=)\s*"([^"]*)"\s*(?=,|$)/.exec(annotation)?.[1];
       const dynamic = literal === undefined && /\(\s*\S/.test(annotation) &&
         (/\b(?:value|path)\s*=/.test(annotation) || !/^\(\s*\w+\s*=/.test(annotation));
-      if (!inClass) { base = dynamic ? undefined : literal ?? ""; continue; }
+      if (mappingBases) {
+        const prefix = mappingBases.get(i + 1);
+        if (prefix === undefined) continue;
+        if (prefix === i + 1) {
+          prefixes.set(prefix, dynamic ? undefined : literal ?? "");
+          continue;
+        }
+        base = prefix ? prefixes.get(prefix) : "";
+      } else if (!inClass) { base = dynamic ? undefined : literal ?? ""; continue; }
       if (base === undefined || dynamic) continue;
       const method = mapping[1] === "Request" ? /RequestMethod\.(GET|POST|DELETE|PUT|PATCH)/.exec(annotation)?.[1]
         : mapping[1].toUpperCase();

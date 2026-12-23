@@ -1,5 +1,7 @@
 # 在本地审阅多个仓库
 
+稳定版 v2.3.0 的 `team scan` 生成待审知识。需要从具体方法反查调用者或逐行核对文件依赖时，参阅 [v2.4.0 本机开发版代码图谱](GRAPH.md#zh)。`team graph` 每次在内存中重新建图。它的 `--full` 仅提高读取和建图上限，不会像下文的 `team scan --full` 那样分批处理。图谱不支持增量或续扫，图谱 JSON 也不能作为扫描预览导入。
+
 ```sh
 twig team scan web=../web server=../server
 twig team scan web=../web server=../server --repo server --kind rule,archive --query 退款 --json

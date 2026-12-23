@@ -36,6 +36,20 @@ export function createMcpServer(active?: Repositories): Server {
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
       {
+        name: "code_graph",
+        description: "仅在本机扫描明确授权的仓库，静态查询调用链与依赖。上游表示可能受影响的调用者，下游表示依赖。响应含私有名称与路径，须经授权后才可分享。不执行项目代码、不写盘。未发现不代表没有依赖。",
+        annotations: { readOnlyHint: true, openWorldHint: false },
+        inputSchema: { type: "object", additionalProperties: false, required: ["repos"], properties: {
+          repos: { type: "array", minItems: 1, maxItems: 16, items: { type: "string" }, description: "显式的 alias=本机项目目录 列表" },
+          query: { type: "string", minLength: 1, maxLength: 256, description: "名称或路径子串，不能与 focus 同用" },
+          full: { type: "boolean", description: "提高大仓扫描上限，消耗更多时间与内存" },
+          focus: { type: "string", minLength: 1, maxLength: 640, description: "上次查询中的完整节点 id" },
+          direction: { type: "string", enum: ["upstream", "downstream", "both"] },
+          depth: { type: "integer", minimum: 1, maximum: 8 },
+          limit: { type: "integer", minimum: 1, maximum: 200 },
+        } },
+      },
+      {
         name: "next_actions",
         description: "只读查看会话行动清单、阻塞路径与下游。传入计划路径可预查持锁范围交叠。未声明范围时交集未知，取锁前请复核 revision。",
         annotations: { readOnlyHint: true },
@@ -292,6 +306,11 @@ export function createMcpServer(active?: Repositories): Server {
     const args = (req.params.arguments ?? {}) as Record<string, any>;
     try {
       const tool = req.params.name;
+      if (tool === "code_graph") {
+        const { codeGraph } = await import("../services/teamGraph.js");
+        const result = codeGraph(args);
+        return { structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }] };
+      }
       if (tool === "next_actions") {
         if (args.root !== undefined && (typeof args.root !== "string" || !args.root.trim())) throw new Error("请提供有效的项目路径");
         if (Object.keys(args).some(k => !["root", "session_id", "feature_key", "paths"].includes(k))) {
