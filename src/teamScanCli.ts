@@ -2,6 +2,36 @@ import type { Command } from "commander";
 import type { ScanOptions } from "./domain/teamScan.js";
 
 export function registerTeamScan(team: Command): void {
+  team.command("graph <repos...>")
+    .description("本机只读查找代码调用链、文件依赖与上游影响，传入 alias=目录")
+    .option("--query <text>", "按符号名、接口或相对路径查询")
+    .option("--full", "提高大仓扫描上限，消耗更多时间与内存")
+    .option("--focus <id>", "精确查询上次返回的节点 id")
+    .option("--direction <direction>", "upstream 反查影响、downstream 查依赖、both 双向（默认）")
+    .option("--depth <n>", "查询深度 1–8，默认 4", Number)
+    .option("--limit <n>", "返回节点数 1–200，默认 60", Number)
+    .option("--json", "输出节点、关系、匹配路径和统计")
+    .option("--mermaid", "输出本地 Mermaid 流程图文本")
+    .action(async (repos: string[], { json, mermaid, ...opts }) => {
+      if (json && mermaid) throw new Error("--json 与 --mermaid 只能选一种");
+      const { codeGraph } = await import("./services/teamGraph.js");
+      const report = codeGraph({ repos, ...opts });
+      if (json) return console.log(JSON.stringify(report, null, 2));
+      if (mermaid) return console.log(renderGraph(report));
+      const { stats, roots, paths, nodes, edges } = report;
+      console.log("本机静态分析 · 未上传 · 共享前请核对来源与权限");
+      console.log(`索引 ${stats.files} 份文件、${stats.nodes} 个节点、${stats.edges} 条边 · ${stats.unresolved} 个关系未解析 · ${stats.skipped} 份解析跳过`);
+      for (const r of report.repositories) console.log(`${r.repo} · 读取 ${r.files} 份 · 排除或跳过 ${r.skipped} 项${r.truncated ? " · 扫描截断" : ""}`);
+      if (stats.indexTruncated) console.log("索引截断，建议缩小仓库范围");
+      if (report.truncated) console.log("结果已截断，检查扫描范围、查询深度与节点上限");
+      if (!report.matched) return console.log("没有匹配项，静态结果不能排除其他调用。");
+      console.log(`匹配 ${report.matched} 项，展示 ${nodes.length} 个节点`);
+      for (const node of nodes) console.log(`${roots.includes(node.id) ? "*" : " "} [${node.kind}] ${node.id}`);
+      for (const path of paths) console.log(path.direction === "upstream"
+        ? "上游影响 · " + path.ids.join(" ← ") : "下游依赖 · " + path.ids.join(" → "));
+      for (const e of edges) console.log(`[${e.kind}/${e.evidence}] ${e.from} → ${e.to} · 第 ${e.line} 行`);
+    });
+
   team.command("scan <repos...>")
     .description("本机只读扫描多个 alias=目录，预览待审核知识（不上传）")
     .option("--kind <kinds>", "逗号分隔类型 stack,rule,archive,api,table,impact")
@@ -36,4 +66,23 @@ export function registerTeamScan(team: Command): void {
       }
       console.log(`\n共 ${report.items.length} 条候选知识`);
     });
+}
+
+// No user-supplied Mermaid identifiers, directives, HTML or URLs.
+function renderGraph(report: ReturnType<typeof import("./services/teamGraph.js").codeGraph>) {
+  const ids = new Map<string, string>();
+  const lines = ["flowchart LR", "  %% Local static analysis only"];
+  if (report.truncated) lines.push('  partial["Partial results"]');
+  if (!report.nodes.length) lines.push('  empty["No matches"]');
+  report.nodes.forEach(({ id }, i) => {
+    const key = "n" + i;
+    ids.set(id, key);
+    const label = id.replace(/[^\p{L}\p{N} _.:$#{}()~+/-]/gu, "_");
+    lines.push(`  ${key}["${label}"]`);
+    if (report.roots.includes(id)) lines.push(`  style ${key} stroke:#33845a,stroke-width:3px`);
+  });
+  for (const e of report.edges) {
+    lines.push(`  ${ids.get(e.from)} -->|${e.kind} · ${e.evidence} · L${e.line}| ${ids.get(e.to)}`);
+  }
+  return lines.join("\n");
 }

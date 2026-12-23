@@ -17,6 +17,7 @@ const languages = new Map(Object.entries({
 const nodeFrameworks = ["vue", "react", "next", "nuxt", "vite", "typescript", "express", "fastify",
   "electron", "@angular/core", "@nestjs/core", "vitest", "jest", "axios", "svelte"];
 
+export const safeScanText = (value: string) => !sensitive.test(value);
 function roots(inputs: string[]) {
   if (!inputs.length || inputs.length > 16) throw new Error("请传入 1 至 16 个 alias=目录");
   const aliases = new Set<string>();
@@ -96,6 +97,17 @@ function markdown(repo: string, source: string, body: string): ScanItem[] {
 }
 
 export function scanTeam(inputs: string[], options: ScanOptions = {}): ScanReport {
+  return scan(inputs, options);
+}
+
+// Graph extraction uses the same directory exclusions, no-follow reads and byte limits.
+// Only pass in-memory source text to the visitor. No batches, cache or project writes.
+type SourceVisitor = (repo: string, source: string, body: string) => void;
+export function visitCode(inputs: string[], visit: SourceVisitor, large = false) {
+  return scan(inputs, { kind: "api" }, visit, large ? 4 * scanLimits.bytes : scanLimits.bytes).repositories;
+}
+
+function scan(inputs: string[], options: ScanOptions, visit?: SourceVisitor, readLimit = scanLimits.bytes): ScanReport {
   const repos = roots(inputs);
   const modes = [options.full, options.incremental, options.resume].filter(Boolean).length;
   if (modes > 1) throw new Error("--full、--incremental、--resume 只能选择一种扫描模式");
@@ -123,7 +135,7 @@ export function scanTeam(inputs: string[], options: ScanOptions = {}): ScanRepor
       items.length = 0;
     }
   }
-  const safe = (value: string) => !sensitive.test(value);
+  const safe = safeScanText;
   const batches = modes ? new ScanBatches(repos, options, { wants, safe, matches, add }) : undefined;
   if (batches) report.scan = batches.progress;
 
@@ -169,8 +181,8 @@ export function scanTeam(inputs: string[], options: ScanOptions = {}): ScanRepor
     const routes = wants("impact") || (selected && wants("api"));
     const rules = selected && wants("rule");
     const counts = new Map<string, { count: number; source: string }>();
-    const bytes = batches?.bytes ?? { remaining: scanLimits.bytes };
-    let budget = 50_000;
+    const bytes = batches?.bytes ?? { remaining: readLimit };
+    let budget = visit ? 200_000 : 50_000;
     function* walk(relative: string, depth: number): Generator<void> {
       const directory = join(root, relative);
       let entries;
@@ -209,7 +221,8 @@ export function scanTeam(inputs: string[], options: ScanOptions = {}): ScanRepor
           count.count++;
           counts.set(lang, count);
           if (!technical) {
-            stats.files++;
+            if (visit) stats.skipped++;
+            else stats.files++;
             continue;
           }
         }
@@ -230,6 +243,10 @@ export function scanTeam(inputs: string[], options: ScanOptions = {}): ScanRepor
         if (!text) { stats.skipped++; continue; }
         const { body } = text;
         stats.files++;
+        if (visit) {
+          visit(repo, source, body);
+          continue;
+        }
         const describe = (): ScanItem[] => {
           if (doc) return markdown(repo, source, body);
           const summary = stack(name, body);

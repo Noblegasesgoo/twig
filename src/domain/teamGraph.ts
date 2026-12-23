@@ -1,0 +1,54 @@
+// Local static analysis facts. Never retain source bodies or absolute paths.
+export interface GraphSymbol {
+  name: string;
+  line: number;
+  end: number;
+  exported?: string[];
+  owner?: string;
+}
+export interface GraphCall {
+  from: GraphSymbol;
+  target?: GraphSymbol;
+  line: number;
+  name: string;
+  module?: string;
+  owner?: string;
+}
+export interface GraphUnit {
+  symbols: GraphSymbol[];
+  calls: GraphCall[];
+  imports: { module: string; line: number }[];
+  // Java class names, and classes/interfaces implemented by them.
+  types?: { name: string; bases: string[] }[];
+  // Spring client contracts may use the same mappings as controllers.
+  interfaceRanges?: { start: number; end: number }[];
+  // Mapping line → class annotation line (self for the class, zero for no prefix).
+  mappingBases?: Map<number, number>;
+  // Enclosing function or route handler. null means ambiguous.
+  httpSites?: Map<number, { from?: GraphSymbol; handler?: GraphSymbol } | null>;
+  truncated?: boolean;
+  skipped?: boolean;
+}
+
+export interface GraphNode {
+  id: string;
+  kind: "file" | "symbol" | "endpoint";
+  repo: string;
+  source: string;
+  line: number;
+  name: string;
+}
+export interface GraphEdge {
+  from: string;
+  to: string;
+  kind: "imports" | "depends" | "calls" | "requests" | "handles";
+  evidence: "relative" | "local" | "type" | "implementation" | "route" | "gateway";
+  line: number;
+}
+export interface GraphOptions {
+  query?: string;
+  focus?: string;
+  direction?: "upstream" | "downstream" | "both";
+  depth?: number;
+  limit?: number;
+}
