@@ -1,6 +1,6 @@
 # 关联本地 Git 提交与持续接续团队项目
 
-此页适用于 [v2.0.1](TEAM-V2.md)。下文用 `twig` 代表 CLI。使用[源码构建](../README.md#install)时，在 twig 仓库根目录用 `node dist/cli.js` 替代。使用 [macOS 桌面端](../README.md#macos)时，可用 `/Applications/twig.app/Contents/Resources/twig-cli` 替代。只读取团队上下文无需 Git，也无需在目标项目初始化 twig。
+此页适用于 [v2.1.0](TEAM-V2.md)。下文用 `twig` 代表 CLI。使用[源码构建](../README.md#install)时，在 twig 仓库根目录用 `node dist/cli.js` 替代。使用 [macOS 桌面端](../README.md#macos)时，可用 `/Applications/twig.app/Contents/Resources/twig-cli` 替代。只读取团队上下文无需 Git，也无需在目标项目初始化 twig。
 
 ## 一句话接入
 
@@ -52,6 +52,10 @@ twig team watch --url https://twig.example.com/mcp --project shop --agent laptop
 
 `--feature` 只聚焦启动时的任务、进度、交接和功能记忆。本人任务与变更流仍覆盖整个项目。变更流不含个人记忆、自然到期事件和聊天记录。应按过期时间刷新状态，在修改前重新核对租约。加 `--once` 读完当前变更后退出，连接失败直接报错。
 
+[自动记忆](GOVERNANCE.md#zh)默认关闭。启用后，启动快照包含 `experiences`。加 `--full` 可继续翻页。治理记录不进入 `team_changes`，轮询与断线重连不会通知经验发布或撤回。复用前用 `team_start` 或 `team_experiences` 刷新。
+
+需要测量补读耗时时，可加 [`--metrics`](TEAM.md#watch-metrics)。默认关闭。退出时计量报告写到标准错误，标准输出继续传送 JSONL。
+
 客户端把本地位置保存在 `$TWIG_HOME/team-watch`，默认在 `~/.twig/team-watch`。按服务、项目、成员、Agent 和可选功能分开。首次处理完启动上下文保存快照游标，含空值。重新启动会展示新快照，仍用原有游标补读。事件输出成功后才原子替换本地位置。不缓存项目正文、令牌或租约。进程在输出后、落盘前崩溃可能导致重放，管道写入成功也无法证明下游已处理。下游应按游标幂等消费。不同进程请勿共用同一消费端。恢复旧库后若原游标无效，应核对备份与权限，改用新的 Agent 标识加 `--full` 重建基线。
 
 ## 仅在获准后开启自动写入
@@ -67,3 +71,4 @@ twig team watch --url https://twig.example.com/mcp --project shop --agent laptop
 - `--sync-git` 必须显式指定 `--repo`，首次输出 `git-baseline` 并记录当前 HEAD。随后沿同一分支第一父链逐个追加新提交并输出 `git-linked`，在本地额外保存提交编号、分支和仓库租约绑定的摘要。使用相同参数和租约重启会补查停机期间的提交。改变仓库、别名或租约会建立新基线。
 - 只在专用任务分支启用。快进拉取的其他人提交也可能被关联。启用自动关联时，续租前先检查分支和历史，每次追加前再次核对。检测到分支变化、脱离分支、改写历史、缺失对象或超过 100 个待处理提交时停止。检查不会锁定仓库，切换分支前请先停止监听。核对后用手动命令补记。不要在两个任务间共享同一自动关联进程。
 - 续租与关联都会改变任务修订号。若项目要求完成审核，请在申请审核前停止自动写入，并核对审核所针对的最新版本。失权或租约不再有效时停止修改工作区。
+- 自动记忆启用后，续租或更新进度会使旧回执失效。交接或完成前，先停止自动写入，再用当前版本和有效租约调用 `team_memory_capture` 提交草稿或跳过原因。
