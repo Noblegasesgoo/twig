@@ -2,9 +2,9 @@
 
 [English](TEAM.en.md) · [返回 README](../README.md)
 
-> **升级前先停服备份。** 从 v2.0.0、v2.0.1 或 v2.1.0 升级无需迁移团队库。[团队 SQLite](#upgrade) 库 1–6 首次打开自动升级至 7。MySQL 或 PostgreSQL 团队库若为 1，须用 [`team db upgrade`](DATA-SOURCES.md#upgrade) 升至 2。另见[四人协作示例](../README.md#team-v2)和[团队试运行指南](TEAM-V2.md)。
+> **升级前先停服备份。** 从 v2.0.0、v2.0.1、v2.1.0 或 v2.2.0 升级无需迁移团队库。[团队 SQLite](#upgrade) 库 1–6 首次打开自动升级至 7。MySQL 或 PostgreSQL 团队库若为 1，须用 [`team db upgrade`](DATA-SOURCES.md#upgrade) 升至 2。另见[四人协作示例](../README.md#team-v2)和[团队试运行指南](TEAM-V2.md)。
 
-本文以稳定版 [twig v2.2.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.2.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接、[项目变更](#changes)与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。本地档案、源码、聊天与锁不会自动同步。
+本文以稳定版 [twig v2.3.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.3.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接、[项目变更](#changes)与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。本地档案、源码、聊天与锁不会自动同步。
 
 [部署](#deploy) → [建项目与邀请](#invite) → [成员接入](#connect) · [接续项目变更](#changes) · [权限与审计](#audit) · [升级与恢复](#upgrade)
 
@@ -15,10 +15,10 @@
 <a id="deploy"></a>
 ## 1. 在 Linux 服务器部署团队服务
 
-下载 [v2.2.0 源码](https://github.com/Noblegasesgoo/twig/tree/v2.2.0) 或用下列命令检出。部署和管理命令都在含 `compose.yaml` 的仓库根目录执行。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
+下载 [v2.3.0 源码](https://github.com/Noblegasesgoo/twig/tree/v2.3.0) 或用下列命令检出。部署和管理命令都在含 `compose.yaml` 的仓库根目录执行。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
 
 ```sh
-git clone --branch v2.2.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v2.3.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -261,13 +261,13 @@ team_memory_search({"project":"atlas","feature":"checkout","query":"退款","inc
 
 ## 6. 跨机器领取和交接任务
 
-**另见本地开发版 v2.3.0 的[按序领取、编辑前检查与交接请求](WORK.md#zh)。** 下文演示稳定版 v2.2.0 已有的手动领取和直接交接。
+下文演示手动领取和直接交接。若希望按优先顺序选取任务，或向当前持有人申请接手，请看[按序领取、编辑前检查与交接请求](WORK.md#zh)。交接申请由双方用 `team_handoff_requests` 单独查询。只有接受后产生的任务交接才进入项目变更流。
 
 > 查一下 atlas 的任务和最近变更，列出哪些任务还在等依赖，哪些已交给我。只读，不领取。
 
 项目成员都能查任务和事件，只有 `editor` 能写。以下在测试项目中演练。第 2 节的 Bob 是 `reader`，管理员确认可以授予项目编辑权后，先执行 `twig_admin grant atlas bob editor`。任务与本机锁独立。第 4 节的交接记录只传递信息，不会转移任务。
 
-以下示例使用默认策略。开启 `requireScope` 时，先用 `team_task_check` 预检，再在每次 `claim` 时传入相同的 `scope`。开启 `requireReview` 时，接手人须用自己的租约提交进度，停止自动写入并等待管理员验收。通过 `team_task_check` 确认审核仍有效，再用获批版本完成。详见[范围检查](SCOPES.md)与[审核流程](TEAM-V2.md)。
+以下示例使用默认策略，约定仓库别名为 `app`。领取前可用 `team_task_check` 预检，再在 `claim` 时传入相同的 `scope`。开启 `requireScope` 时必须声明范围。即使允许省略，未声明范围的任务也无法通过编辑检查。编辑前用 `team_edit_check` 核对拟改路径，确认 `canEdit=true`。检查结果只反映当时的状态，无法拦截本地写入。开启 `requireReview` 时，接手人须用自己的租约提交进度，停止自动写入并等待管理员验收。通过 `team_task_check` 确认审核仍有效，再用获批版本完成。详见[范围检查](SCOPES.md)与[审核流程](TEAM-V2.md)。
 
 **交接与完成前的回执**　若项目启用了[自动记忆与知识治理](GOVERNANCE.md#zh)，下例中 Alice 交接前和 Bob 完成前须各用自己的租约调用 `team_memory_capture`，提交经验草稿或跳过原因。默认关闭。
 
@@ -277,14 +277,15 @@ team_memory_search({"project":"atlas","feature":"checkout","query":"退款","inc
 team_task_list({"project":"atlas"})
 team_task_write({"project":"atlas","key":"refund-test","action":"create","title":"验证退款","expectedRevision":0})
 team_task_write({"project":"atlas","key":"release","action":"create","title":"发布","dependsOn":["refund-test"],"expectedRevision":0})
-team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"alice-1","expectedRevision":1})
+team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"alice-1","expectedRevision":1,"scope":["app/tests/refund"]})
 ```
 
 任务正文对项目成员可见，请先脱敏。每次写入都返回任务及新 `revision`。后续写入用该任务最新版本，示例假设没有其他写入。**只有领取成功的响应包含私密 `lease`。** 下文尖括号占位符由客户端在调用时替换，别把租约值放入提示词、回复、日志或交接正文。选择能保护工具参数和结果的客户端。
 
-**Alice 报进度并交接。** `active` 期间仅持有人凭有效租约可操作。`claim` 和 `renew` 可传 `ttlSeconds`（30–3600 秒，默认 900）。按 `expiresAt` 提前续租。无人接手时可用 `release` 释放。交接须用 `to` 指定同项目另一位有效编辑者，并附 `progress`。
+**Alice 检查拟改路径，验证后报进度并交接。** `active` 期间仅持有人凭有效租约可操作。`claim` 和 `renew` 可传 `ttlSeconds`（30–3600 秒，默认 900）。按 `expiresAt` 提前续租。无人接手时可用 `release` 释放。交接须用 `to` 指定同项目另一位有效编辑者，并附 `progress`。
 
 ```text
+team_edit_check({"project":"atlas","key":"refund-test","session":"alice-1","scope":["app/tests/refund/full.ts"],"lease":"<alice-lease>"})
 team_task_write({"project":"atlas","key":"refund-test","action":"progress","progress":"全额退款已通过。","lease":"<alice-lease>","expectedRevision":2})
 team_task_write({"project":"atlas","key":"refund-test","action":"handoff","to":"bob","progress":"请复查部分退款。","lease":"<alice-lease>","expectedRevision":3})
 ```
@@ -293,7 +294,8 @@ team_task_write({"project":"atlas","key":"refund-test","action":"handoff","to":"
 
 ```text
 team_task_list({"project":"atlas","key":"refund-test"})
-team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"bob-1","expectedRevision":4})
+team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"bob-1","expectedRevision":4,"scope":["app/tests/refund"]})
+team_edit_check({"project":"atlas","key":"refund-test","session":"bob-1","scope":["app/tests/refund/partial.ts"],"lease":"<bob-lease>"})
 team_task_write({"project":"atlas","key":"refund-test","action":"complete","lease":"<bob-lease>","expectedRevision":5})
 team_task_list({"project":"atlas","key":"release"})
 ```
@@ -397,8 +399,8 @@ team_task_list({"project":"atlas","mine":true,"before":42})
 Compose 的 [`team-data` 命名卷](https://docs.docker.com/engine/storage/volumes/) 挂载到 `/data`。直接运行 Node 时备份整个团队目录。两者都包含 `team.db` 和追加写入的 JSON 目录 `records/`、`memories/`、`tasks/`、`invitations/`、`audit/`（有相应事件时）。仅复制 JSON 无法恢复权限或项目变更索引。个人版 `twig backup` 不覆盖团队库。只运行一个实例，勿执行 `docker compose down -v`。
 
 1. **备份。** 暂停管理操作，执行 `docker compose stop twig-team` 或停止 Node 服务，快照整个卷或目录，包含 SQLite 日志文件。备份含明文记录、授权和凭据摘要，请限制访问并加密保存。常规备份成功后执行 `docker compose start twig-team`。升级时保持停服。
-2. **升级。** 在 v2.2.0 源码目录按第 1 节重建，沿用原数据目录或 Compose 项目名及原有配置。新版服务或管理命令首次打开旧版 `team.db` 时自动迁移。个人库 `twig.db` 不受影响。核对健康状态、`twig_admin access` 和已有记录。首次启用管理页按第 2 节签发专用令牌。
-   - v2.2.0 将团队 SQLite 库 1–6 自动升级到 7。v1.6.0 和 v1.7.0 使用库 6，升级后沿用授权与已有变更游标。启用 `requireScope` 前，先释放或交接仍未声明范围的活动任务。
+2. **升级。** 在 v2.3.0 源码目录按第 1 节重建，沿用原数据目录或 Compose 项目名及原有配置。新版服务或管理命令首次打开旧版 `team.db` 时自动迁移。个人库 `twig.db` 不受影响。核对健康状态、`twig_admin access` 和已有记录。首次启用管理页按第 2 节签发专用令牌。
+   - v2.3.0 将团队 SQLite 库 1–6 自动升级到 7。v1.6.0 和 v1.7.0 使用库 6，升级后沿用授权与已有变更游标。启用 `requireScope` 前，先释放或交接仍未声明范围的活动任务。
    - 项目变更索引只记录启用后的写入，历史记录和任务事件仍可通过原工具查询。请勿用旧版打开已升级的库。
 3. **恢复或回退。** 停服并隔离网络，把可信快照恢复到空卷或空目录，确保运行账户可读写，用快照对应版本核验。回退用升级前快照，不含后续写入。异常关机后先比对数据库与记录文件，再判断残留文件是否已提交。
 4. **重新开放前。** 旧快照可能恢复已撤销的管理员或成员令牌、授权、未过期的邀请或租约。核对 `twig_admin invite list`、权限与任务状态，按需轮换或撤销。恢复后客户端应重查任务列表，用 `team_task_events` 从 `after: 0` 重新同步任务事件。支持 `team_changes` 的客户端还应丢弃恢复前的项目变更游标，按[首次接入](#changes)重建基线。

@@ -2,9 +2,9 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1 or v2.1.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
+> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1, v2.1.0 or v2.2.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
 
-This guide covers the stable release of [twig v2.2.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.2.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
+This guide covers the stable release of [twig v2.3.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.3.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
 
@@ -15,10 +15,10 @@ This guide covers the stable release of [twig v2.2.0](https://github.com/Noblega
 <a id="deploy"></a>
 ## 1. Deploy the team server on Linux
 
-Download the [v2.2.0 source](https://github.com/Noblegasesgoo/twig/tree/v2.2.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
+Download the [v2.3.0 source](https://github.com/Noblegasesgoo/twig/tree/v2.3.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
 ```sh
-git clone --branch v2.2.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v2.3.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -261,13 +261,13 @@ Writes return the new record with `revision`, `author` and `status` (`active`, `
 
 ## 6. Claim and hand off tasks across machines
 
-For the local v2.3.0 development build, see [ordered claims, pre-edit checks and handoff requests](WORK.md#en). The examples below use manual claims and direct handoffs available in stable v2.2.0.
+This example uses manual claims and direct handoffs. To pick from a shortlist or ask the current holder to hand off a task, see [ordered claims, pre-edit checks and handoff requests](WORK.md#en). Both editors check requests separately with `team_handoff_requests`. Only the resulting task handoff enters the project change feed after acceptance.
 
 > Check the atlas task list and recent changes. Which tasks are waiting on dependencies? Which have been handed to me? Keep this read-only and leave tasks unclaimed.
 
 All project members can read tasks and events. Only editors can write. Try this in a test project. Bob is a reader in section 2, so an administrator who approves giving Bob project-wide edit access first runs `twig_admin grant atlas bob editor`. Team tasks are independent of local locks. The handoff note in section 4 shares information without transferring a task.
 
-The examples use default policies. With `requireScope` enabled, preflight each claim with `team_task_check` and pass the same `scope` to `claim`. With `requireReview` enabled, the recipient must submit progress under their own lease, stop automatic writes and wait for administrator approval. Use `team_task_check` to verify the review is still valid and complete the approved revision. See [scope checks](SCOPES.md) and [review steps](TEAM-V2.md) in Chinese.
+The examples use default policies and the repository alias `app`. You can preflight each claim with `team_task_check` and pass the same `scope` to `claim`. Enabling `requireScope` makes that declaration mandatory. Even where a scope is optional, an unscoped task cannot pass an edit check. Use `team_edit_check` to confirm `canEdit=true` for your intended paths before editing. This is a snapshot and cannot block local writes. With `requireReview` enabled, the recipient must submit progress under their own lease, stop automatic writes and wait for administrator approval. Use `team_task_check` to verify the review is still valid and complete the approved revision. See [scope checks](SCOPES.md) and [review steps](TEAM-V2.md) in Chinese.
 
 **Receipts before handoff and completion.** [Automatic memory](GOVERNANCE.md#en) defaults to off. If enabled, Alice calls `team_memory_capture` before handing off and Bob calls it before completing the task. Each uses their own lease to submit a lesson or a skip reason.
 
@@ -277,14 +277,15 @@ The examples use default policies. With `requireScope` enabled, preflight each c
 team_task_list({"project":"atlas"})
 team_task_write({"project":"atlas","key":"refund-test","action":"create","title":"Verify refunds","expectedRevision":0})
 team_task_write({"project":"atlas","key":"release","action":"create","title":"Release","dependsOn":["refund-test"],"expectedRevision":0})
-team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"alice-1","expectedRevision":1})
+team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"alice-1","expectedRevision":1,"scope":["app/tests/refund"]})
 ```
 
 Project members can see task text, so redact it before writing. Every write returns the task and its new `revision`. Use that task’s latest revision on the next write. These examples assume no intervening writes. **Only a successful claim returns the private `lease`.** Have the client substitute the angle-bracket placeholders at call time. Keep leases out of prompts, replies, logs and handoff notes. Use a client that protects tool arguments and results.
 
-**Alice reports progress and hands off.** While the task is `active`, only its owner with a valid lease can change it. Both `claim` and `renew` accept `ttlSeconds` (30–3600 seconds, default 900). Renew before `expiresAt`. To leave the task available, use `release`. A handoff requires `progress` and a `to` field naming another active editor on the same project.
+**Alice checks the path, verifies the change, reports progress and hands off.** While the task is `active`, only its owner with a valid lease can change it. Both `claim` and `renew` accept `ttlSeconds` (30–3600 seconds, default 900). Renew before `expiresAt`. To leave the task available, use `release`. A handoff requires `progress` and a `to` field naming another active editor on the same project.
 
 ```text
+team_edit_check({"project":"atlas","key":"refund-test","session":"alice-1","scope":["app/tests/refund/full.ts"],"lease":"<alice-lease>"})
 team_task_write({"project":"atlas","key":"refund-test","action":"progress","progress":"Full refunds passed.","lease":"<alice-lease>","expectedRevision":2})
 team_task_write({"project":"atlas","key":"refund-test","action":"handoff","to":"bob","progress":"Please check partial refunds.","lease":"<alice-lease>","expectedRevision":3})
 ```
@@ -293,7 +294,8 @@ team_task_write({"project":"atlas","key":"refund-test","action":"handoff","to":"
 
 ```text
 team_task_list({"project":"atlas","key":"refund-test"})
-team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"bob-1","expectedRevision":4})
+team_task_write({"project":"atlas","key":"refund-test","action":"claim","session":"bob-1","expectedRevision":4,"scope":["app/tests/refund"]})
+team_edit_check({"project":"atlas","key":"refund-test","session":"bob-1","scope":["app/tests/refund/partial.ts"],"lease":"<bob-lease>"})
 team_task_write({"project":"atlas","key":"refund-test","action":"complete","lease":"<bob-lease>","expectedRevision":5})
 team_task_list({"project":"atlas","key":"release"})
 ```
@@ -413,8 +415,8 @@ Auditing starts with v1.5.0 and covers successful administration and business wr
 Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants or the project change index. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
 
 1. **Back up.** Pause administrative work. Run `docker compose stop twig-team` or stop the Node server. Snapshot the entire volume or directory, including SQLite journals. Restrict access and encrypt backups because they contain plaintext records, grants and credential hashes. After a successful routine backup, run `docker compose start twig-team`. For upgrades, leave the server stopped.
-2. **Upgrade.** Rebuild from the v2.2.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
-   - v2.2.0 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
+2. **Upgrade.** Rebuild from the v2.3.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+   - v2.3.0 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
    - The project change index starts with new writes. Existing tools still retrieve older records and task events. Keep older versions away from the upgraded database.
 3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
 4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. Clients with `team_changes` should also discard pre-restore project change cursors and [rebuild the baseline](#changes).
