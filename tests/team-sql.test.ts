@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { TeamStoredRecord } from "../src/domain/types.js";
 import { TeamService } from "../src/services/teamService.js";
 import { StagedFiles } from "../src/services/stagedFiles.js";
 import { initializeTeamDatabase, TeamRepositories } from "../src/storage/repositories.js";
@@ -198,10 +199,155 @@ for (const kind of ["mysql", "postgresql"] as const) {
   }, 30000);
 }
 
+function recordArchives(): TeamStoredRecord[] {
+  return readdirSync(join(dir, "records")).map(file =>
+    JSON.parse(readFileSync(join(dir, "records", file), "utf8")));
+}
+
 // 同一套用例在 SQLite 上始终运行。外部引擎必须和上面的集成测试一样显式指定一次性库。
 for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
   const raw = kind === "sqlite" ? undefined : process.env[kind === "mysql" ? "TWIG_TEST_MYSQL_URL" : "TWIG_TEST_POSTGRESQL_URL"];
   const skip = kind !== "sqlite" && (!raw || process.env.TWIG_TEST_DISPOSABLE !== "1");
+  it.skipIf(skip)(`${kind} 跨连接定向通信、收件箱翻页、回执与撤权隔离`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir), peer = new TeamService(dir);
+    const project = randomUUID(), sender = randomUUID(), to = randomUUID(), third = randomUUID();
+    try {
+      service.addProject(project, "私信");
+      const alice = service.addMember(sender), bob = service.addMember(to), carol = service.addMember(third);
+      service.grant(project, sender, "editor");
+      service.grant(project, to, "reader");
+      service.grant(project, third, "editor");
+      const audit = readdirSync(join(dir, "audit"));
+      const feature = " ?@key' café🌱 ".padEnd(127, "字") + " ", agent = "qa".repeat(32);
+      const content = JSON.stringify({ to: third, agent: "other", note: "核对收据" });
+      const input = { project, to, feature, agent, content, requestId: randomUUID() };
+      const first = service.sendMessage(alice, input);
+      expect(peer.sendMessage(alice, input)).toEqual(first);
+      expect(() => peer.sendMessage(alice, { ...input, content: "不同" })).toThrow(expect.objectContaining({ code: "conflict" }));
+      const second = service.sendMessage(alice, { ...input, requestId: randomUUID() });
+      expect(peer.messages(carol, { project }).items).toEqual([]);
+      expect(peer.messages(bob, { project, agent: "other" }).items).toEqual([]);
+      for (const value of [feature.trimEnd(), feature.toUpperCase(), feature.normalize("NFD")]) {
+        expect(peer.messages(bob, { project, feature: value }).items).toEqual([]);
+      }
+      expect(peer.messages(bob, { project, agent: agent.slice(0, -1) }).items).toEqual([]);
+      expect(peer.start(bob, { project }).messageCenter).toEqual({ unread: 2, subscriptions: 0 });
+      expect(peer.start(carol, { project })).not.toHaveProperty("messageCenter");
+      expect(peer.inboxStatus(carol, { project })).toEqual({ member: third, role: "editor", unread: 0, revision: 0 });
+      const query = { project, feature, agent, unread: true, limit: 1 };
+      expect(peer.messages(bob, query)).toEqual({ items: [second], nextBefore: second.id });
+      const ack = { project, id: second.id };
+      expect(() => peer.acknowledgeMessage(carol, ack)).toThrow(expect.objectContaining({ code: "forbidden" }));
+      const acknowledged = peer.acknowledgeMessage(bob, ack);
+      expect(acknowledged.readAt).toBeTruthy();
+      expect(service.acknowledgeMessage(bob, ack)).toEqual(acknowledged);
+      expect(service.messages(bob, { ...query, before: second.id })).toEqual({ items: [first], nextBefore: null });
+      expect(service.messages(alice, { project, box: "sent" }).items).toEqual([acknowledged, first]);
+      const records = recordArchives();
+      const counts = records.filter(row => row.kind === "unread").sort((a, b) => a.revision - b.revision);
+      expect(counts.map(row => [row.key, row.author, row.revision, JSON.parse(row.content).count])).toEqual([
+        [to, sender, 1, 1], [to, sender, 2, 2], [to, to, 3, 1],
+      ]);
+      expect(service.inboxStatus(bob, { project })).toEqual({ member: to, role: "reader", unread: 1, revision: 3 });
+      expect(records.filter(row => row.kind !== "unread").map(row => row.kind).sort()).toEqual(["message", "message", "receipt"]);
+      const original = records.find(row => row.key === first.id)!;
+      expect(original).toMatchObject({ author: sender, kind: "message" });
+      expect(records.find(row => row.kind === "receipt")).toMatchObject({ key: second.id, author: to });
+      expect(JSON.stringify(records)).not.toContain(input.requestId);
+      expect(JSON.parse(original.content)).toEqual({ to, feature, agent, content });
+      expect(readdirSync(join(dir, "audit"))).toEqual(audit);
+      expect(peer.changes(carol, { project })).toEqual({ items: [], nextCursor: null, hasMore: false });
+      expect(service.context(alice, { project }).items).toEqual([]);
+      service.ungrant(project, to);
+      expect(() => peer.inboxStatus(bob, { project })).toThrow(expect.objectContaining({ code: "forbidden" }));
+      expect(() => peer.messages(bob, { project })).toThrow(expect.objectContaining({ code: "forbidden" }));
+      expect(() => peer.acknowledgeMessage(bob, { project, id: first.id })).toThrow(expect.objectContaining({ code: "forbidden" }));
+      expect(() => peer.sendMessage(alice, input)).toThrow(expect.objectContaining({ code: "invalid" }));
+    } finally { peer.close(); service.close(); }
+  }, 30000);
+
+  it.skipIf(skip)(`${kind} 收件人和筛选字段仅匹配 JSON 字符串`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir);
+    const repo = new TeamRepositories(teamDatabaseConfig() ?? join(dir, "team.db"));
+    const project = randomUUID(), author = randomUUID();
+    try {
+      service.addProject(project, "消息类型");
+      service.addMember(author);
+      // 直接在回滚事务里构造异常记录。正常发送入口已经拒绝非字符串。
+      const rollback = new Error("rollback");
+      expect(() => repo.write(() => {
+        for (const [envelope, filter, expected] of [
+          [{ to: 123 }, {}, 0],
+          [{ to: "123", agent: 123 }, { agent: "123" }, 0],
+          [{ to: "123", feature: true }, { feature: "true" }, 0],
+          [{ to: "123", feature: null }, { feature: "null" }, 0],
+          [{ to: "123", feature: [1] }, { feature: "[1]" }, 0],
+          [{ to: "123", agent: "123", feature: "true" }, { agent: "123", feature: "true" }, 1],
+        ] as const) {
+          const key = randomUUID().replaceAll("-", "").repeat(2);
+          repo.append({ project, author, key, kind: "message", revision: 1, createdAt: new Date().toISOString(),
+            content: JSON.stringify({ content: "正文", ...envelope }) }, randomUUID());
+          const query = { box: "inbox" as const, limit: 1, id: key, ...filter };
+          expect(repo.messageRows(project, "123", query)).toHaveLength(expected);
+        }
+        throw rollback;
+      })).toThrow(rollback);
+    } finally { repo.close(); service.close(); }
+  }, 30000);
+
+  it.skipIf(skip)(`${kind} 订阅按公开游标分页，空页确认、失败回滚和撤权独立于公开流`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir), peer = new TeamService(dir);
+    const project = randomUUID(), sender = randomUUID(), member = randomUUID();
+    try {
+      service.addProject(project, "订阅");
+      const writer = service.addMember(sender), reader = service.addMember(member);
+      service.grant(project, sender, "editor");
+      service.grant(project, member, "reader");
+      const name = "cart", feature = "购物车 🌱";
+      const query = { project, name, limit: 1 };
+      const subscription = { project, name, feature, action: "set", types: ["task", "memory", "record"], expectedRevision: 0 };
+      const created = service.writeSubscription(reader, subscription);
+      expect(created.after).toBeNull();
+      expect(peer.subscriptions(writer, { project }).items).toEqual([]);
+      service.publish(writer, { project, kind: "spec", key: feature, content: "规范", expectedRevision: 0 });
+      service.taskWrite(writer, { project, key: feature, action: "create", title: "验收", expectedRevision: 0 });
+      service.memoryWrite(writer, { project, scope: "feature", feature, key: "接口", content: "正文", source: "验收", expectedRevision: 0 });
+      service.publish(writer, { project, kind: "progress", key: feature, content: "进度", expectedRevision: 0 });
+      const feed = peer.changes(reader, { project });
+      expect(feed.items.map(row => row.type)).toEqual(["record", "task", "memory", "record"]);
+      const first = peer.subscriptionEvents(reader, query);
+      expect(first).toEqual({ name, revision: created.revision, after: null, items: [], nextCursor: feed.items[0].cursor, hasMore: true });
+      const ack = { project, name, action: "ack", expectedRevision: first.revision, after: first.after, cursor: first.nextCursor };
+      const publish = StagedFiles.prototype.publish;
+      vi.spyOn(StagedFiles.prototype, "publish").mockImplementationOnce(function(this: StagedFiles) {
+        publish.call(this);
+        throw new Error("file conflict");
+      });
+      expect(() => peer.writeSubscription(reader, ack)).toThrow(expect.objectContaining({ code: "internal" }));
+      expect(service.subscriptionEvents(reader, query)).toEqual(first);
+      expect(recordArchives().filter(row => row.kind === "subscription")).toHaveLength(1);
+      const next = service.writeSubscription(reader, ack);
+      expect(() => peer.writeSubscription(reader, ack)).toThrow(expect.objectContaining({ code: "conflict" }));
+      const rest = peer.subscriptionEvents(reader, { project, name });
+      expect(rest).toEqual({ name, revision: next.revision, after: first.nextCursor,
+        items: feed.items.slice(1), nextCursor: feed.nextCursor, hasMore: false });
+      peer.writeSubscription(reader, { ...ack, expectedRevision: rest.revision, after: rest.after, cursor: rest.nextCursor });
+      expect(service.subscriptionEvents(reader, query)).toMatchObject({ items: [], after: feed.nextCursor, hasMore: false });
+      const records = recordArchives().filter(row => row.kind === "subscription").sort((a, b) => a.revision - b.revision);
+      expect(records).toHaveLength(3);
+      expect(records.map(row => JSON.parse(row.content)[0].after)).toEqual([null, first.nextCursor, feed.nextCursor]);
+      expect(JSON.parse(records[2].content)).toEqual(service.subscriptions(reader, { project }).items);
+      expect(service.changes(writer, { project })).toEqual(feed);
+      expect(service.context(writer, { project }).items).toHaveLength(2);
+      service.ungrant(project, member);
+      for (const read of [() => peer.subscriptions(reader, { project }), () => peer.subscriptionEvents(reader, query),
+        () => peer.writeSubscription(reader, ack)]) expect(read).toThrow(expect.objectContaining({ code: "forbidden" }));
+    } finally { peer.close(); service.close(); }
+  }, 30000);
+
   it.skipIf(skip)(`${kind} 公开单键按修订号取最新，保留历史、分页和撤权边界`, () => {
     if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
     const service = new TeamService(dir);

@@ -1,3 +1,4 @@
+import { registerTeamMessages } from "./teamMessagesCli.js";
 import { registerTeamScan } from "./teamScanCli.js";
 import { registerTeamWatch } from "./teamWatchCli.js";
 import { registerTeamGit } from "./teamGitCli.js";
@@ -15,6 +16,7 @@ export function registerTeamCommands(program: Command): void {
   registerTeamScan(team);
   registerTeamGit(team);
   registerTeamWatch(team);
+  registerTeamMessages(team);
 
   async function withTeam(action: (service: TeamService) => void | Promise<void>) {
     const dir: string = team.opts().dataDir ?? process.env.TWIG_TEAM_HOME ?? join(homedir(), ".twig-team");
@@ -59,7 +61,7 @@ export function registerTeamCommands(program: Command): void {
       console.log(`已撤销 ${id} 的令牌`);
     }));
 
-  team.command("grant <project> <member> <role>").description("设置成员的项目角色（reader 只读，editor 可读写）")
+  team.command("grant <project> <member> <role>").description("设置项目角色（reader 可读共享内容、确认本人消息及管理个人订阅，editor 还可写入和发信）")
     .action((project, id, role) => {
       if (role !== "reader" && role !== "editor") throw new Error("项目角色须为 reader 或 editor");
       return withTeam(service => {

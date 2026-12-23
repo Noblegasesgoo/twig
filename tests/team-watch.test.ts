@@ -42,6 +42,63 @@ async function poll(options = {}) {
   return output;
 }
 
+it("可选未读提醒只给本人计数，读取不确认，不改变项目游标", async () => {
+  expect(await poll({ inbox: true })).toHaveLength(1);
+  const sender = service.addMember("sender");
+  service.grant(project, "sender", "editor");
+  const send = (requestId: string) => service.sendMessage(sender, {
+    project, to: "user", requestId, agent: "private-target", content: "private-text",
+  });
+  const msg = send("first");
+  expect(await poll()).toHaveLength(1);
+  const result = await poll({ inbox: true });
+  expect(result[1]).toEqual({ type: "inbox", unread: 1, revision: 1 });
+  expect(JSON.stringify(result)).not.toMatch(/private-target|private-text|sender/);
+  expect(service.start(token, { project }).changeCursor).toBeNull();
+  expect(service.inboxStatus(token, { project })).toEqual({ member: "user", role: "editor", unread: 1, revision: 1 });
+  const controller = new AbortController();
+  const reminders: object[] = [];
+  await watchTeam({ url, project, agent, inbox: true, interval: "2" }, async (data: any) => {
+    if (data.type !== "inbox") return;
+    reminders.push(data);
+    if (reminders.length === 1) {
+      service.acknowledgeMessage(token, { project, id: msg.id });
+      send("second");
+    } else controller.abort();
+  }, controller.signal);
+  expect(reminders).toEqual([{ type: "inbox", unread: 1, revision: 1 }, { type: "inbox", unread: 1, revision: 3 }]);
+  expect(service.inboxStatus(sender, { project }).unread).toBe(0);
+}, 15000);
+
+it("持续补读积压期间也轮询本人收件箱，提醒中止不跳过剩余变更", async () => {
+  await poll();
+  const sender = service.addMember("sender");
+  service.grant(project, "sender", "editor");
+  service.sendMessage(sender, { project, to: "user", requestId: "notice", content: "private-text" });
+  for (let i = 0; i < 21; i++) publish("backlog-" + i);
+  const controller = new AbortController();
+  const seen: string[] = [];
+  await watchTeam({ url, project, agent, inbox: true }, async (msg: any) => {
+    seen.push(msg.type);
+    if (msg.type === "inbox") controller.abort();
+  }, controller.signal);
+  expect(seen).toEqual(["context", ...Array(20).fill("change"), "inbox"]);
+  expect((await poll()).slice(1).map(msg => msg.event.key)).toEqual(["backlog-20"]);
+  expect(service.inboxStatus(token, { project }).unread).toBe(1);
+}, 15000);
+
+it("仅收件箱连接连续失败时也按指数退避", async () => {
+  vi.spyOn(service, "inboxStatus").mockImplementation(() => { throw new Error("offline"); });
+  const controller = new AbortController();
+  const retries: number[] = [];
+  await watchTeam({ url, project, agent, inbox: true }, async (msg: any) => {
+    if (msg.type !== "offline") return;
+    retries.push(msg.retrySeconds);
+    if (retries.length === 2) controller.abort();
+  }, controller.signal);
+  expect(retries).toEqual([1, 2]);
+}, 9000);
+
 it("保留 null 快照位置，分页补读 20+ 条，消费者中断后精确接续，隔离身份、Agent 与个人记忆", async () => {
   const [initial] = await poll();
   expect(initial.data.changeCursor).toBeNull();
@@ -147,13 +204,14 @@ it("知识与仍生效的记忆按键回查，失效记忆不输出旧正文", a
   for (const message of [write, invalidate]) expect(message.current).toEqual({ status: "invalidated" });
 });
 
-async function watchCli(flags: string[], stopOnOutput = false) {
+async function watchCli(flags: string[], stopOnOutput: boolean | "blocked" = false) {
   const child = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "team", "watch",
     "--project", project, "--agent", agent, "--url", url, ...flags], {
-    env: process.env, stdio: ["ignore", "pipe", "pipe"], timeout: 10000,
+    env: process.env, stdio: ["ignore", "pipe", "pipe"], timeout: 10000, killSignal: "SIGKILL",
   });
   let stdout = "", stderr = "";
-  child.stdout.on("data", data => {
+  if (stopOnOutput === "blocked") child.stdout.once("readable", () => child.kill("SIGTERM"));
+  else child.stdout.on("data", data => {
     if (stopOnOutput && !stdout) child.kill("SIGTERM");
     stdout += data;
   });
@@ -172,6 +230,32 @@ it("CLI 真实进程只读接入，输出 JSONL，不打印凭据，默认无统
   expect(stderr).not.toContain("watch-metrics");
   expect(JSON.parse(stdout).data.progress.items[0].content).toBe("[redacted]");
 }, 12000);
+
+it("非标准租约值仍从文本中脱敏，不破坏 JSONL、版本和游标", async () => {
+  vi.stubEnv("TWIG_TEAM_LEASE", " 1 ");
+  service.publish(token, { project, key: "key", kind: "decision", content: "文本1", expectedRevision: 0 });
+  const start = service.start(token, { project });
+  const { status, stdout, stderr } = await watchCli(["--once"]);
+  expect(status, stderr).toBe(0);
+  const data = JSON.parse(stdout).data;
+  expect(data.changeCursor).toBe(start.changeCursor);
+  expect(data.decisions.items[0].createdAt).toBe(start.decisions.items[0].createdAt);
+  expect(data.decisions.items[0].revision).toBe(1);
+  expect(data.decisions.items[0].content).toBe("文本[redacted]");
+  vi.stubEnv("TWIG_TEAM_LEASE", "e");
+  const line = JSON.parse((await watchCli(["--once"])).stdout);
+  expect(line.type).toBe("context");
+  expect(line.data.decisions.items[0].kind).toBe("decision");
+}, 12000);
+
+it("下游管道不再读取时 SIGTERM 仍可中断输出，不保存未完成的快照", async () => {
+  const start = service.start(token, { project });
+  vi.spyOn(service, "start").mockReturnValueOnce({ ...start, name: "x".repeat(4 * 1024 * 1024) });
+  const { status, stderr } = await watchCli(["--metrics", "--inbox"], "blocked");
+  expect(status, stderr).toBe(0);
+  expect(JSON.parse(stderr)).toMatchObject({ status: "stopped", cursorSaves: 0 });
+  expect(readdirSync(join(dir, "client", "team-watch"))).toEqual([]);
+}, 15000);
 
 it("--metrics 只在 stderr 输出固定字段，区分空转与跨页补读，不计初始化落盘", async () => {
   const first = await watchCli(["--once", "--metrics"]);

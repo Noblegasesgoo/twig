@@ -64,6 +64,62 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("团队 MCP 双客户端", () => {
+  it("成员页只挂载静态资源，沿用原 MCP 的令牌、项目和来源校验", async () => {
+    const page = await fetch(base + "/messages");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    const html = await page.text();
+    expect(html).not.toContain(alice);
+    expect(html).not.toContain(bob);
+    for (const ext of ["css", "js"]) {
+      const path = "/team-assets/messages." + ext;
+      expect(html).toContain(path);
+      expect((await fetch(base + path)).status).toBe(200);
+    }
+    expect((await fetch(base + "/messages", { headers: { Origin: "https://other.example" } })).status).toBe(403);
+    expect((await fetch(base + "/messages?token=invalid")).status).toBe(404);
+    expect((await fetch(base + "/messages", { method: "POST" })).status).toBe(404);
+  });
+
+  it("私信和订阅与共享游标分离，未读数只给本人，确认空页后仍能收到新事件", async () => {
+    const [a, b] = await Promise.all([connect(alice), connect(bob)]);
+    const project = { project: "demo" };
+    const sub = { ...project, name: "api" };
+    const sent = { ...project, requestId: "retry", to: "bob", agent: "qa", content: "待复核接口" };
+    expect((await call(b, "team_start", project)).messageCenter).toBeUndefined();
+    await call(b, "team_subscription_write", { ...sub, action: "set", expectedRevision: 0,
+      types: ["record"], feature: record.key });
+    const msg = await call(a, "team_message_send", sent);
+    expect(await call(a, "team_message_send", sent)).toEqual(msg);
+    expect(await call(b, "team_message_send", { ...sent, to: "alice" }, true)).toMatchObject({ code: "forbidden" });
+    expect(await call(b, "team_messages", { ...project, agent: "qa", unread: true })).toEqual({
+      items: [msg], nextBefore: null,
+    });
+    const start = await call(b, "team_start", project);
+    expect(start).toMatchObject({ changeCursor: null, messageCenter: { unread: 1, subscriptions: 1 } });
+    expect(JSON.stringify(start)).not.toContain(sent.content);
+    expect((await call(a, "team_start", project)).messageCenter).toBeUndefined();
+    expect(await call(a, "team_subscriptions", project)).toEqual({ items: [] });
+    await call(b, "team_message_ack", { ...project, id: msg.id });
+    expect((await call(b, "team_start", project)).messageCenter.unread).toBe(0);
+    expect((await call(a, "team_messages", { ...project, box: "sent" })).items[0].readAt).toBeTruthy();
+    expect((await call(a, "team_changes", project)).items).toHaveLength(0);
+    await call(a, "team_publish", { ...update, key: "其他" });
+    await call(a, "team_publish", update);
+    const skipped = await call(b, "team_subscription_events", { ...sub, limit: 1 });
+    expect(skipped).toMatchObject({ after: null, items: [], nextCursor: changeCursor, hasMore: true });
+    const ack = { ...sub, action: "ack", expectedRevision: skipped.revision, after: null, cursor: skipped.nextCursor };
+    await call(b, "team_subscription_write", ack);
+    expect(await call(b, "team_subscription_write", ack, true)).toMatchObject({ code: "conflict" });
+    const next = await call(b, "team_subscription_events", sub);
+    expect(next.items).toMatchObject([{ key: record.key, type: "record" }]);
+    expect((await call(b, "team_changes", project)).items).toHaveLength(2);
+    service.ungrant("demo", "bob");
+    for (const name of ["team_messages", "team_subscriptions"]) {
+      expect(await call(b, name, project, true)).toMatchObject({ code: "forbidden" });
+    }
+  });
   it("项目启用后由持有人 Agent 提炼，另一会话仅能读到审核有效的经验", async () => {
     const [writer, reader] = await Promise.all([connect(alice), connect(bob)]);
     const admin = service.adminRotate();
@@ -108,6 +164,8 @@ describe("团队 MCP 双客户端", () => {
       team_knowledge: true, team_propose: false, team_task_check: true, team_sources: true, team_source_preview: true,
       team_memory_write: false, team_memory_search: true, team_memory_history: true,
       team_memory_capture: false, team_experiences: true,
+      team_inbox_status: true, team_message_send: false, team_messages: true, team_message_ack: false,
+      team_subscriptions: true, team_subscription_write: false, team_subscription_events: true,
       team_task_write: false, team_task_list: true, team_task_events: true, team_start: true, team_changes: true,
     });
     await expect(reader.callTool({ name: "get_spec", arguments: { root: dir } })).rejects.toThrow();

@@ -66,6 +66,8 @@ twig.example.com {
 }
 ```
 
+试用 [v2.2.0 开发版](MESSAGES.md#zh)的成员网页时，在 `@twig path` 行末加上 `/messages`，保留同源的 `/team-assets/*` 和 `/mcp`。
+
 **管理页面默认留在主机回环地址。** 以上代理开放成员入口和静态资源，未转发管理页面和管理接口。确需远程管理时，先限制来源网络，再在受信 HTTPS 站点上单独转发 `/admin` 和 `/admin/*`，保留 `/team-assets/*`。不要向公网开放管理接口。
 
 <a id="invite"></a>
@@ -347,6 +349,10 @@ team_task_list({"project":"atlas","mine":true,"before":42})
 2. **再次接入**　客户端在本地按服务、项目、成员和 Agent 分别保存游标。先用上次保存的值补读，直接用新快照的值覆盖会漏掉离线期间的变更。
 3. **逐页处理**　整页处理成功后才保存 `nextCursor`，下次作为 `after`。若 `hasMore` 为真，继续读取。否则等客户端下次轮询，服务器不会推送。
 4. **游标失效或服务回退**　重新读取快照和各类列表建立基线。旧服务没有 `team_changes` 时，按可用工具查询记录、记忆、任务列表和任务事件，省略 `mine` 和 `before`。
+
+### Agent 消息中心（v2.2.0 开发中）
+
+开发版可试用[定向通信、已读回执和事件订阅](MESSAGES.md#zh)。消息、回执和订阅设置不进入 `team_changes`。订阅进度单独保存在服务端，确认订阅页不会改变本地 `team watch` 的游标。用 `team_inbox_status` 单独查询未读数，或在 `team watch` 加 `--inbox` 轮询提醒。稳定版 v2.1.0 服务尚未提供这些工具。
 
 <a id="watch-metrics"></a>
 ### 可选的补读计量

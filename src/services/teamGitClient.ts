@@ -58,7 +58,10 @@ export async function withClient<T>(url: string, project: string, run: (call: Ca
         case "unauthorized": case "forbidden": throw new AccessDenied();
         case "unavailable": case "internal": throw new Offline();
         case "scope_required": throw new Error("任务范围不符合项目规范，请核对最新规则");
-        case "conflict": throw new Error("任务或租约已变化，请核对后重试");
+        case "conflict":
+          if (name === "team_message_send") throw new Error("请求号已用于其他消息，请核对后重试");
+          if (name === "team_subscription_write") throw new Error("订阅版本或游标已变化，或已达到数量上限，请重新列出订阅");
+          throw new Error("任务或租约已变化，请核对后重试");
         default: throw new Error("参数或游标无效，请核对服务版本、项目及本地同步位置");
       }
     }

@@ -5,6 +5,9 @@ import { TeamError, type TeamService } from "../services/teamService.js";
 
 // Allowlist assets explicitly. Never use a request path to resolve a file.
 const assets = new Map([
+  ["/messages", ["messages.html", "text/html"]],
+  ["/team-assets/messages.css", ["messages.css", "text/css"]],
+  ["/team-assets/messages.js", ["messages.js", "text/javascript"]],
   ["/join", ["join.html", "text/html"]],
   ["/team-assets/team.css", ["team.css", "text/css"]],
   ["/team-assets/join.js", ["join.js", "text/javascript"]],
@@ -84,7 +87,7 @@ export async function handleTeamPage(req: IncomingMessage, res: ServerResponse, 
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
   const path = req.url ?? "";
-  if (path === "/admin" || path.startsWith("/admin/") || path === "/join" || path.startsWith("/join/")) {
+  if (path === "/messages" || path === "/admin" || path.startsWith("/admin/") || path === "/join" || path.startsWith("/join/")) {
     const origin = pageOrigin(req, external);
     if (!origin) return json(res, 403, { code: "forbidden" });
     if (req.method === "POST" && ["/admin/library", "/admin/data", "/admin/action", "/admin/integrations", "/admin/governance"].includes(path)) {
