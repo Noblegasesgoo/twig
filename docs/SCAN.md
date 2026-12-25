@@ -1,6 +1,6 @@
 # 在本地审阅多个仓库
 
-稳定版 v2.6.0 的 `team scan` 生成待审知识。需要从具体方法反查调用者或逐行核对文件依赖时，参阅[本机代码图谱](GRAPH.md#zh)。`team graph` 默认在内存中建图。`team graph --full` 仅提高读取和建图上限。下文的分批处理、续扫和预览导入只适用于 `team scan`，无法导入图谱 JSON。
+稳定版 v2.7.0 的 `team scan` 生成待审知识。需要从具体方法反查调用者或逐行核对文件依赖时，参阅[本机代码图谱](GRAPH.md#zh)。`team graph` 默认在内存中建图。`team graph --full` 仅提高读取和建图上限。下文的分批处理、续扫和预览导入只适用于 `team scan`，无法导入图谱 JSON。
 
 [增量建图](GRAPH.md#incremental-zh)使用 `team graph --incremental`，可与图谱的 `--full` 同用。`team graph --indexed` 只读复用已有索引。图谱索引与扫描索引各自独立。
 
@@ -24,7 +24,7 @@ twig team scan web=../web server=../server --repo server --kind rule,archive --q
 <a id="large-repos"></a>
 ## 大仓库扫描与续扫（自 v2.1.0 起）
 
-普通预览有上限。需要继续检索时，请在 v2.6.0 CLI 中选择以下一种模式。所有模式都在本机运行，继续使用原始别名、路径及行号。请让工作区在单次扫描期间保持静止。
+普通预览有上限。需要继续检索时，请在 v2.7.0 CLI 中选择以下一种模式。所有模式都在本机运行，继续使用原始别名、路径及行号。请让工作区在单次扫描期间保持静止。
 
 | 模式 | 适用情况 | 是否保留本地索引 |
 | --- | --- | --- |

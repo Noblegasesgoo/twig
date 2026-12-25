@@ -3,11 +3,11 @@
 [中文](#zh) · [English](#en)
 
 <a id="zh"></a>
-## 中文 · v2.6.0
+## 中文 · v2.7.0
 
 ### 开通与关闭
 
-1. 沿用旧库前先[停服备份](TEAM.md#upgrade)。按指南[部署 v2.6.0 团队服务](TEAM.md#deploy)，[创建项目并接入成员](TEAM.md#invite)。
+1. 沿用旧库前先[停服备份](TEAM.md#upgrade)。按指南[部署 v2.7.0 团队服务](TEAM.md#deploy)，[创建项目并接入成员](TEAM.md#invite)。
 2. 管理员登录 `/admin`，选项目 →「知识治理」→「记忆设置」，勾选「开启自动记忆」，设有效期（1–365 天，默认 90 天），点「保存设置」。默认关闭。
 3. 成员调用 `team_start({"project":"atlas"})`。开启后，`experiences` 包含操作提示、有效期和最多 5 条有效经验。关闭后不再要求采集，停止接收草稿和推荐经验，管理员仍可管理历史。
 
@@ -46,11 +46,11 @@ team_memory_capture({"project":"atlas","task":"refund-test","expectedRevision":5
 为限制审核开销，待审条目仅与最近 60 条中的同类待审或已发布条目比对，最多显示 5 条提示，冲突优先。中英文措辞规则可能漏掉同义改写或误判不同语境，请人工核对。
 
 <a id="en"></a>
-## English · v2.6.0
+## English · v2.7.0
 
 ### Enable or pause capture
 
-1. [Stop and back up](TEAM.en.md#upgrade) before reusing an existing database. [Deploy the v2.6.0 team server](TEAM.en.md#deploy). [Create a project and connect members](TEAM.en.md#invite).
+1. [Stop and back up](TEAM.en.md#upgrade) before reusing an existing database. [Deploy the v2.7.0 team server](TEAM.en.md#deploy). [Create a project and connect members](TEAM.en.md#invite).
 2. In `/admin`, select the project, then **知识治理 → 记忆设置**. Check **开启自动记忆**, choose a lifetime of 1–365 days (default 90) and select **保存设置**. Capture defaults to off.
 3. Call `team_start({"project":"atlas"})`. When enabled, `experiences` contains guidance, the lifetime and up to five current lessons. Turning it off removes the capture requirement, stops submissions and recommendations, and leaves history available to admins.
 
