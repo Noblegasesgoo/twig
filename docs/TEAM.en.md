@@ -2,9 +2,9 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0 or v2.4.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
+> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0 or v2.6.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
 
-This guide covers the stable release of [twig v2.6.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.6.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
+This guide covers the stable release of [twig v2.7.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.7.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
 
@@ -15,10 +15,10 @@ This guide covers the stable release of [twig v2.6.0](https://github.com/Noblega
 <a id="deploy"></a>
 ## 1. Deploy the team server on Linux
 
-Download the [v2.6.0 source](https://github.com/Noblegasesgoo/twig/tree/v2.6.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
+Download the [v2.7.0 source](https://github.com/Noblegasesgoo/twig/tree/v2.7.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
 ```sh
-git clone --branch v2.6.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v2.7.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -182,6 +182,8 @@ team_start({"project":"atlas","feature":"checkout"})
 Start with the first call to verify the project, member, role and snapshot time `asOf`. It returns up to five items each for specs, decisions, progress, handoffs, active project memories and tasks. It excludes personal memories. The second call adds active memories for that feature and limits progress, handoffs and the regular task list (`tasks`) to the matching key. Specs, decisions and `myTasks` remain project-wide.
 
 Pass the exact task, progress or handoff `key` as `feature` in `team_start` and feature memory calls. Keys such as `api.v2`, `feature/cart` and `报表 导出` work across these tools. Matching preserves spaces and treats slashes literally. Keys must contain a non-whitespace character, fit within 128 UTF-16 code units and exclude control characters and line breaks. Project and member IDs keep their existing rules.
+
+If the `checkout` task exists, call `team_brief({"project":"atlas","task":"checkout"})` for a [task brief](BRIEF.md#en). It respects project access and excludes personal memories and pending drafts. Keep private information out of `query`, which goes to the server. The remote tool rejects local graph options. If `incompleteRules` is true, read the full specs and project policy.
 
 `knowledge.policy` gives the project standard, repository rules and review requirements. Search reviewed material with `team_knowledge({"project":"atlas","query":"checkout"})`. When `requireReview` is enabled, editors use `team_propose` with the project, spec key, content and current `expectedRevision`. An administrator reviews the draft before publication.
 
@@ -415,8 +417,8 @@ Auditing starts with v1.5.0 and covers successful administration and business wr
 Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants or the project change index. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
 
 1. **Back up.** Pause administrative work. Run `docker compose stop twig-team` or stop the Node server. Snapshot the entire volume or directory, including SQLite journals. Restrict access and encrypt backups because they contain plaintext records, grants and credential hashes. After a successful routine backup, run `docker compose start twig-team`. For upgrades, leave the server stopped.
-2. **Upgrade.** Rebuild from the v2.6.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
-   - v2.6.0 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
+2. **Upgrade.** Rebuild from the v2.7.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+   - v2.7.0 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
    - The project change index starts with new writes. Existing tools still retrieve older records and task events. Keep older versions away from the upgraded database.
 3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
 4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. Clients with `team_changes` should also discard pre-restore project change cursors and [rebuild the baseline](#changes).

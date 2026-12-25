@@ -3,9 +3,9 @@
 [中文](#zh) · [English](#en) · [跨仓示例 / Cross-repository example](#demo) · [stdio MCP](#stdio) · [增量建图](#incremental-zh) / [Incremental builds](#incremental-en)
 
 <a id="zh"></a>
-## 中文 · v2.6.0
+## 中文 · v2.7.0
 
-修改计价方法前，如何确定哪些前端入口需要回归测试？用 [CLI 示例](#demo)从 Java 方法反查调用者，再用源码和测试验证每一步。也可以从[本机 stdio MCP](#stdio) 调用 `code_graph`。请使用 [v2.6.0 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)。升级后重启本机 MCP 进程并刷新工具列表。无需团队令牌或 `twig init`。远程团队 `/mcp` 不提供该工具，无法借此读取本机文件。
+修改计价方法前，如何确定哪些前端入口需要回归测试？用 [CLI 示例](#demo)从 Java 方法反查调用者，再用源码和测试验证每一步。也可以从[本机 stdio MCP](#stdio) 调用 `code_graph`。请使用 [v2.7.0 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)。升级后重启本机 MCP 进程并刷新工具列表。无需团队令牌或 `twig init`。远程团队 `/mcp` 不提供该工具，无法借此读取本机文件。
 
 ### 如何读图
 
@@ -37,9 +37,9 @@ JS、TS 和 Vue 的 HTTP 关联须在脚本语法树中找到对应调用。跳�
 若 `truncated` 为真，先看 `repositories[].limits`、各仓的 `skipped` 和 `stats.indexTruncated`。扫描或索引受限时，缩小输入目录或酌情使用 `--full`。拆分目录可能丢失跨目录关系。仅查询受限时，用 `--focus` 缩小起点，或增加深度与节点上限。
 
 <a id="en"></a>
-## English · v2.6.0
+## English · v2.7.0
 
-Which front-end flows need regression tests when a pricing method changes? [Run the CLI example](#demo) to trace callers back from Java, then check each step against source and tests. Agents can use [local stdio MCP](#stdio). Use the [v2.6.0 CLI](../README.en.md#install) or the [macOS app](../README.en.md#macos). Restart your local MCP process and refresh the tool list after upgrading. No team token or `twig init` is required. The remote team `/mcp` endpoint does not expose `code_graph` or gain access to local files.
+Which front-end flows need regression tests when a pricing method changes? [Run the CLI example](#demo) to trace callers back from Java, then check each step against source and tests. Agents can use [local stdio MCP](#stdio). Use the [v2.7.0 CLI](../README.en.md#install) or the [macOS app](../README.en.md#macos). Restart your local MCP process and refresh the tool list after upgrading. No team token or `twig init` is required. The remote team `/mcp` endpoint does not expose `code_graph` or gain access to local files.
 
 ### Read the graph
 
@@ -73,9 +73,9 @@ If `truncated` is true, check `repositories[].limits`, each repository’s `skip
 <a id="demo"></a>
 ## 跨仓示例 · Cross-repository example
 
-按[安装指南](../README.md#install)检出 v2.6.0，用 Node.js 22 在源码根目录执行 `npm ci && npm run build`。使用 macOS 应用时，可将前三步命令里的 `node dist/cli.js` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`，无需源码构建。以下命令在同一 Bash 终端运行，只需临时目录中的四个源码片段，无需启动服务或配置团队令牌。
+按[安装指南](../README.md#install)检出 v2.7.0，用 Node.js 22 在源码根目录执行 `npm ci && npm run build`。使用 macOS 应用时，可将前三步命令里的 `node dist/cli.js` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`，无需源码构建。以下命令在同一 Bash 终端运行，只需临时目录中的四个源码片段，无需启动服务或配置团队令牌。
 
-[Check out v2.6.0](../README.en.md#install) and run `npm ci && npm run build` from the repository root with Node.js 22. For steps 1–3, macOS app users can skip the build and replace `node dist/cli.js` with `/Applications/twig.app/Contents/Resources/twig-cli`. Use the same Bash shell throughout. The four snippets below live in a temporary directory. No running application or team token is required.
+[Check out v2.7.0](../README.en.md#install) and run `npm ci && npm run build` from the repository root with Node.js 22. For steps 1–3, macOS app users can skip the build and replace `node dist/cli.js` with `/Applications/twig.app/Contents/Resources/twig-cli`. Use the same Bash shell throughout. The four snippets below live in a temporary directory. No running application or team token is required.
 
 ```bash
 demo=$(mktemp -d) &&
@@ -179,7 +179,7 @@ JS
 <a id="incremental-zh"></a>
 ## v2.6.0 · 增量建图与跨仓检索
 
-请使用 [v2.6.0 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)内置的 CLI 运行[增量示例](#incremental-demo)。
+请使用 [v2.7.0 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)内置的 CLI 运行[增量示例](#incremental-demo)。
 
 ### 选查询起点
 
@@ -203,7 +203,7 @@ JS
 <a id="incremental-en"></a>
 ## v2.6.0 · Incremental builds and cross-repository search
 
-Run the [incremental example](#incremental-demo) with the [v2.6.0 CLI](../README.en.md#install) or the CLI bundled with the [macOS app](../README.en.md#macos).
+Run the [incremental example](#incremental-demo) with the [v2.7.0 CLI](../README.en.md#install) or the CLI bundled with the [macOS app](../README.en.md#macos).
 
 ### Choose starting points
 
