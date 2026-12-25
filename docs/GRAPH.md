@@ -1,16 +1,16 @@
 # 本机代码图谱 · Local code graph
 
-[中文](#zh) · [English](#en) · [跨仓示例 / Cross-repository example](#demo) · [stdio MCP](#stdio) · v2.6.0 [本地开发中](#dev-zh) / [In local development](#dev-en)
+[中文](#zh) · [English](#en) · [跨仓示例 / Cross-repository example](#demo) · [stdio MCP](#stdio) · [增量建图](#incremental-zh) / [Incremental builds](#incremental-en)
 
 <a id="zh"></a>
-## 中文 · v2.4.0
+## 中文 · v2.6.0
 
-修改计价方法前，如何确定哪些前端入口需要回归测试？用 [CLI 示例](#demo)从 Java 方法反查调用者，再用源码和测试验证每一步。也可以从[本机 stdio MCP](#stdio) 调用 `code_graph`。请使用 [v2.4.0 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)。升级后重启本机 MCP 进程并刷新工具列表。无需团队令牌或 `twig init`。远程团队 `/mcp` 不提供该工具，无法借此读取本机文件。
+修改计价方法前，如何确定哪些前端入口需要回归测试？用 [CLI 示例](#demo)从 Java 方法反查调用者，再用源码和测试验证每一步。也可以从[本机 stdio MCP](#stdio) 调用 `code_graph`。请使用 [v2.6.0 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)。升级后重启本机 MCP 进程并刷新工具列表。无需团队令牌或 `twig init`。远程团队 `/mcp` 不提供该工具，无法借此读取本机文件。
 
 ### 如何读图
 
 - 传入 1–16 个不同的 `别名=目录`。别名须唯一，匹配 `[a-z0-9][a-z0-9_-]{0,31}` 并通过敏感词检查。选择明确获准读取、可信且扫描期间保持静止的项目目录。根目录不能是符号链接或文件系统根。
-- `--query` 忽略大小写，按名称（含接口）或带别名的相对路径做子串匹配。用 `--focus` 精确指定返回的 `nodes[].id`，两者不能同用。省略两者看概览。修改文件后行号可能变化，请重新查 ID。
+- `--query` 忽略大小写，按名称（含接口）或带别名的相对路径做子串匹配。用 `--focus` 精确指定返回的 `nodes[].id`，两者不能同用。省略两者及起点筛选条件看概览。修改文件后行号可能变化，请重新查 ID。
 - 边始终从使用方指向依赖方。`--direction upstream` 逆向找可能受影响的调用者，`downstream` 顺向找依赖，默认 `both` 分别查两个方向。`--depth` 限制跳数（1–8，默认 4），`--limit` 限制返回节点总数（1–200，默认 60）。
 - `--json` 中的 `matched` 为命中数，`roots` 为选中的起点。`paths[].ids` 从起点开始，每个方向到每个非起点至多一条最短路径。`edges` 还可能包含其他调用点和环，最多为节点上限的四倍。用 `nodes[].source` 定位文件，`nodes[].line` 看声明，`edges[].line` 看起始端文件中的证据行。
 
@@ -30,21 +30,21 @@ JS、TS 和 Vue 的 HTTP 关联须在脚本语法树中找到对应调用。跳�
 
 仅分析 Java、JS/JSX、TS/TSX 和 Vue（函数调用取自内联脚本）。沿用[本地扫描](SCAN.md)的排除规则，不读取 Git 忽略配置，可能包含未提交、未跟踪和被 Git 忽略的文件。跳过隐藏路径、敏感名称、配置及备份、常见依赖和产物目录（如 `node_modules`、`lib`、`dist`）、符号链接、多硬链接、超过 512 KiB 或非有效 UTF-8 等文件。
 
-建图不执行项目脚本、不写入输入项目、不上传。v2.4.0 不持久化索引。报告省略源码正文和绝对目录，但相对路径、符号和路由仍可能泄密。仅连接可信客户端，先核对它会向哪些模型或日志转发参数和结果。分享前逐项审核，在本机渲染图表。
+建图不执行项目脚本、不写入输入项目、不上传。仅 CLI 的 `--incremental` 会保存图谱索引。报告省略源码正文和绝对目录，但相对路径、符号和路由仍可能泄密。仅连接可信客户端，先核对它会向哪些模型或日志转发参数和结果。分享前逐项审核，在本机渲染图表。
 
-v2.4.0 每次查询都重新在内存中建图。缩小返回范围不会减少扫描量。每仓最多 20 万个目录项、32 层目录。默认每仓读取 128 MiB，全图最多 8 万节点、15 万条提取记录和 15 万条边。`--full`（MCP `full: true`）将这些上限提高到每仓 512 MiB、全图 26 万节点、60 万条记录和 60 万条边，耗时和内存可能增加。单文件仍有解析上限。图谱不支持 `team scan` 的分批或续扫。开发版的[增量建图](#dev-zh)有独立索引。
+默认每次查询都在内存中重新建图。缩小返回范围不会减少扫描量。每仓最多 20 万个目录项、32 层目录。默认每仓读取 128 MiB，全图最多 8 万节点、15 万条提取记录和 15 万条边。`--full`（MCP `full: true`）将这些上限提高到每仓 512 MiB、全图 26 万节点、60 万条记录和 60 万条边，耗时和内存可能增加。单文件仍有解析上限。图谱不支持 `team scan` 的分批或续扫。[增量建图](#incremental-zh)有独立索引。
 
 若 `truncated` 为真，先看 `repositories[].limits`、各仓的 `skipped` 和 `stats.indexTruncated`。扫描或索引受限时，缩小输入目录或酌情使用 `--full`。拆分目录可能丢失跨目录关系。仅查询受限时，用 `--focus` 缩小起点，或增加深度与节点上限。
 
 <a id="en"></a>
-## English · v2.4.0
+## English · v2.6.0
 
-Which front-end flows need regression tests when a pricing method changes? [Run the CLI example](#demo) to trace callers back from Java, then check each step against source and tests. Agents can use [local stdio MCP](#stdio). Use the [v2.4.0 CLI](../README.en.md#install) or the [macOS app](../README.en.md#macos). Restart your local MCP process and refresh the tool list after upgrading. No team token or `twig init` is required. The remote team `/mcp` endpoint does not expose `code_graph` or gain access to local files.
+Which front-end flows need regression tests when a pricing method changes? [Run the CLI example](#demo) to trace callers back from Java, then check each step against source and tests. Agents can use [local stdio MCP](#stdio). Use the [v2.6.0 CLI](../README.en.md#install) or the [macOS app](../README.en.md#macos). Restart your local MCP process and refresh the tool list after upgrading. No team token or `twig init` is required. The remote team `/mcp` endpoint does not expose `code_graph` or gain access to local files.
 
 ### Read the graph
 
 - Supply 1–16 distinct `alias=directory` pairs. Use unique aliases matching `[a-z0-9][a-z0-9_-]{0,31}` that pass the sensitive-name filter. Choose trusted, explicitly authorized project directories that stay unchanged during the scan. Symlinks and filesystem roots are invalid project roots.
-- `--query` matches a case-insensitive substring in a name, endpoint or alias-prefixed path. Use `--focus` with an exact `nodes[].id` from the result. These options are mutually exclusive. Omit both for an overview. Look up IDs again after edits that may shift line numbers.
+- `--query` matches a case-insensitive substring in a name, endpoint or alias-prefixed path. Use `--focus` with an exact `nodes[].id` from the result. These options are mutually exclusive. Omit both and all starting-point filters for an overview. Look up IDs again after edits that may shift line numbers.
 - Edges point from callers or importing files to their dependencies. `--direction upstream` follows edges backwards to find potentially affected callers. `downstream` follows dependencies. The default `both` traces each direction separately. `--depth` sets the hop limit (1–8, default 4). `--limit` caps all returned nodes (1–200, default 60).
 - In `--json`, `matched` counts hits and `roots` lists the selected starting points. Each `paths[].ids` starts at a root. Each direction shows at most one shortest path per non-root node. `edges` may include cycles and additional call sites, up to four times the node limit. Check declarations at `nodes[].source` and `nodes[].line`. Look up `edges[].line` in the file of the `from` node.
 
@@ -64,18 +64,18 @@ Overloads, multiple implementations, duplicate routes or several candidate modul
 
 The graph covers Java, JS/JSX, TS/TSX and Vue (inline scripts for calls). It follows the [local scanner’s exclusions](SCAN.md) and ignores Git exclusion rules. Uncommitted, untracked and Git-ignored files may be included. It skips hidden paths, sensitive names, configuration and backup patterns, common dependency and output directories such as `node_modules`, `lib` and `dist`, symlinks, multiply linked files, files over 512 KiB and invalid UTF-8.
 
-Graph analysis runs no project scripts, writes nothing to the input projects and uploads nothing. v2.4.0 stores no persistent index. Reports omit source bodies and absolute roots. Relative paths, symbols and routes can still be sensitive. Use trusted clients and check which models or logs receive arguments and results. Review each item before sharing and render diagrams locally.
+Graph analysis runs no project scripts, writes nothing to the input projects and uploads nothing. Only the CLI’s `--incremental` option saves a graph index. Reports omit source bodies and absolute roots. Relative paths, symbols and routes can still be sensitive. Use trusted clients and check which models or logs receive arguments and results. Review each item before sharing and render diagrams locally.
 
-In v2.4.0 every query rebuilds the graph in memory. Lowering the result limit does not narrow the scan. Each repository allows 200,000 directory entries and 32 directory levels. Defaults are 128 MiB read per repository, 80,000 nodes, 150,000 extracted facts and 150,000 edges across the graph. `--full` (MCP `full: true`) raises these to 512 MiB per repository, 260,000 nodes, 600,000 facts and 600,000 edges. Allow more time and memory. Per-file parser limits still apply. Graphs do not support the batch or resume modes of `team scan`. [Incremental graph builds](#dev-en) in the development version use a separate index.
+By default each query rebuilds the graph in memory. Lowering the result limit does not narrow the scan. Each repository allows 200,000 directory entries and 32 directory levels. Defaults are 128 MiB read per repository, 80,000 nodes, 150,000 extracted facts and 150,000 edges across the graph. `--full` (MCP `full: true`) raises these to 512 MiB per repository, 260,000 nodes, 600,000 facts and 600,000 edges. Allow more time and memory. Per-file parser limits still apply. Graphs do not support the batch or resume modes of `team scan`. [Incremental graph builds](#incremental-en) use a separate index.
 
 If `truncated` is true, check `repositories[].limits`, each repository’s `skipped` count and `stats.indexTruncated`. For scan or index limits, narrow the input directories or consider `--full`. Splitting directories can lose links. For query limits alone, use `--focus` or increase the hop or node limit.
 
 <a id="demo"></a>
 ## 跨仓示例 · Cross-repository example
 
-按[安装指南](../README.md#install)检出 v2.4.0，用 Node.js 22 在源码根目录执行 `npm ci && npm run build`。使用 macOS 应用时，可将前三步命令里的 `node dist/cli.js` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`，无需源码构建。以下命令在同一 Bash 终端运行，只需临时目录中的四个源码片段，无需启动服务或配置团队令牌。
+按[安装指南](../README.md#install)检出 v2.6.0，用 Node.js 22 在源码根目录执行 `npm ci && npm run build`。使用 macOS 应用时，可将前三步命令里的 `node dist/cli.js` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`，无需源码构建。以下命令在同一 Bash 终端运行，只需临时目录中的四个源码片段，无需启动服务或配置团队令牌。
 
-[Check out v2.4.0](../README.en.md#install) and run `npm ci && npm run build` from the repository root with Node.js 22. For steps 1–3, macOS app users can skip the build and replace `node dist/cli.js` with `/Applications/twig.app/Contents/Resources/twig-cli`. Use the same Bash shell throughout. The four snippets below live in a temporary directory. No running application or team token is required.
+[Check out v2.6.0](../README.en.md#install) and run `npm ci && npm run build` from the repository root with Node.js 22. For steps 1–3, macOS app users can skip the build and replace `node dist/cli.js` with `/Applications/twig.app/Contents/Resources/twig-cli`. Use the same Bash shell throughout. The four snippets below live in a temporary directory. No running application or team token is required.
 
 ```bash
 demo=$(mktemp -d) &&
@@ -137,9 +137,9 @@ node dist/cli.js team graph "web=$demo/web" "api=$demo/api" \
   --focus api/Standard.java --direction upstream --full --mermaid
 ```
 
-`--mermaid` 输出流程图纯文本，与 `--json` 互斥。这里应看到 `cart.ts → http.ts → Prices.java → Standard.java`。请从 JSON 复制精确 ID，图中标签可能经过替换。
+`--mermaid` 输出流程图纯文本，与 `--json`、`--html` 互斥。这里应看到 `cart.ts → http.ts → Prices.java → Standard.java`。请从 JSON 复制精确 ID，图中标签可能经过替换。
 
-`--mermaid` prints plain Mermaid text and cannot be combined with `--json`. Expect `cart.ts → http.ts → Prices.java → Standard.java`. Copy exact IDs from JSON because diagram labels may be sanitized.
+`--mermaid` prints plain Mermaid text and cannot be combined with `--json` or `--html`. Expect `cart.ts → http.ts → Prices.java → Standard.java`. Copy exact IDs from JSON because diagram labels may be sanitized.
 
 <a id="stdio"></a>
 ## 本机 stdio MCP · Local stdio MCP
@@ -176,16 +176,16 @@ try {
 JS
 ```
 
-<a id="dev-zh"></a>
-## v2.6.0 本地开发中 · 增量建图与跨仓检索
+<a id="incremental-zh"></a>
+## v2.6.0 · 增量建图与跨仓检索
 
-以下选项需要本地开发版源码，稳定版 v2.4.0 的 CLI 和 macOS 应用都不包含这些选项。用 Node.js 22 在开发版源码根目录执行 `npm ci && npm run build`，然后运行[增量示例](#dev-demo)。
+请使用 [v2.6.0 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)内置的 CLI 运行[增量示例](#incremental-demo)。
 
 ### 选查询起点
 
 - `--repo api` 选择已传入的仓库别名。`--kind` 选一种节点类型，取值为 `file`、`symbol` 或 `endpoint`。`--cross-repo` 只选有边直接连到其他仓库的节点，只有一个仓库时命中数为零。
 - 三个条件可任意组合，也可加 `--query`，起点须满足全部条件。用 `--focus` 精确定位时请去掉这些筛选条件和 `--query`。筛选只限制起点，仍会扫描所有输入仓库，并按方向、深度和节点上限沿途保留其他类型的节点、其他仓库和仓内关系。
-- `--html > map.html` 将当前查询结果保存为独立的交互式报告，可在浏览器离线打开。报告受查询上限约束。点选节点查看它的直接上下游，也可搜索已导出的节点。只选一种输出格式（`--html`、`--json` 或 `--mermaid`），请将报告保存在输入仓库外的私有目录。
+- `--html > map.html` 将当前查询结果保存为独立的交互式报告，可在启用 JavaScript 的浏览器中离线打开。报告受查询上限约束。点选节点查看它的直接上下游，也可搜索已导出的节点。只选一种输出格式（`--html`、`--json` 或 `--mermaid`），请将报告保存在输入仓库外的私有目录。
 
 ### 选择是否保留索引
 
@@ -200,16 +200,16 @@ JS
 
 [本机 stdio MCP](#stdio) 的 `code_graph` 可用 `repo`、`kind`、`cross_repo` 筛选起点。要只读复用 CLI 创建的索引，让客户端使用相同的 `TWIG_HOME`，并在参数中加 `indexed: true`。例如，保留上方 SDK 示例的 `repos`，将其余参数替换为 `repo: "api", kind: "endpoint", cross_repo: true, indexed: true`。该工具不能写入或清除索引，也不导出 HTML。远程团队 `/mcp` 不提供该工具。
 
-<a id="dev-en"></a>
-## v2.6.0 in local development · Incremental builds and cross-repository search
+<a id="incremental-en"></a>
+## v2.6.0 · Incremental builds and cross-repository search
 
-These options require the local development checkout. They are unavailable in the stable v2.4.0 CLI and macOS app. Run `npm ci && npm run build` with Node.js 22 from the development checkout, then try the [incremental example](#dev-demo).
+Run the [incremental example](#incremental-demo) with the [v2.6.0 CLI](../README.en.md#install) or the CLI bundled with the [macOS app](../README.en.md#macos).
 
 ### Choose starting points
 
 - `--repo api` selects a supplied repository alias. `--kind` takes one node type, either `file`, `symbol` or `endpoint`. `--cross-repo` selects only nodes with a direct edge to or from another repository. A single repository gives zero matches.
 - Combine any of these filters with or without `--query`. Starting points must meet all the conditions. For an exact `--focus` lookup, omit the filters and `--query`. The graph still scans all inputs and traces paths through other node types, other repositories and internal links, subject to the direction, depth and node limit.
-- `--html > map.html` saves the query result as a self-contained interactive report. Open it offline in a browser. Query limits still apply. Select a node to see its immediate callers and dependencies, or search the exported nodes. Choose one output format (`--html`, `--json` or `--mermaid`) and save the report in a private directory outside the input projects.
+- `--html > map.html` saves the query result as a self-contained interactive report. Open it offline in a browser with JavaScript enabled. The report controls are in Chinese. Query limits still apply. Select a node to see its immediate callers and dependencies, or search the exported nodes. Choose one output format (`--html`, `--json` or `--mermaid`) and save the report in a private directory outside the input projects.
 
 ### Choose how to use the index
 
@@ -224,12 +224,12 @@ Both modes add `index` to the JSON report. `mode` is `incremental` or `read-only
 
 The [local stdio MCP](#stdio) tool `code_graph` accepts `repo`, `kind` and `cross_repo` as starting-point filters. To read the CLI’s index, launch the tool with the same `TWIG_HOME` and pass `indexed: true`. For example, keep `repos` in the SDK example above and replace the remaining arguments with `repo: "api", kind: "endpoint", cross_repo: true, indexed: true`. The tool cannot write or clear indexes or export HTML. The remote team `/mcp` endpoint does not expose this tool.
 
-<a id="dev-demo"></a>
+<a id="incremental-demo"></a>
 ## 增量示例 · Incremental example
 
-在开发版源码根目录，先运行[跨仓示例](#demo)中创建四个临时文件的第一个 Bash 代码块。在同一终端运行以下命令。它们只修改临时示例，索引和报告也保存在临时目录中。
+先运行[跨仓示例](#demo)的第一个 Bash 代码块创建四个临时文件。在同一终端运行以下命令。使用 macOS 应用时，将 `graph` 数组中的 `node dist/cli.js` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`。示例只修改临时文件，索引和报告也保存在临时目录中。
 
-From the development checkout, run the first Bash block in the [cross-repository example](#demo) to create the four temporary files. Run the following block in the same shell. It edits only the temporary example and keeps the index and report in the temporary directory.
+Run the first Bash block in the [cross-repository example](#demo) to create the four temporary files. Run the following block in the same shell. For the macOS app, replace `node dist/cli.js` in the `graph` array with `/Applications/twig.app/Contents/Resources/twig-cli`. The example edits only the temporary files and keeps the index and report in the temporary directory.
 
 ```bash
 (

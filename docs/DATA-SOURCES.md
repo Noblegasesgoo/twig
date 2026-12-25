@@ -1,8 +1,8 @@
-# 团队存储、业务库与平台密钥 · v2.4.0
+# 团队存储、业务库与平台密钥 · v2.6.0
 
-[English](DATA-SOURCES.en.md) · [README](../README.md) · [稳定版 v2.4.0 部署](TEAM.md#deploy)
+[English](DATA-SOURCES.en.md) · [README](../README.md) · [稳定版 v2.6.0 部署](TEAM.md#deploy)
 
-> **已有团队库？** 请先[停服并备份](#recovery)。从 v2.0.0、v2.0.1、v2.1.0、v2.2.0 或 v2.3.0 升级无需迁移。团队 SQLite 库 1–6 首次打开自动升级到 7。MySQL 或 PostgreSQL 团队库若为 1，按[升级步骤](#upgrade)升至 2。已有团队库请跳过新库初始化。
+> **已有团队库？** 请先[停服并备份](#recovery)。从 v2.0.0、v2.0.1、v2.1.0、v2.2.0、v2.3.0 或 v2.4.0 升级无需迁移。团队 SQLite 库 1–6 首次打开自动升级到 7。MySQL 或 PostgreSQL 团队库若为 1，按[升级步骤](#upgrade)升至 2。已有团队库请跳过新库初始化。
 
 先按目标选配置。三项可独立启用，业务库和平台密钥都需要主密钥。个人工作流仍使用 `~/.twig/twig.db`。
 
@@ -15,7 +15,7 @@
 <a id="build"></a>
 ## 1. 准备源码与环境
 
-按[部署指南](TEAM.md#deploy)检出稳定版 v2.4.0，在仓库根目录执行以下命令。新实例使用空数据目录、新 Compose 项目和空闲的 8578 端口，保持单实例。升级前先[停服备份](#recovery)，沿用原目录、项目名和配置，切勿照抄新实例路径。
+按[部署指南](TEAM.md#deploy)检出稳定版 v2.6.0，在仓库根目录执行以下命令。新实例使用空数据目录、新 Compose 项目和空闲的 8578 端口，保持单实例。升级前先[停服备份](#recovery)，沿用原目录、项目名和配置，切勿照抄新实例路径。
 
 源码运行用 Node.js 22 和 npm。下列安装方式依赖 glibc Linux 上匹配的 `better-sqlite3` 预编译绑定，跳过安装脚本。容器部署可跳过本机编译。
 
@@ -39,7 +39,7 @@ export TWIG_TEAM_PUBLIC_URL=https://twig-atlas.example.com
 <a id="storage"></a>
 ## 2. 选择团队存储
 
-**SQLite**　不设置 `TWIG_TEAM_DATABASE_URL` 和 `TWIG_TEAM_DATABASE_URL_FILE`，跳过本节余下步骤。运行新版服务或管理命令前请先[停服并备份整个卷或目录](TEAM.md#upgrade)。v2.4.0 首次打开会将团队库 1–6 升级到 7。
+**SQLite**　不设置 `TWIG_TEAM_DATABASE_URL` 和 `TWIG_TEAM_DATABASE_URL_FILE`，跳过本节余下步骤。运行新版服务或管理命令前请先[停服并备份整个卷或目录](TEAM.md#upgrade)。v2.6.0 首次打开会将团队库 1–6 升级到 7。
 
 **外部 SQL**　仅为专用新空库初始化一次。已有团队库按[升级步骤](#upgrade)操作，切勿重复建表。切换配置不会迁移 SQLite 数据或已有授权。不要指向业务库、系统库或其他应用的库。
 
@@ -199,9 +199,9 @@ team_source_preview({"project":"atlas","source":"f61cab98-a30c-4df8-a9f6-25b62f4
 <a id="upgrade"></a>
 ### 升级已有 MySQL 或 PostgreSQL 团队库
 
-以下步骤适用于库 1。若 `team_meta.schema_version` 已为 2（如 v2.0.0、v2.0.1、v2.1.0、v2.2.0 或 v2.3.0），保留完整备份和原部署配置，跳过迁移命令。
+以下步骤适用于库 1。若 `team_meta.schema_version` 已为 2（如 v2.0.0、v2.0.1、v2.1.0、v2.2.0、v2.3.0 或 v2.4.0），保留完整备份和原部署配置，跳过迁移命令。
 
-1. 保持服务和管理进程停止，核对备份可恢复。使用 v2.4.0 源码，沿用原团队目录、连接文件、密钥及运行账号，确认目标是原来的专用团队库。不要执行 `db init`。
+1. 保持服务和管理进程停止，核对备份可恢复。使用 v2.6.0 源码，沿用原团队目录、连接文件、密钥及运行账号，确认目标是原来的专用团队库。不要执行 `db init`。
 2. 源码部署按第 1 节编译后执行 `node dist/cli.js team db upgrade`。Compose 部署保留原项目名和叠加文件，按第 4 节定义 `twig_team_compose` 并重新构建，再执行 `twig_team_compose run --rm --no-deps twig-team node dist/cli.js team db upgrade`。
 3. 命令将 `team_meta.schema_version` 从 1 升至 2，已是 2 时可重复执行。失败时保持停服并检查连接和备份。成功后按第 4 节启动单个新版实例，核对后端、项目、权限、任务和变更游标。禁止新旧实例共用数据库。
 
