@@ -1,16 +1,21 @@
 import { posix } from "node:path";
 import { z } from "zod";
-import type { GraphNode, GraphEdge, GraphUnit, GraphSymbol, GraphOptions } from "../domain/teamGraph.js";
-import { visitCode, safeScanText } from "./teamScan.js";
+import type { GraphFacts, GraphNode, GraphEdge, GraphUnit, GraphSymbol, GraphOptions } from "../domain/teamGraph.js";
+import { scanRoots, visitCode, safeScanText } from "./teamScan.js";
 import { IndexBudget } from "./teamScanBudget.js";
 import { KnowledgeIndex, apiKey, type Endpoint } from "./teamScanKnowledge.js";
 import { javaFacts } from "./teamGraphJava.js";
-import { webFacts } from "./teamGraphWeb.js";
+import { webGraphInput } from "./teamGraphWeb.js";
+import { GraphCache } from "./teamGraphCache.js";
 import { queryGraph } from "./teamGraphQuery.js";
 
 const input = z.strictObject({
   repos: z.array(z.string().max(4096)).min(1).max(16),
   full: z.boolean().optional(),
+  indexed: z.boolean().optional(),
+  repo: z.string().min(1).max(32).optional(),
+  kind: z.enum(["file", "symbol", "endpoint"]).optional(),
+  cross_repo: z.boolean().optional(),
   query: z.string().trim().min(1).max(256).optional(),
   focus: z.string().min(1).max(640).optional(),
   direction: z.enum(["upstream", "downstream", "both"]).optional(),
@@ -47,21 +52,44 @@ function endpoints(repo: string, source: string, body: string, mappingBases?: Gr
   budget.final = true;
   const index = new KnowledgeIndex(budget, () => {}, safeScanText, kind => kind === "api");
   const complete = index.inspect(repo, source, body, true, mappingBases).next().value;
-  return { routes: index.fileLinks().routes, complete };
+  return { routes: index.fileLinks().routes, complete: complete === true };
 }
 
 const standard = { nodes: 80_000, facts: 150_000 };
 const extended = { nodes: 260_000, facts: 600_000 };
 
-export function codeGraph(raw: unknown) {
+// The write capability is deliberately separate from the MCP input object.
+export function codeGraph(raw: unknown, updateIndex = false) {
   const parsed = input.safeParse(raw);
-  if (!parsed.success) throw new Error("请核对 repos、query 或 focus（二选一）、direction、depth（1–8）和 limit（1–200）");
-  const { repos, full = false, ...options } = parsed.data;
-  const graph = new CodeGraph(full ? extended : standard);
-  const repositories = visitCode(repos, (repo, source, body) => graph.inspect(repo, source, body), full);
-  const report = graph.result(options);
-  return { version: 1, preview: true, full, repositories, ...report,
-    truncated: report.truncated || repositories.some(r => r.truncated) };
+  if (!parsed.success) throw new Error("请核对仓库、查询条件、方向、深度（1–8）和节点上限（1–200）");
+  const { repos, full = false, indexed = false, ...options } = parsed.data;
+  if (options.focus && (options.repo || options.kind || options.cross_repo)) {
+    throw new Error("精确节点 focus 不能与起点筛选组合");
+  }
+  if (indexed && updateIndex) throw new Error("--indexed 与 --incremental 只能选一种");
+  if (options.repo && !scanRoots(repos).some(r => r.repo === options.repo)) throw new Error("未提供所选仓库别名");
+  const mode = updateIndex ? "incremental" as const : "read-only" as const;
+  const cache = updateIndex || indexed ? new GraphCache(repos, indexed) : undefined;
+  try {
+    const graph = new CodeGraph(full ? extended : standard, cache);
+    const repositories = visitCode(repos, (repo, source, body) => graph.inspect(repo, source, body), full);
+    const report = graph.result(options);
+    // A per-file parse limit is part of its cached facts. Only a shortened walk
+    // risks replacing a complete snapshot with a subset of the input files.
+    const partial = graph.missedFiles || repositories.some(r => r.truncated);
+    const truncated = report.truncated || partial;
+    return { version: 1, preview: true, full, repositories, ...report, truncated,
+      ...(cache ? { index: { mode, ...cache.finish(partial) } } : {}) };
+  } catch (error) {
+    cache?.abort();
+    throw error;
+  }
+}
+
+function extract(repo: string, source: string, body: string, java: boolean): GraphFacts {
+  const { facts, routeText } = java ? { facts: javaFacts(source, body), routeText: body } : webGraphInput(source, body);
+  if (facts.skipped) return { facts, routes: [], complete: true };
+  return { facts, ...endpoints(repo, source, routeText, facts.mappingBases) };
 }
 
 class CodeGraph {
@@ -76,7 +104,8 @@ class CodeGraph {
   private servers: Index = new Map();
   private ids = new Set<string>();
   private remaining: number;
-  constructor(private readonly limits: typeof standard) { this.remaining = limits.facts; }
+  constructor(private readonly limits: typeof standard, private readonly cache?: GraphCache) { this.remaining = limits.facts; }
+  missedFiles = false;
   private incomplete = false;
   private skipped = 0;
   private unresolved = 0;
@@ -93,14 +122,16 @@ class CodeGraph {
 
   inspect(repo: string, source: string, body: string) {
     if (!this.remaining || this.nodes.length >= this.limits.nodes) {
+      this.missedFiles = true;
       this.incomplete = true;
       return;
     }
     const java = /\.java$/i.test(source);
-    const facts = java ? javaFacts(source, body) : webFacts(source, body);
+    const compute = () => extract(repo, source, body, java);
+    const found = this.cache ? this.cache.get(repo, source, body, compute) : compute();
+    const { facts } = found;
     if (facts.truncated) this.incomplete = true;
     if (facts.skipped) { this.skipped++; return; }
-    const found = endpoints(repo, source, body, facts.mappingBases);
     const routes = found.routes.filter(route => {
       const line = lineOf(route);
       // An interface mapping (e.g. Feign) alone does not establish a server.

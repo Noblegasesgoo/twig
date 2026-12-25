@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{{hash}}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>代码图谱 · twig</title>
+<style>
+:root{--pine:#153e32;--leaf:#97df9a;--ink:#172f28;--muted:#536a62;--rule:#d5e2dc;--fog:#f1f7f4;--green:#166541;color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+body,h1,h2,h3,p{margin:0}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh}
+button,input{font:inherit;color:inherit;background:none;border:0}
+button{cursor:pointer;padding:0}
+:focus-visible{outline:3px solid #247fcf;outline-offset:-3px}
+button:disabled{opacity:.42;cursor:default}
+header,footer,.row,.tools,.zoom,.legend,main{display:flex;align-items:center}
+header{background:var(--pine);color:white;padding:14px 24px;gap:14px}
+strong{font-size:25px;letter-spacing:-1px}
+h1{font-size:17px;font-weight:500;border-left:1px solid #ffffff50;padding-left:16px}
+#counts{margin-left:auto;font-size:14px;color:#dcf4e7}
+#warning{background:#fff2ce;color:#794804;padding:9px 24px;font-size:13px}
+main{align-items:stretch;min-height:0;flex:1}
+section{flex:1;min-width:0;display:flex;flex-direction:column}
+.tools{padding:14px 20px;gap:14px;border-bottom:1px solid var(--rule);flex-wrap:wrap}
+.search{position:relative;flex:1;max-width:380px;min-width:190px;z-index:2}
+input{width:100%;padding:9px 12px 9px 36px;border:1px solid #b6cac0;border-radius:8px}
+.search>svg{position:absolute;left:11px;top:11px;pointer-events:none}
+#results{position:absolute;top:100%;left:0;width:100%;margin-top:5px;max-height:40vh;overflow:auto;background:white;box-shadow:0 8px 32px #163f3226;border:1px solid var(--rule);border-radius:10px}
+#results p{padding:14px}
+.legend{margin-left:auto;gap:16px;font-size:13px}
+.legend span,.kind{display:inline-flex;align-items:center;gap:6px}
+.kind{font-size:13px;font-weight:600}
+.file{color:#235e9c}
+.symbol{color:var(--green)}
+.endpoint{color:#77439c}
+#canvas{flex:1;position:relative;min-height:0;background:radial-gradient(#d7e3dd 1px,transparent 1px) center/19px 19px #f6faf8}
+#graph{width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:grab;user-select:none}
+#graph.dragging{cursor:grabbing}
+.node{cursor:pointer}
+.node:hover rect,.node:focus-visible rect{stroke:#1a8258;stroke-width:3}
+.node:focus-visible{outline:none}
+.node:focus-visible rect{stroke:#247fcf}
+.zoom{position:absolute;bottom:18px;left:20px;gap:1px;padding:3px;background:white;border:1px solid var(--rule);border-radius:10px;box-shadow:0 2px 5px #173e3210}
+.zoom button,.row button{height:35px;min-width:35px;display:grid;place-items:center;border-radius:6px}
+button:enabled:hover{background:var(--fog)}
+.zoom output{font-variant-numeric:tabular-nums;width:50px;text-align:center;font-size:13px}
+.zoom button:last-child{border-left:1px solid var(--rule);border-radius:0;width:54px;font-size:13px}
+#hint{position:absolute;bottom:26px;right:22px;font-size:12px;color:var(--muted);background:#f6faf8;pointer-events:none}
+#empty{position:absolute;top:40%;width:100%;text-align:center;padding:0 24px;color:var(--muted)}
+#empty b{display:block;font-size:19px;color:var(--ink);margin-bottom:6px}
+aside{width:clamp(310px,27vw,430px);padding:18px 22px;overflow:auto;border-left:1px solid var(--rule);overflow-wrap:anywhere}
+.row{gap:6px}
+.row h2{font-size:15px;margin-right:auto}
+#detail{margin:20px 0 28px}
+#detail h3{font-size:20px;line-height:1.35;margin:7px 0}
+small,footer{font-size:12px;color:var(--muted)}
+small{display:block;margin-top:4px}
+#detail small{font-size:13px}
+#links h3{font-size:14px;padding:10px 0;border-bottom:1px solid var(--rule)}
+#links h3 span{margin-left:8px;color:var(--muted);font-weight:400}
+#links p{font-size:13px;color:var(--muted);padding:12px 0}
+#links>div{margin-bottom:18px}
+.entry{display:block;text-align:left;width:100%;padding:12px 0;border-bottom:1px solid #e9f0eb;overflow-wrap:anywhere}
+.entry b{font-weight:600}
+.entry em{font-size:12px;font-style:normal;color:var(--green);float:right;margin-left:8px}
+#results .entry{padding:11px 14px}
+footer{padding:10px 22px;border-top:1px solid var(--rule);justify-content:space-between;flex-wrap:wrap;gap:5px}
+@media(max-width:960px){#hint{display:none}.legend{gap:10px}.tools{gap:8px;padding:10px 14px}}
+@media(max-width:760px){
+body{height:auto}header{padding:10px 14px;gap:7px}strong{font-size:21px}h1{font-size:15px;padding-left:9px}
+#counts{font-size:12px}main{flex-direction:column}section{flex:none}#canvas{height:44vh;min-height:300px}
+aside{width:100%;border:0;border-top:1px solid var(--rule);padding:12px 16px}#detail{margin:6px 0 12px}
+.zoom{bottom:10px;left:10px}.search{max-width:none}.legend{display:none}footer,#warning{padding:9px 14px}
+}
+</style>
+</head>
+<body>
+<header>
+<svg aria-hidden="true" width="32" height="34" viewBox="0 0 36 38" fill="#97df9a">
+<path d="M17 36Q15 23 20 12M17 30Q11 30 8 24M17 26Q25 24 27 18" fill="none" stroke="#d8af7f" stroke-width="2.4" stroke-linecap="round"/>
+<path d="M19 14Q14 4 26 1Q26 13 19 14M20 14Q26 5 33 8Q30 16 20 14M26 19Q29 13 36 16Q33 22 26 19M9 25Q5 19 0 24Q3 29 9 25M16 21Q10 20 13 13Q18 15 16 21"/>
+</svg>
+<strong>twig</strong><h1>代码图谱</h1><span id="counts"></span>
+</header>
+<p id="warning" hidden>结果已截断，部分节点或关系未显示。可缩小检索范围，或提高查询深度和数量上限。</p>
+<main>
+<section aria-label="直接上下游">
+<div class="tools">
+<div class="search">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#536a62" stroke-width="1.7"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>
+<input id="search" type="search" autocomplete="off" placeholder="搜索报告中的节点或路径" aria-label="搜索报告中的节点或路径" aria-controls="results">
+<div id="results" hidden></div>
+</div>
+<div class="legend" id="legend"></div>
+</div>
+<div id="canvas">
+<svg id="graph" tabindex="0" role="group" aria-label="当前节点及直接上下游，可用方向键平移，加减键缩放">
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 1L7 4L0 7Z" fill="#52836d"/></marker></defs>
+<g id="scene"></g>
+</svg>
+<p id="empty" hidden><b>没有匹配的节点</b>请检查仓库范围，或换个名称重新运行查询。</p>
+<div class="zoom">
+<button id="minus" aria-label="缩小">−</button><output id="scale">100%</output><button id="plus" aria-label="放大">＋</button><button id="reset">重置</button>
+</div>
+<p id="hint">拖动画布平移，滚轮缩放</p>
+</div>
+</section>
+<aside aria-label="节点详情">
+<div class="row"><h2>节点详情</h2><button id="back" aria-label="返回上一个节点" title="返回上一个节点">←</button><button id="home" aria-label="回到起始节点" title="回到起始节点">⌂</button></div>
+<div id="detail" aria-live="polite"></div>
+<div id="links"></div>
+</aside>
+</main>
+<footer><span>离线静态分析，仅展示当前节点的直接上下游</span><span id="stats"></span></footer>
+<noscript>请启用 JavaScript 查看交互图谱。</noscript>
+<script id="data" type="application/json">{{data}}</script>
+<script>{{script}}</script>
+</body>
+</html>

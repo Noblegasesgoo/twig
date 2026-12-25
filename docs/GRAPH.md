@@ -1,6 +1,6 @@
 # 本机代码图谱 · Local code graph
 
-[中文](#zh) · [English](#en) · [跨仓示例 / Cross-repository example](#demo) · [stdio MCP](#stdio)
+[中文](#zh) · [English](#en) · [跨仓示例 / Cross-repository example](#demo) · [stdio MCP](#stdio) · v2.6.0 [本地开发中](#dev-zh) / [In local development](#dev-en)
 
 <a id="zh"></a>
 ## 中文 · v2.4.0
@@ -30,9 +30,9 @@ JS、TS 和 Vue 的 HTTP 关联须在脚本语法树中找到对应调用。跳�
 
 仅分析 Java、JS/JSX、TS/TSX 和 Vue（函数调用取自内联脚本）。沿用[本地扫描](SCAN.md)的排除规则，不读取 Git 忽略配置，可能包含未提交、未跟踪和被 Git 忽略的文件。跳过隐藏路径、敏感名称、配置及备份、常见依赖和产物目录（如 `node_modules`、`lib`、`dist`）、符号链接、多硬链接、超过 512 KiB 或非有效 UTF-8 等文件。
 
-建图不执行项目脚本、不写入输入项目、不上传、不持久化索引。报告省略源码正文和绝对目录，但相对路径、符号和路由仍可能泄密。仅连接可信客户端，先核对它会向哪些模型或日志转发参数和结果。分享前逐项审核，在本机渲染图表。
+建图不执行项目脚本、不写入输入项目、不上传。v2.4.0 不持久化索引。报告省略源码正文和绝对目录，但相对路径、符号和路由仍可能泄密。仅连接可信客户端，先核对它会向哪些模型或日志转发参数和结果。分享前逐项审核，在本机渲染图表。
 
-每次查询都重新在内存中建图。缩小返回范围不会减少扫描量。每仓最多 20 万个目录项、32 层目录。默认每仓读取 128 MiB，全图最多 8 万节点、15 万条提取记录和 15 万条边。`--full`（MCP `full: true`）将这些上限提高到每仓 512 MiB、全图 26 万节点、60 万条记录和 60 万条边，耗时和内存可能增加。单文件仍有解析上限。图谱不支持 `team scan` 的分批、增量或续扫。
+v2.4.0 每次查询都重新在内存中建图。缩小返回范围不会减少扫描量。每仓最多 20 万个目录项、32 层目录。默认每仓读取 128 MiB，全图最多 8 万节点、15 万条提取记录和 15 万条边。`--full`（MCP `full: true`）将这些上限提高到每仓 512 MiB、全图 26 万节点、60 万条记录和 60 万条边，耗时和内存可能增加。单文件仍有解析上限。图谱不支持 `team scan` 的分批或续扫。开发版的[增量建图](#dev-zh)有独立索引。
 
 若 `truncated` 为真，先看 `repositories[].limits`、各仓的 `skipped` 和 `stats.indexTruncated`。扫描或索引受限时，缩小输入目录或酌情使用 `--full`。拆分目录可能丢失跨目录关系。仅查询受限时，用 `--focus` 缩小起点，或增加深度与节点上限。
 
@@ -64,9 +64,9 @@ Overloads, multiple implementations, duplicate routes or several candidate modul
 
 The graph covers Java, JS/JSX, TS/TSX and Vue (inline scripts for calls). It follows the [local scanner’s exclusions](SCAN.md) and ignores Git exclusion rules. Uncommitted, untracked and Git-ignored files may be included. It skips hidden paths, sensitive names, configuration and backup patterns, common dependency and output directories such as `node_modules`, `lib` and `dist`, symlinks, multiply linked files, files over 512 KiB and invalid UTF-8.
 
-Graph analysis runs no project scripts, writes nothing to the input projects, uploads nothing and stores no persistent index. Reports omit source bodies and absolute roots. Relative paths, symbols and routes can still be sensitive. Use trusted clients and check which models or logs receive arguments and results. Review each item before sharing and render diagrams locally.
+Graph analysis runs no project scripts, writes nothing to the input projects and uploads nothing. v2.4.0 stores no persistent index. Reports omit source bodies and absolute roots. Relative paths, symbols and routes can still be sensitive. Use trusted clients and check which models or logs receive arguments and results. Review each item before sharing and render diagrams locally.
 
-Every query rebuilds the graph in memory. Lowering the result limit does not narrow the scan. Each repository allows 200,000 directory entries and 32 directory levels. Defaults are 128 MiB read per repository, 80,000 nodes, 150,000 extracted facts and 150,000 edges across the graph. `--full` (MCP `full: true`) raises these to 512 MiB per repository, 260,000 nodes, 600,000 facts and 600,000 edges. Allow more time and memory. Per-file parser limits still apply. Graphs do not support the batch, incremental or resume modes of `team scan`.
+In v2.4.0 every query rebuilds the graph in memory. Lowering the result limit does not narrow the scan. Each repository allows 200,000 directory entries and 32 directory levels. Defaults are 128 MiB read per repository, 80,000 nodes, 150,000 extracted facts and 150,000 edges across the graph. `--full` (MCP `full: true`) raises these to 512 MiB per repository, 260,000 nodes, 600,000 facts and 600,000 edges. Allow more time and memory. Per-file parser limits still apply. Graphs do not support the batch or resume modes of `team scan`. [Incremental graph builds](#dev-en) in the development version use a separate index.
 
 If `truncated` is true, check `repositories[].limits`, each repository’s `skipped` count and `stats.indexTruncated`. For scan or index limits, narrow the input directories or consider `--full`. Splitting directories can lose links. For query limits alone, use `--focus` or increase the hop or node limit.
 
@@ -175,3 +175,78 @@ try {
 }
 JS
 ```
+
+<a id="dev-zh"></a>
+## v2.6.0 本地开发中 · 增量建图与跨仓检索
+
+以下选项需要本地开发版源码，稳定版 v2.4.0 的 CLI 和 macOS 应用都不包含这些选项。用 Node.js 22 在开发版源码根目录执行 `npm ci && npm run build`，然后运行[增量示例](#dev-demo)。
+
+### 选查询起点
+
+- `--repo api` 选择已传入的仓库别名。`--kind` 选一种节点类型，取值为 `file`、`symbol` 或 `endpoint`。`--cross-repo` 只选有边直接连到其他仓库的节点，只有一个仓库时命中数为零。
+- 三个条件可任意组合，也可加 `--query`，起点须满足全部条件。用 `--focus` 精确定位时请去掉这些筛选条件和 `--query`。筛选只限制起点，仍会扫描所有输入仓库，并按方向、深度和节点上限沿途保留其他类型的节点、其他仓库和仓内关系。
+- `--html > map.html` 将当前查询结果保存为独立的交互式报告，可在浏览器离线打开。报告受查询上限约束。点选节点查看它的直接上下游，也可搜索已导出的节点。只选一种输出格式（`--html`、`--json` 或 `--mermaid`），请将报告保存在输入仓库外的私有目录。
+
+### 选择是否保留索引
+
+默认仅在内存中建图。以下两种模式互斥。每次仍会读取范围内的文件、核对内容，复用未变文件的解析结果，解析新增、变更或未命中的文件，然后重新计算全图关系。删除的文件不再参与建图。
+
+| CLI 选项 | 如何处理本机索引 |
+| --- | --- |
+| `--incremental` | 建立或更新这一组仓库的持久化索引，可与 `--full` 同用。 |
+| `--indexed` | 只读复用已有索引。索引缺失或损坏时在内存中解析，不回写。 |
+
+两种模式的 JSON 都有 `index`。`mode` 为 `incremental` 或 `read-only`，`parsed`、`reused` 分别统计本次新解析和复用的文件数，增量模式下，`stored` 为真表示索引已保存或无需更新。只读模式下始终为假。请将 `$TWIG_HOME/team-graph`（默认 `~/.twig/team-graph`）放在输入仓库外。索引和报告中的相对路径、符号和路由可能敏感，勿直接共享。使用相同的仓库别名和目录单独运行 `--clear-index` 清除该组索引，可加 `--json` 查看 `cleared`。已导出的报告需另行删除。
+
+[本机 stdio MCP](#stdio) 的 `code_graph` 可用 `repo`、`kind`、`cross_repo` 筛选起点。要只读复用 CLI 创建的索引，让客户端使用相同的 `TWIG_HOME`，并在参数中加 `indexed: true`。例如，保留上方 SDK 示例的 `repos`，将其余参数替换为 `repo: "api", kind: "endpoint", cross_repo: true, indexed: true`。该工具不能写入或清除索引，也不导出 HTML。远程团队 `/mcp` 不提供该工具。
+
+<a id="dev-en"></a>
+## v2.6.0 in local development · Incremental builds and cross-repository search
+
+These options require the local development checkout. They are unavailable in the stable v2.4.0 CLI and macOS app. Run `npm ci && npm run build` with Node.js 22 from the development checkout, then try the [incremental example](#dev-demo).
+
+### Choose starting points
+
+- `--repo api` selects a supplied repository alias. `--kind` takes one node type, either `file`, `symbol` or `endpoint`. `--cross-repo` selects only nodes with a direct edge to or from another repository. A single repository gives zero matches.
+- Combine any of these filters with or without `--query`. Starting points must meet all the conditions. For an exact `--focus` lookup, omit the filters and `--query`. The graph still scans all inputs and traces paths through other node types, other repositories and internal links, subject to the direction, depth and node limit.
+- `--html > map.html` saves the query result as a self-contained interactive report. Open it offline in a browser. Query limits still apply. Select a node to see its immediate callers and dependencies, or search the exported nodes. Choose one output format (`--html`, `--json` or `--mermaid`) and save the report in a private directory outside the input projects.
+
+### Choose how to use the index
+
+By default the graph stays in memory. The following modes are mutually exclusive. Each run reads and checks the files in scope, reuses matching results, parses new or changed files and cache misses, then rebuilds links across the graph. Deleted files drop out.
+
+| CLI option | Local index behavior |
+| --- | --- |
+| `--incremental` | Create or update a persistent index for this set of repositories. Works with `--full`. |
+| `--indexed` | Read the existing index. If it is missing or damaged, parse in memory without writing back. |
+
+Both modes add `index` to the JSON report. `mode` is `incremental` or `read-only`. `parsed` and `reused` count files parsed and reused in this run. In incremental mode, `stored` is true if the index was saved or already current. In read-only mode it is always false. Keep `$TWIG_HOME/team-graph` (default `~/.twig/team-graph`) outside the input projects. Indexes and reports can reveal relative paths, symbols and routes. Keep both private. Use the same aliases and directories with `--clear-index` alone to remove that set’s index. Add `--json` to check `cleared`. Delete exported reports separately.
+
+The [local stdio MCP](#stdio) tool `code_graph` accepts `repo`, `kind` and `cross_repo` as starting-point filters. To read the CLI’s index, launch the tool with the same `TWIG_HOME` and pass `indexed: true`. For example, keep `repos` in the SDK example above and replace the remaining arguments with `repo: "api", kind: "endpoint", cross_repo: true, indexed: true`. The tool cannot write or clear indexes or export HTML. The remote team `/mcp` endpoint does not expose this tool.
+
+<a id="dev-demo"></a>
+## 增量示例 · Incremental example
+
+在开发版源码根目录，先运行[跨仓示例](#demo)中创建四个临时文件的第一个 Bash 代码块。在同一终端运行以下命令。它们只修改临时示例，索引和报告也保存在临时目录中。
+
+From the development checkout, run the first Bash block in the [cross-repository example](#demo) to create the four temporary files. Run the following block in the same shell. It edits only the temporary example and keeps the index and report in the temporary directory.
+
+```bash
+(
+  set -e
+  export TWIG_HOME="${demo:?}/home"
+  graph=(node dist/cli.js team graph "web=$demo/web" "api=$demo/api")
+  filters=(--repo api --kind endpoint --cross-repo)
+
+  "${graph[@]}" "${filters[@]}" --incremental --json
+  printf '%s\n' 'export function review() { return quote() }' >> "$demo/web/cart.ts"
+  "${graph[@]}" "${filters[@]}" --incremental --json
+  "${graph[@]}" "${filters[@]}" --indexed --html > "$demo/map.html"
+  printf '%s\n' "$demo/map.html"
+  "${graph[@]}" --clear-index --json
+)
+```
+
+首次解析 4 个文件，第二次只解析 1 个、复用 3 个。起点是 `api` 的 `GET /sales/quote`，上游包含 `web` 的 `quote`、`checkout` 和新增的 `review`，下游可追到 `Standard.amount`。清除索引后，仍可打开输出路径中的 `map.html`。
+
+The first run parses four files. The second parses one and reuses three. Start at `GET /sales/quote` in `api`. Upstream you should see `quote`, `checkout` and the new `review` in `web`. Downstream you can follow the path to `Standard.amount`. After clearing the index, open `map.html` at the printed path.

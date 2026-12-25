@@ -18,7 +18,7 @@ const nodeFrameworks = ["vue", "react", "next", "nuxt", "vite", "typescript", "e
   "electron", "@angular/core", "@nestjs/core", "vitest", "jest", "axios", "svelte"];
 
 export const safeScanText = (value: string) => !sensitive.test(value);
-function roots(inputs: string[]) {
+export function scanRoots(inputs: string[]) {
   if (!inputs.length || inputs.length > 16) throw new Error("请传入 1 至 16 个 alias=目录");
   const aliases = new Set<string>();
   const dirs = new Set<string>();
@@ -108,7 +108,7 @@ export function visitCode(inputs: string[], visit: SourceVisitor, large = false)
 }
 
 function scan(inputs: string[], options: ScanOptions, visit?: SourceVisitor, readLimit = scanLimits.bytes): ScanReport {
-  const repos = roots(inputs);
+  const repos = scanRoots(inputs);
   const modes = [options.full, options.incremental, options.resume].filter(Boolean).length;
   if (modes > 1) throw new Error("--full、--incremental、--resume 只能选择一种扫描模式");
   if (options.maxBatches !== undefined && (!(options.incremental || options.resume) ||

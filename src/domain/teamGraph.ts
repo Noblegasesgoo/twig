@@ -1,3 +1,12 @@
+import type { Endpoint } from "./teamScan.js";
+
+// Per-file facts only. Cross-file links are resolved against the current scan.
+export interface GraphFacts {
+  facts: GraphUnit;
+  routes: Endpoint[];
+  complete: boolean;
+}
+
 // Local static analysis facts. Never retain source bodies or absolute paths.
 export interface GraphSymbol {
   name: string;
@@ -46,6 +55,9 @@ export interface GraphEdge {
   line: number;
 }
 export interface GraphOptions {
+  repo?: string;
+  kind?: GraphNode["kind"];
+  cross_repo?: boolean;
   query?: string;
   focus?: string;
   direction?: "upstream" | "downstream" | "both";

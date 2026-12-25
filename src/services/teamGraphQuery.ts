@@ -56,13 +56,27 @@ function walk(roots: string[], indexes: Map<Direction, Adjacency>, depth: number
 export function queryGraph(nodes: GraphNode[], edges: GraphEdge[], opts: GraphOptions) {
   const { query, focus, direction = "both", depth = 4, limit = 60 } = opts;
   const byId = new Map(nodes.map(node => [node.id, node]));
-  const preview = query === undefined && focus === undefined;
+  const preview = query === undefined && focus === undefined && !opts.repo && !opts.kind && !opts.cross_repo;
+  // Restrict only the starting points. Traversal still sees callers and dependencies
+  // from other repositories, even when a single alias or node kind is requested.
+  const boundary = opts.cross_repo ? new Set<string>() : undefined;
+  if (boundary) {
+    for (const edge of edges) {
+      const from = byId.get(edge.from), to = byId.get(edge.to);
+      if (from && to && from.repo !== to.repo) {
+        boundary.add(from.id);
+        boundary.add(to.id);
+      }
+    }
+  }
   const needle = query?.toLowerCase() ?? "";
   const matches: { id: string; exact: boolean }[] = [];
   if (focus !== undefined) {
     if (byId.has(focus)) matches.push({ id: focus, exact: true });
   } else if (!preview) {
     for (const node of nodes) {
+      if ((opts.repo && node.repo !== opts.repo) || (opts.kind && node.kind !== opts.kind)
+          || (boundary && !boundary.has(node.id))) continue;
       const name = node.name.toLowerCase();
       const source = (node.repo + "/" + node.source).toLowerCase();
       if (name.includes(needle) || source.includes(needle)) {

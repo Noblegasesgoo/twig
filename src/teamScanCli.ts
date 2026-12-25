@@ -3,24 +3,49 @@ import type { ScanOptions } from "./domain/teamScan.js";
 
 export function registerTeamScan(team: Command): void {
   team.command("graph <repos...>")
-    .description("本机只读查找代码调用链、文件依赖与上游影响，传入 alias=目录")
+    .description("本机查找调用链、文件依赖与上游影响，传入 alias=目录")
     .option("--query <text>", "按符号名、接口或相对路径查询")
     .option("--full", "提高大仓扫描上限，消耗更多时间与内存")
+    .option("--incremental", "在本机持久化索引，按文件内容复用解析结果")
+    .option("--indexed", "只读复用本机索引，缺失或过期时在内存中解析")
+    .option("--clear-index", "仅清除这组仓库的本机图谱索引，可加 --json")
+    .option("--repo <alias>", "仅从指定仓库开始查询，保留跨仓路径")
+    .option("--kind <kind>", "仅从 file、symbol 或 endpoint 开始查询")
+    .option("--cross-repo", "仅从直接跨仓关系的两端开始查询")
     .option("--focus <id>", "精确查询上次返回的节点 id")
     .option("--direction <direction>", "upstream 反查影响、downstream 查依赖、both 双向（默认）")
     .option("--depth <n>", "查询深度 1–8，默认 4", Number)
     .option("--limit <n>", "返回节点数 1–200，默认 60", Number)
     .option("--json", "输出节点、关系、匹配路径和统计")
     .option("--mermaid", "输出本地 Mermaid 流程图文本")
-    .action(async (repos: string[], { json, mermaid, ...opts }) => {
+    .option("--html", "输出独立交互图谱 HTML，重定向到本机私有文件")
+    .action(async (repos: string[], { json, mermaid, html, clearIndex, incremental, crossRepo, ...opts }) => {
       if (json && mermaid) throw new Error("--json 与 --mermaid 只能选一种");
+      if (html && (json || mermaid)) throw new Error("--html、--json 和 --mermaid 只能选一种");
+      if (clearIndex) {
+        if (html || mermaid || incremental || crossRepo || Object.keys(opts).length) {
+          throw new Error("--clear-index 仅可搭配仓库列表和 --json");
+        }
+        const { clearGraphCache } = await import("./services/teamGraphCache.js");
+        const cleared = clearGraphCache(repos);
+        return console.log(json ? JSON.stringify({ cleared }) : cleared ? "已清除此组仓库的图谱索引" : "此组仓库没有图谱索引");
+      }
       const { codeGraph } = await import("./services/teamGraph.js");
-      const report = codeGraph({ repos, ...opts });
+      const report = codeGraph({ repos, cross_repo: crossRepo, ...opts }, incremental);
+      if (html) {
+        const { renderGraphHtml } = await import("./services/teamGraphHtml.js");
+        return console.log(renderGraphHtml(report));
+      }
       if (json) return console.log(JSON.stringify(report, null, 2));
       if (mermaid) return console.log(renderGraph(report));
       const { stats, roots, paths, nodes, edges } = report;
       console.log("本机静态分析 · 未上传 · 共享前请核对来源与权限");
       console.log(`索引 ${stats.files} 份文件、${stats.nodes} 个节点、${stats.edges} 条边 · ${stats.unresolved} 个关系未解析 · ${stats.skipped} 份解析跳过`);
+      if (report.index) {
+        const { parsed, reused, stored, mode } = report.index;
+        const status = mode === "read-only" ? "只读" : stored ? "已保存" : "未保存";
+        console.log(`本机索引 · ${status} · 解析 ${parsed} 份 · 复用 ${reused} 份`);
+      }
       for (const r of report.repositories) console.log(`${r.repo} · 读取 ${r.files} 份 · 排除或跳过 ${r.skipped} 项${r.truncated ? " · 扫描截断" : ""}`);
       if (stats.indexTruncated) console.log("索引截断，建议缩小仓库范围");
       if (report.truncated) console.log("结果已截断，检查扫描范围、查询深度与节点上限");

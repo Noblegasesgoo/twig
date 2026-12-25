@@ -40,7 +40,8 @@ function unwrap(expr: ts.Expression): ts.Expression {
   return expr;
 }
 
-function script(unit: GraphUnit, text: string, ext: string, offset: number) {
+type Mask = (start: number, end: number) => void;
+function script(unit: GraphUnit, text: string, ext: string, offset: number, mask?: Mask) {
   const file = ts.createSourceFile("unit." + ext, text, ts.ScriptTarget.Latest, true);
   const declaration = bind(file);
   if (!declaration) { unit.skipped = true; return; }
@@ -220,6 +221,14 @@ function script(unit: GraphUnit, text: string, ext: string, offset: number) {
     const expr = node.expression;
     if ((ts.isIdentifier(expr) && expr.text === "fetch") ||
         (ts.isPropertyAccessExpression(expr) && /^(fetch|get|post|put|patch|delete)$/i.test(expr.name.text))) {
+      // Let the line-based route reader see the runtime call. Only remove
+      // syntax identified by the compiler, never comparisons or option values.
+      if (node.typeArguments && text[node.arguments.pos - 1] === "(") {
+        mask?.(expr.end, node.arguments.pos - 1);
+      }
+      if (node.arguments.length === 1 && node.arguments.hasTrailingComma) {
+        mask?.(node.arguments[0].end, node.arguments.end);
+      }
       const sites = unit.httpSites ??= new Map();
       const at = start(expr);
       const last = node.arguments.at(-1);
@@ -241,7 +250,7 @@ function script(unit: GraphUnit, text: string, ext: string, offset: number) {
 
 // Keep script and setup scopes separate. Skip examples in templates, comments
 // and styles, and never load a script's src attribute.
-function vue(unit: GraphUnit, body: string) {
+function vue(unit: GraphUnit, body: string, mask?: Mask) {
   const tags = /<!--|<(\/?)(template|script|style)(?=[\s/>])/gi;
   // A quoted generic constraint can contain ">". Consume entire attributes
   // so neither that character nor a data-src attribute changes script scope.
@@ -282,16 +291,29 @@ function vue(unit: GraphUnit, body: string) {
     if (!/^(?:js|ts)x?$/.test(lang)) continue;
     if (++count > 2) { unit.skipped = true; return; }
     const offset = body.slice(0, end + 1).split(/\r\n?|[\n\u2028\u2029]/).length - 1;
-    script(unit, body.slice(end + 1, stop.index), lang, offset);
+    const begin = end + 1;
+    script(unit, body.slice(begin, stop.index), lang, offset,
+      mask && ((a, b) => mask(begin + a, begin + b)));
   }
 }
 
-export function webFacts(source: string, body: string): GraphUnit {
+export function webGraphInput(source: string, body: string) {
+  // Keep the route reader and TypeScript on the same physical line numbers.
+  const text = body.replace(/\r\n?|[\u2028\u2029]/g, "\n");
+  let masked: string[] | undefined;
+  const facts = webFacts(source, text, (a, b) => {
+    masked ??= text.split("");
+    for (let i = a; i < b; i++) if (text[i] !== "\n") masked[i] = " ";
+  });
+  return { facts, routeText: masked?.join("") ?? text };
+}
+
+export function webFacts(source: string, body: string, mask?: Mask): GraphUnit {
   const unit: GraphUnit = { symbols: [], calls: [], imports: [] };
   try {
     const ext = source.split(".").at(-1)!.toLowerCase();
-    if (ext === "vue") vue(unit, body);
-    else script(unit, body, ext, 0);
+    if (ext === "vue") vue(unit, body, mask);
+    else script(unit, body, ext, 0, mask);
   } catch (error) {
     // Compiler recursion limits and hostile nesting must not abort a scan.
     if (error instanceof RangeError) unit.truncated = true;

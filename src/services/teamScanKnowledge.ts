@@ -1,17 +1,11 @@
 import { posix } from "node:path";
 import { hash } from "node:crypto";
-import type { ScanItem, ScanKind } from "../domain/teamScan.js";
+import type { Endpoint, ScanItem, ScanKind } from "../domain/teamScan.js";
 import { tableFacts } from "./teamScanTables.js";
 import type { IndexBudget } from "./teamScanBudget.js";
 
 interface Location { repo: string; source: string }
-export interface Endpoint extends Location {
-  server: boolean;
-  method: string;
-  path: string;
-  symbol?: string;
-  downstream?: string;
-}
+export type { Endpoint } from "../domain/teamScan.js";
 
 // Only the join key is needed outside this file. Never cache raw import strings.
 export interface FileLinks {
