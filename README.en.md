@@ -39,6 +39,8 @@ The [cross-repository example](docs/GRAPH.md#demo) traces `Standard.amount` back
 
 **The graph runs locally.** The remote team `/mcp` endpoint does not expose this tool. Scans can include Git-ignored files. Review paths, symbols and routes before sharing. Static analysis can miss dynamic calls or infer the wrong gateway prefix. Check the [evidence and limits](docs/GRAPH.md#en) and verify the impact with tests.
 
+**v2.6.0 is in local development and unreleased.** [Try incremental builds and an offline graph](docs/GRAPH.md#dev-en). Filter starting points by repository, node type and direct links across repositories, then follow the call chain into other projects. Only the CLI’s `--incremental` option saves a local index.
+
 <a name="team-v2"></a>
 ## Four people, two repositories and independent agents
 
@@ -402,9 +404,13 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 <a name="roadmap"></a>
 ## 🗺️ Roadmap
 
-| Planned release | Focus |
-| --- | --- |
-| v2.5.0 | GitHub, Codeup and CI integrations |
+| Version | Status | Focus |
+| --- | --- | --- |
+| v2.6.0 | In local development | [Code graph](docs/GRAPH.md#dev-en) · Incremental graph builds, a persistent index, cross-repository search and offline visualization |
+| v2.7.0 | Planned | Smart context · Assemble memories, specs and relevant code for each task within a token budget |
+| v2.8.0 | Planned | Automated agent collaboration · Break down tasks, schedule by dependency, suggest ways to collaborate and automate handoffs |
+| v2.9.0 | Planned | Team governance · Fine-grained permissions, auditing, backup and recovery, and collaboration metrics |
+| v3.0.0 | Planned | AI development platform for teams · Unify administration, cover the full development workflow, standardize deployment and improve reliability |
 
 ### Released in v2.4.0 · Local code graph
 

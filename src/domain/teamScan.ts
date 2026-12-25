@@ -1,3 +1,13 @@
+export interface Endpoint {
+  repo: string;
+  source: string;
+  server: boolean;
+  method: string;
+  path: string;
+  symbol?: string;
+  downstream?: string;
+}
+
 export type ScanKind = "stack" | "rule" | "archive" | "api" | "table" | "impact";
 
 export interface ScanItem {
