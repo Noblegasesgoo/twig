@@ -254,6 +254,11 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
       expect(peer.editCheck(alice, edit)).toMatchObject({ canEdit: true, leaseValid: true, uncovered: [] });
       const request = { ...task, action: "request", expectedRevision: 2, reason: "私有申请理由" } as const;
       const pending = peer.handoffRequest(bob, request);
+      const brief = peer.brief(bob, { project, task: task.key, query: "验收", budget: 1024 });
+      expect(brief.items[0]).toMatchObject({ key: task.key, revision: 2, kind: "task" });
+      expect(brief.used).toBe(Buffer.byteLength(JSON.stringify(brief)));
+      expect(JSON.stringify(brief)).not.toContain(lease);
+      expect(JSON.stringify(brief)).not.toContain("私有申请理由");
       expect(pending).toMatchObject({ owner, requester, status: "pending", taskRevision: 2 });
       expect(service.handoffRequest(bob, request)).toEqual(pending);
       expect(peer.handoffRequests(alice, { project, key: task.key + " " }).items).toEqual([]);
@@ -411,6 +416,10 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
       service.taskWrite(writer, { project, key: feature, action: "create", title: "验收", expectedRevision: 0 });
       service.memoryWrite(writer, { project, scope: "feature", feature, key: "接口", content: "正文", source: "验收", expectedRevision: 0 });
       service.publish(writer, { project, kind: "progress", key: feature, content: "进度", expectedRevision: 0 });
+      const brief = peer.brief(reader, { project, task: feature, query: "正文" });
+      expect(brief.incompleteRules).toBe(false);
+      expect(brief.items.filter(row => row.kind === "featureMemory")).toMatchObject([{ key: "接口", text: "正文" }]);
+      expect(brief.items.map(row => row.text)).toEqual(expect.arrayContaining(["规范", "进度"]));
       const feed = peer.changes(reader, { project });
       expect(feed.items.map(row => row.type)).toEqual(["record", "task", "memory", "record"]);
       const first = peer.subscriptionEvents(reader, query);

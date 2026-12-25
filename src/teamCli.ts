@@ -1,5 +1,6 @@
 import { registerTeamMessages } from "./teamMessagesCli.js";
 import { registerTeamWork } from "./teamWorkCli.js";
+import { registerBrief } from "./briefCli.js";
 import { registerTeamScan } from "./teamScanCli.js";
 import { registerTeamWatch } from "./teamWatchCli.js";
 import { registerTeamGit } from "./teamGitCli.js";
@@ -14,6 +15,7 @@ export function registerTeamCommands(program: Command): void {
     .description("管理独立的团队数据库与远程 MCP 服务")
     .option("--data-dir <dir>", "团队数据目录（TWIG_TEAM_HOME，默认 ~/.twig-team）");
 
+  registerBrief(program, team);
   registerTeamScan(team);
   registerTeamGit(team);
   registerTeamWatch(team);

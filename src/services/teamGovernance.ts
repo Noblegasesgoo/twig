@@ -85,7 +85,7 @@ export abstract class TeamGovernance extends TeamLibrary {
       corroborations: data.supporters.length });
   }
 
-  private published(input: z.infer<typeof search>, now: string): TeamExperiencePage {
+  protected published(input: z.infer<typeof search>, now: string): TeamExperiencePage {
     const { project, limit = 10, offset = 0, task, query } = input;
     const stamp = this.stamp(project);
     const items: TeamExperience[] = [];

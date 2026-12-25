@@ -176,3 +176,17 @@ it("规范发布使先前的验收和已打开的验收页面同时过期，重�
   expect(archives().filter(r => r.kind === "gate").map(r => JSON.parse(r.content).specStamp)).toContain(specStamp);
   expect(service.taskWrite(a, complete).state).toBe("done");
 });
+
+it("只组合任务范围内的仓库覆盖规则，策略及其修订号不被关键词挤掉", () => {
+  manage({ ...policy, repositories: ["app", "other"], overrides: [...policy.overrides, {repo: "other", standard: "其他规则"}] });
+  const key = "checkout";
+  service.taskWrite(a, { project, key, action: "create", expectedRevision: 0, title: "结账" });
+  service.taskWrite(a, { project, key, action: "claim", expectedRevision: 1, session: "s", scope: ["app/src"] });
+  const value = service.brief(reader, { project, task: key, query: "其他规则" });
+  expect(value.incompleteRules).toBe(false);
+  expect(value.items.filter(i => i.kind === "policy")).toMatchObject([
+    { required: true, revision: 1, text: expect.stringContaining(policy.standard) },
+    { required: true, revision: 1, text: "运行组件测试" },
+  ]);
+  expect(JSON.stringify(value)).not.toContain("其他规则");
+});

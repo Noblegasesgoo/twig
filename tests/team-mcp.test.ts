@@ -64,6 +64,40 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("团队 MCP 双客户端", () => {
+  it("团队简报只含当前项目和指定任务的有效公开资料，关键词可找回较早项目记忆", async () => {
+    const reader = await connect(bob);
+    const project = "demo", task = "退款", args = { project, task };
+    service.taskWrite(alice, { project, key: task, action: "create", title: "退款试算", expectedRevision: 0 });
+    expect(service.brief(bob, args).incompleteRules).toBe(true);
+    const save = { project, key: task, expectedRevision: 0 };
+    service.publish(alice, { ...save, kind: "spec", content: "全程留痕" });
+    service.publish(alice, { ...save, kind: "handoff", content: "核对金额" });
+    service.publish(alice, { ...save, kind: "progress", key: "other", content: "不可见进度" });
+    const memory = { project, source: "guide", expectedRevision: 0, key: "money", content: "不可见" };
+    service.memoryWrite(alice, { ...memory, scope: "personal" });
+    service.memoryWrite(alice, { ...memory, scope: "feature", feature: "other" });
+    service.memoryWrite(alice, { ...memory, scope: "feature", feature: task, expiresAt: "2000-01-01T00:00:00Z" });
+    service.memoryWrite(alice, { ...memory, scope: "project" });
+    service.memoryWrite(alice, { project, key: memory.key, scope: "project", expectedRevision: 1, invalidate: true, reason: "作废" });
+    service.memoryWrite(alice, { ...memory, scope: "feature", feature: task, key: "round", content: "保留小数" });
+    service.memoryWrite(alice, { ...memory, scope: "project", key: "old", content: "拆单校验" });
+    for (let i=0; i<21; i++) service.memoryWrite(alice, { ...memory, scope: "project", key: "n"+i, content: "一般提示" });
+    const before = service.start(bob, { project });
+    const brief = await call(reader, "team_brief", { ...args, query: "拆单", budget: 2048 });
+    expect(brief).toMatchObject({ truncated: true, incompleteRules: false });
+    expect(brief.used).toBe(Buffer.byteLength(JSON.stringify(brief)));
+    expect(brief.items.map((i: any) => i.text)).toEqual(expect.arrayContaining(["全程留痕", "核对金额", "保留小数", "拆单校验"]));
+    expect(JSON.stringify(brief)).not.toContain("不可见");
+    expect(service.start(bob, { project }).changeCursor).toBe(before.changeCursor);
+    for (const invalid of [{ query: "A\u0085B" }, { query: "\u2028B" }, { query: "A\u2029" },
+      { repos: ["web=."] }, { task: "unknown" }, { budget: 1023 }, { budget: 32769 }, { query: " " }]) {
+      expect(await call(reader, "team_brief", { ...args, ...invalid }, true)).toMatchObject({ code: "invalid" });
+    }
+    expect(await call(reader, "team_brief", { ...args, project: "private" }, true)).toMatchObject({ code: "forbidden" });
+    service.ungrant(project, "bob");
+    expect(await call(reader, "team_brief", args, true)).toMatchObject({ code: "forbidden" });
+  });
+
   it("围绕同一任务从编辑检查、自动领取、私下申请到批准后重新领取", async () => {
     const owner = await connect(alice), peer = await connect(bob);
     const task = { project: "demo", key: "refund" };
@@ -199,7 +233,7 @@ describe("团队 MCP 双客户端", () => {
       team_inbox_status: true, team_message_send: false, team_messages: true, team_message_ack: false,
       team_subscriptions: true, team_subscription_write: false, team_subscription_events: true,
       team_edit_check: true, team_auto_claim: false, team_handoff_requests: true, team_handoff_request: false,
-      team_task_write: false, team_task_list: true, team_task_events: true, team_start: true, team_changes: true,
+      team_task_write: false, team_task_list: true, team_task_events: true, team_brief: true, team_start: true, team_changes: true,
     });
     await expect(reader.callTool({ name: "get_spec", arguments: { root: dir } })).rejects.toThrow();
     expect(await call(reader, "team_projects")).toEqual([{ project: "demo", name: "示例", role: "reader" }]);
