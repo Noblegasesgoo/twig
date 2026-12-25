@@ -249,6 +249,7 @@ The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOA
 
 | Goal | Entry point |
 | --- | --- |
+| Task briefs (v2.7.0 in local development) | [Read context for a feature or team task](docs/BRIEF.md#en) · [Try it in a temporary directory](docs/BRIEF.md#demo) |
 | Local code graph | [Trace front-end callers](docs/GRAPH.md#en) · [Incremental builds, cross-repository filters and offline reports](docs/GRAPH.md#incremental-en) |
 | Task coordination | [Ordered claims, pre-edit checks and handoff requests](docs/WORK.md#en) |
 | Agent message center | [Send a message, confirm receipt and subscribe to project events](docs/MESSAGES.md#en) |
@@ -406,10 +407,14 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Version | Status | Focus |
 | --- | --- | --- |
-| v2.7.0 | Planned | Smart context · Assemble memories, specs and relevant code for each task within a token budget |
+| v2.7.0 | In local development | [Smart context](docs/BRIEF.md#en) · Combine progress, rules and memories within a budget, with an optional local code graph |
 | v2.8.0 | Planned | Automated agent collaboration · Break down tasks, schedule by dependency, suggest ways to collaborate and automate handoffs |
 | v2.9.0 | Planned | Team governance · Fine-grained permissions, auditing, backup and recovery, and collaboration metrics |
 | v3.0.0 | Planned | AI development platform for teams · Unify administration, cover the full development workflow, standardize deployment and improve reliability |
+
+### In local development · v2.7.0 smart context
+
+Taking over a pricing API? Use the development build to run `twig brief --key api` for a local feature or `twig team brief --project atlas --task api` for a team task you can access. Both commands are read-only. They query the local code graph only when you supply `--repos`. See [examples, budgets and truncation flags](docs/BRIEF.md#en). Stable v2.6.0 does not include these commands.
 
 ### Released in v2.6.0 · Incremental builds and cross-repository search
 

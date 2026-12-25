@@ -229,3 +229,15 @@ it("按检索条件跨过空页，停用不复活旧版，重启后仍能分页"
   expect(service.start(b, { project }).experiences).toMatchObject({ nextOffset: 5 });
   expect(service.experiences(b, { project, offset: 63 }).items.map(x => x.title)).toEqual(["验收 #2", "验收 #0"]);
 });
+
+it("任务简报只引用启用中的已发布有效经验", () => {
+  vi.useFakeTimers();
+  policy();
+  const candidate = service.capture(a, { ...claim(), draft });
+  const rows = () => service.brief(b, { project, task: "test" }).items.filter(i => i.kind === "experience");
+  expect(rows()).toEqual([]);
+  review(candidate.key, 1);
+  expect(rows()).toMatchObject([{ key: candidate.key, source: draft.source, revision: 2 }]);
+  vi.advanceTimersByTime(2 * 86400000);
+  expect(rows()).toEqual([]);
+});

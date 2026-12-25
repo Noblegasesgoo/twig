@@ -1,3 +1,5 @@
+import type { BriefItem } from "../domain/brief.js";
+import { briefTerm, packBrief } from "./brief.js";
 import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
@@ -36,6 +38,8 @@ const expiry = z.iso.datetime({ offset: true }).max(40).refine(value =>
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().length === 24);
 
 export const teamInputs = {
+  brief: z.strictObject({ project: id, task: key, budget: z.int().min(1024).max(32768).optional(),
+    query: briefTerm.optional() }),
   start: z.strictObject({ project: id, feature: feature.describe("可选，按 key 限定进度、交接、任务和对应的功能记忆") }),
   context: z.strictObject({ project: id, kind: kind.optional(), key: key.optional(), ...page }),
   history: z.strictObject({ project: id, kind, key, ...page }),
@@ -136,6 +140,82 @@ export class TeamService extends TeamHandoffRequests {
 
   projects(token: string) {
     return safe(() => this.repos.read(() => this.repos.projects(this.member(token))));
+  }
+
+  brief(token: string, input: unknown) {
+    return safe(() => this.repos.read(() => {
+      const member = this.member(token);
+      const { project, task: key, budget, query } = parse(teamInputs.brief, input);
+      const { task, role, policy, now, check } = this.inspectTask(member, { project, key });
+      if (query) checkPrivateText(token, query);
+      const items: BriefItem[] = [];
+      let truncated = check.hasMoreConflicts, incompleteRules = false;
+      const limit = 20;
+      const page = <T>(rows: T[], rules = false) => {
+        if (rows.length > limit) {
+          truncated = true;
+          if (rules) incompleteRules = true;
+        }
+        return rows.slice(0, limit);
+      };
+      const { state, title, owner, dependsOn, blockedBy, scope, to } = task;
+      const { scopeAllowed, review, conflicts } = check;
+      items.push({ kind: "task", key, source: "team_task_check", revision: task.revision,
+        text: [state + " " + title, owner && "负责人 " + owner, to && "交给 " + to,
+          blockedBy.length && "阻塞 " + blockedBy.join(", "), scopeAllowed === false && "范围不合规",
+          review && "审核 " + review, conflicts.length && "存在范围冲突，请复查 team_task_check",
+          dependsOn.length && "依赖 " + dependsOn.join(", "), scope?.length && "范围 " + scope.join(", ")]
+          .filter(Boolean).join("\n") });
+      if (task.progress) items.push({ kind: "progress", key, source: "team_task_list",
+        revision: task.progressRevision ?? task.revision, text: task.progress });
+
+      if (policy.revision) {
+        const aliases = new Set(scope?.map(path => path.split("/")[0]));
+        const { requireScope, requireReview, repositories, standard, revision } = policy;
+        items.push({ kind: "policy", key: "settings", source: "team_knowledge", revision, required: true,
+          text: JSON.stringify({ requireScope, requireReview, repositories }) + "\n" + standard });
+        for (const rule of policy.overrides) {
+          if (!aliases.size || aliases.has(rule.repo)) items.push({ kind: "policy", key: rule.repo,
+            source: "team_knowledge", revision, required: true, text: rule.standard });
+        }
+      }
+      const records = (kind: TeamRecord["kind"], id?: string) => {
+        const rows = this.repos.records({ project, kind, key: id }, true, 0, limit + 1);
+        for (const row of page(rows, kind === "spec")) items.push({ kind, key: row.key,
+          source: "team_context", revision: row.revision, text: row.content, required: kind === "spec" });
+        return rows.length;
+      };
+      if (!records("spec") && !policy.revision) incompleteRules = true;
+      records("progress", key);
+      records("handoff", key);
+      records("decision", key);
+      records("decision");
+
+      // Keep the normal candidates even for a query. A targeted second page can recover older hits.
+      for (const term of [query?.trim() || key, undefined]) {
+        for (const level of ["feature", "project"] as const) {
+          const rows = this.repos.memories({ project, scope: level, feature: level === "feature" ? key : undefined,
+            query: term }, member, now, 0, limit + 1);
+          for (const row of page(rows)) items.push({ kind: level === "feature" ? "featureMemory" : "memory",
+            key: row.key, source: row.source, revision: row.revision, text: row.content });
+        }
+        const knowledge = this.knowledgePage({ project, query: term, limit });
+        if (knowledge.nextOffset !== null) truncated = true;
+        for (const row of knowledge.items) items.push({ kind: "knowledge", key: row.key, revision: row.revision,
+          source: row.repo + "/" + row.source, text: row.title + "\n" + row.summary });
+      }
+      const { experiences } = this.experienceContext(project, role, now);
+      if (experiences) {
+        const relevant = experiences.nextOffset === null ? [] :
+          this.published({ project, ...(query ? { query: query.trim() } : { task: key }), limit: 5 }, now).items;
+        if (experiences.nextOffset !== null) truncated = true;
+        for (const row of [...relevant, ...experiences.items]) items.push({ kind: "experience", key: row.key, revision: row.revision,
+          source: row.source, text: row.title + "\n" + row.content });
+      }
+      const brief = packBrief({ project, task: key, items, query, budget, incompleteRules, truncated });
+      if (JSON.stringify(brief).includes(token)) throw new TeamError("invalid");
+      return brief;
+    }));
   }
 
   start(token: string, input: TeamStartInput): TeamStart {

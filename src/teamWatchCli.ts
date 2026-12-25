@@ -19,6 +19,10 @@ export async function writeTeamJson(data: unknown, signal?: AbortSignal) {
     for (const secret of secrets) value = value.replaceAll(secret, "[redacted]");
     return value;
   });
+  await writeJsonLine(text, signal);
+}
+
+export async function writeJsonLine(text: string, signal?: AbortSignal) {
   await new Promise<void>((resolve, reject) => {
     // 管道断开时 Node 先通知写回调，再发出 error 事件。两者都要处理。
     const output = process.stdout;
