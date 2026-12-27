@@ -1,8 +1,8 @@
-# Team storage, business data and platform secrets · v2.8.0
+# Team storage, business data and platform secrets · v2.9.0
 
-[中文](DATA-SOURCES.md) · [README](../README.en.md) · [Stable v2.8.0 deployment](TEAM.en.md#deploy)
+[中文](DATA-SOURCES.md) · [README](../README.en.md) · [Stable v2.9.0 deployment](TEAM.en.md#deploy)
 
-> **Existing team database?** [Stop the service and take a backup](#recovery) first. No migration is needed from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0 or v2.7.0. Team SQLite schemas 1–6 upgrade to 7 on first open. For MySQL or PostgreSQL schema 1, follow the [upgrade steps](#upgrade) to reach schema 2. Skip initialization.
+> **Existing team database?** [Stop the service and take a backup](#recovery) first. No migration is needed from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0, v2.7.0 or v2.8.0. Team SQLite schemas 1–6 upgrade to 7 on first open. For MySQL or PostgreSQL schema 1, follow the [upgrade steps](#upgrade) to reach schema 2. Skip initialization.
 
 Choose the features you need. Each works independently. Both business connections and platform secrets require a master key. Personal workflows still use `~/.twig/twig.db`.
 
@@ -15,7 +15,7 @@ Choose the features you need. Each works independently. Both business connection
 <a id="build"></a>
 ## 1. Prepare the source and environment
 
-Check out stable v2.8.0 using the [deployment guide](TEAM.en.md#deploy). Run the commands below from the repository root. For a new instance, use an empty data directory, a new Compose project and a free port 8578. Run one instance. Before upgrading, [stop and back up](#recovery). Keep the original paths, project name and settings when upgrading.
+Check out stable v2.9.0 using the [deployment guide](TEAM.en.md#deploy). Run the commands below from the repository root. For a new instance, use an empty data directory, a new Compose project and a free port 8578. Run one instance. Before upgrading, [stop and back up](#recovery). Keep the original paths, project name and settings when upgrading.
 
 For a source build, use Node.js 22 and npm. The install step skips scripts and requires a matching prebuilt `better-sqlite3` binding on glibc-based Linux. Container users can skip the local build.
 
@@ -39,7 +39,7 @@ export TWIG_TEAM_PUBLIC_URL=https://twig-atlas.example.com
 <a id="storage"></a>
 ## 2. Select team storage
 
-**SQLite.** Leave both `TWIG_TEAM_DATABASE_URL` and `TWIG_TEAM_DATABASE_URL_FILE` unset and skip the rest of this section. [Stop the service and back up the entire volume or directory](TEAM.en.md#upgrade) before running the new server or admin commands. On first open, v2.8.0 migrates team schemas 1–6 to 7.
+**SQLite.** Leave both `TWIG_TEAM_DATABASE_URL` and `TWIG_TEAM_DATABASE_URL_FILE` unset and skip the rest of this section. [Stop the service and back up the entire volume or directory](TEAM.en.md#upgrade) before running the new server or admin commands. On first open, v2.9.0 migrates team schemas 1–6 to 7.
 
 **External SQL.** Initialize a new, dedicated empty database only once. For existing team databases, follow the [upgrade steps](#upgrade). Changing configuration does not migrate SQLite records or grants. Never repurpose a business, system or unrelated application database.
 
@@ -176,7 +176,7 @@ GRANT SELECT (id, name) ON sales.products TO 'twig_reader'@'192.0.2.10';
 
 1. Choose 接入业务库. Select project `atlas`, the connection details above and TLS 完整验证. Enter the read-only password. A new connection starts with zero column grants.
 2. Choose 测试连接与授权, select `id` and `name` on `products` and save. The catalog lists supported base table scalar columns available to the account. It excludes views, generated columns, `team_` tables and common sensitive column names. Review actual content manually because name checks cannot classify values.
-3. Each connection supports up to 20 tables and 20 columns per table. Every project `reader` and `editor` can preview them. twig provides no per-row grants. Use 清空授权 to keep the connection and stop sharing, or 撤销 to remove the stored credential. Refresh and review after a revision conflict.
+3. Each connection supports up to 20 tables and 20 columns per table. Members also need [`sources` access](TEAM-PERMISSIONS.md#english) to list or preview sources. twig provides no per-row grants. Use 清空授权 to keep the connection and stop sharing, or 撤销 to remove the stored credential. Refresh and review after a revision conflict.
 4. Check audit history for successful creation, rotation, revocation, catalog reads, grants and previews. A `source.read` event records the actor, project, source ID and revision. It omits passwords, URLs and result rows.
 
 <a id="agent"></a>
@@ -194,14 +194,14 @@ The list exposes only granted source IDs, names and table/column lists. Preview 
 <a id="recovery"></a>
 ## 7. Backups, upgrades and recovery
 
-Stop the server and all admin writes. For SQLite, follow the [team backup procedure](TEAM.en.md#upgrade). For external SQL, back up the database, the entire team directory or `team-data` volume and deployment settings during the same pause. JSON records still live in the directory. Recovery needs both copies. Encrypt backups and protect the master key and database credentials separately. Personal `twig backup` excludes team data.
+Stop the server and all admin writes. For SQLite, follow the [team backup procedure](TEAM.en.md#upgrade). For external SQL, back up the database, the entire team directory or `team-data` volume and deployment settings during the same pause. JSON records still live in the directory. Recovery needs both copies. Encrypt backups and protect the master key and database credentials separately. Personal `twig backup` excludes team data. For external databases, follow the [native dump, archive and restore example](TEAM-BACKUP.md#external).
 
 <a id="upgrade"></a>
 ### Upgrade an existing MySQL or PostgreSQL team database
 
-Follow these steps for schema 1. If `team_meta.schema_version` is already 2, as in v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0 or v2.7.0, keep the backup and deployment settings and skip the migration command.
+Follow these steps for schema 1. If `team_meta.schema_version` is already 2, as in v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0, v2.7.0 or v2.8.0, keep the backup and deployment settings and skip the migration command.
 
-1. Keep the service and admin processes stopped. Verify the backup is restorable. Use the v2.8.0 checkout with the original team directory, connection file, keys and runtime account. Confirm the target is the original dedicated team database. Skip `db init`.
+1. Keep the service and admin processes stopped. Verify the backup is restorable. Use the v2.9.0 checkout with the original team directory, connection file, keys and runtime account. Confirm the target is the original dedicated team database. Skip `db init`.
 2. For Node, build as in section 1 and run `node dist/cli.js team db upgrade`. For Compose, keep the original project name and overlays. Define `twig_team_compose` and rebuild as in section 4, then run `twig_team_compose run --rm --no-deps twig-team node dist/cli.js team db upgrade`.
 3. The command updates `team_meta.schema_version` from 1 to 2. It can run again at version 2. On failure, keep the server stopped and check the connection and backup. On success, start one new instance as in section 4 and verify the backend, projects, grants, tasks and change cursors. Keep older instances disconnected.
 
