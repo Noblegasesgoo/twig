@@ -241,3 +241,16 @@ it("任务简报只引用启用中的已发布有效经验", () => {
   vi.advanceTimersByTime(2 * 86400000);
   expect(rows()).toEqual([]);
 });
+
+it("收回记忆写权限后不可审核发布旧草稿，任务持有人仍可说明跳过并完成", () => {
+  policy();
+  const { key } = service.capture(a, { ...claim(), draft });
+  const input = claim("second");
+  service.hostPermissions({ project, member: "alice", action: "update", expectedRevision: 0, denied: ["memory"] });
+  expect(list()[0].authorEligible).toBe(false);
+  expect(() => review(key, 1)).toThrow(err("conflict"));
+  expect(() => service.capture(a, { ...input, draft })).toThrow(err("forbidden"));
+  service.capture(a, { ...input, skipReason: "sensitive" });
+  expect(service.taskWrite(a, { project, key: input.task, expectedRevision: 2, lease: input.lease,
+    action: "complete" }).state).toBe("done");
+});

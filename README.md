@@ -405,7 +405,7 @@ npm run dev -- status   # tsx 直跑 CLI
 
 | 版本 | 状态 | 方向 |
 | --- | --- | --- |
-| v2.9.0 | 计划 | 团队治理 · 细粒度权限、审计、备份恢复和协作统计 |
+| v2.9.0 | 开发中 | 团队治理 · [按成员限制项目操作](docs/TEAM-PERMISSIONS.md)、[筛选与导出审计、查看协作统计](docs/TEAM-REPORTS.md)、[SQLite 停服备份与新目录恢复](docs/TEAM-BACKUP.md#zh) |
 | v3.0.0 | 计划 | 团队 AI 研发平台 · 统一管理后台，覆盖完整研发流程，标准化部署并提升稳定性 |
 
 ### 已发布 · v2.8.0 Agent 自动协作

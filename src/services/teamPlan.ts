@@ -1,3 +1,4 @@
+import { permitted, requirePermission } from "./teamPermissions.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -71,8 +72,9 @@ type Plan = {
 export abstract class TeamPlanning extends TeamHandoffRequests {
   private preparePlan(token: string, input: Draft, applying: boolean): Plan {
     const { project, key } = input;
-    const role = this.repos.role(project, this.member(token));
-    if (!role || (applying && role !== "editor")) throw new TeamError("forbidden");
+    const member = this.member(token);
+    if (applying) requirePermission(this.repos, project, member, "plans");
+    else if (!this.repos.role(project, member)) throw new TeamError("forbidden");
     const steps = orderedSteps(input);
     const policy = this.policy(project);
     const keys = steps.map(item => item.key);
@@ -130,6 +132,7 @@ export abstract class TeamPlanning extends TeamHandoffRequests {
       const member = this.member(token);
       const role = this.repos.role(project, member);
       if (!role) throw new TeamError("forbidden");
+      const canWork = permitted(this.repos, project, member, "tasks");
       const [record] = this.repos.library(project, "plan", { key });
       if (!record) throw new TeamError("invalid");
       const { steps, planHash, policyRevision, specStamp }: Plan = JSON.parse(record.content);
@@ -160,7 +163,7 @@ export abstract class TeamPlanning extends TeamHandoffRequests {
         const { revision, state, blockedBy, owner, to } = task;
         const advice = state === "done" ? "done" : blockedBy.length ? "wait_dependency"
           : owner ? owner === member && session && session === task.session ? "verify_lease" : "coordinate"
-          : !claimable(task, member) ? "wait_recipient" : role !== "editor" ? "read_only"
+          : !claimable(task, member) ? "wait_recipient" : !canWork ? "read_only"
           : !this.allowedScope(policy, item.scope) ? "check_policy" : conflicts.length ? "wait_scope"
           : busy ? "session_busy" : "claim";
         return { ...item, revision, state, blockedBy, owner, to, conflicts, advice,

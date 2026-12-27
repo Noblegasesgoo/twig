@@ -190,3 +190,13 @@ it("只组合任务范围内的仓库覆盖规则，策略及其修订号不被�
   ]);
   expect(JSON.stringify(value)).not.toContain("其他规则");
 });
+
+it("收回共享记录权限后禁止新提案并复核存量提案作者", () => {
+  manage(policy);
+  const proposal = service.propose(a, spec);
+  service.hostPermissions({ project, member: "alice", action: "update", expectedRevision: 0, denied: ["records"] });
+  expect(() => service.propose(a, spec)).toThrow(err("forbidden"));
+  expect(() => manage({ action: "review", key: proposal.key, expectedRevision: 1, policyRevision: 1, approve: true }))
+    .toThrow(err("forbidden"));
+  expect(JSON.stringify(service.context(b, { project }))).not.toContain(spec.content);
+});

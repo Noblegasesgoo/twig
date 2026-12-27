@@ -4,6 +4,10 @@
   const $ = id => document.getElementById(id);
   const status = { done: "已完成", active: "进行中", handoff: "待接手", blocked: "受阻", todo: "待领取" };
   const roles = { reader: "只读", editor: "可编辑" };
+  const capabilities = {
+    tasks: "写入和交接任务", plans: "批量创建计划", records: "发布共享记录和提交规范提案",
+    memory: "写入记忆", messages: "发送消息", sources: "预览业务数据",
+  };
   const inviteState = { pending: "待领取", redeemed: "已领取", revoked: "已撤销", expired: "已过期", conflict: "身份冲突" };
   const actions = {
     "experience.policy": "修改自动记忆设置", "experience.capture": "采集记忆", "experience.skip": "跳过采集",
@@ -12,6 +16,9 @@
     "knowledge.import": "审核入库", "knowledge.retire": "停用知识", "policy.update": "修改项目规范",
     "spec.propose": "提交规范", "spec.approve": "通过规范", "spec.reject": "驳回规范", "gate.review": "核验任务",
     "admin.rotate": "签发管理员令牌", "admin.revoke": "吊销管理员令牌", "project.add": "新建项目",
+    "permissions.update": "调整操作权限", "permissions.reset": "恢复角色默认权限",
+    "permissions.tasks_revoked": "收回任务权限",
+    permissions: "操作权限",
     "member.add": "创建成员", "member.rotate": "换发成员令牌", "member.revoke": "吊销成员令牌",
     grant: "设置权限", ungrant: "移除权限", "invite.create": "邀请成员", "invite.revoke": "撤销邀请",
     "invite.redeem": "领取邀请", "record.publish": "发布记录", "memory.write": "写入记忆",
@@ -28,7 +35,7 @@
   const firstPage = { project: "", tab: "overview", actor: "", history: [], offset: 0 };
   let page = firstPage;
   let data;
-  let integrations, library, governance;
+  let integrations, library, governance, report;
   let token = "";
   let inviteUrl = "";
   let request;
@@ -56,7 +63,7 @@
 
   function signOut(message = "") {
     request?.abort();
-    request = data = library = governance = integrations = pending = undefined;
+    request = data = library = governance = integrations = report = pending = undefined;
     token = inviteUrl = "";
     page = firstPage;
     closeEditor();
@@ -95,9 +102,11 @@
         if (!response.ok || result.code) throw new Error(integrationError(result.code, body.action));
         return result;
       }
-      if (path === "governance" && !response.ok) {
+      if (["permissions", "reports", "governance"].includes(path) && !response.ok) {
         if (response.status === 409) throw new Error("版本或状态已变动，请刷新后重新核对。");
         if (response.status === 403) throw new Error("当前操作无权限，请核对项目与成员授权。");
+        if (response.status === 400 && path === "reports") throw new Error("请核对项目、操作人、操作类型和日期范围。");
+        if (response.status === 400 && path === "permissions") throw new Error("请刷新后核对成员的项目角色和可用权限。");
         if (response.status === 400) throw new Error("请核对有效期、审核理由和所选版本，避免填写敏感信息。");
         throw new TypeError();
       }
@@ -118,7 +127,7 @@
     } catch (error) {
       if (request !== controller) return;
       if (error.constructor === Error) throw error;
-      const writing = (path === "governance" && ["policy", "review"].includes(body.action)) ||
+      const writing = (path === "permissions" && body.action) || (path === "governance" && ["policy", "review"].includes(body.action)) ||
         (path === "library" && !["list", "compare"].includes(body.action)) || path === "action" || (path === "integrations" && !["list", "catalog"].includes(body.action));
       throw new Error(writing
         ? "未确认操作结果。请取消并刷新，核对状态后再决定是否重试。"
@@ -135,8 +144,10 @@
     $("login").disabled = $("refresh").disabled = $("workspace").inert = true;
     $("auth-error").textContent = "";
     $("message").textContent = "正在同步…";
-    const input = { project: next.project || undefined, actor: next.actor || undefined,
-      before: next.history.at(-1), taskOffset: next.offset || undefined };
+    const reporting = next.project && next.tab === "audit";
+    const audit = { actor: next.actor || undefined, before: next.history.at(-1) };
+    const input = { project: next.project || undefined, taskOffset: next.offset || undefined };
+    if (!reporting) Object.assign(input, audit);
     try {
       const result = await post("data", input);
       if (!result) return;
@@ -150,9 +161,15 @@
       const reviewing = next.project && next.tab === "governance";
       const memories = reviewing ? await post("governance", governanceQuery(next)) : undefined;
       if (reviewing && !memories) return;
+      const summary = reporting ? await post("reports", { ...audit, project: next.project, action: next.action || undefined,
+        from: dayBoundary(next.from), until: dayBoundary(next.through, true) }) : undefined;
+      if (reporting && !summary) return;
+      if (reporting && summary.project !== next.project) throw new Error("返回的项目不匹配，请刷新后重试。");
+      report = summary;
       governance = memories;
       library = details;
       const changed = page.project !== next.project || page.tab !== next.tab;
+      const rangeChanged = reporting && (next.from !== page.from || next.through !== page.through);
       data = result;
       integrations = config;
       page = next;
@@ -160,10 +177,12 @@
       $("workspace").hidden = $("session").hidden = false;
       $("message").textContent = notice;
       render();
-      if (changed || loggingIn || reviewing) {
+      const refocus = !changed && (next.tab === "audit" || (notice && next.tab === "members"));
+      if (changed || loggingIn || reviewing || refocus) {
         $("workspace").inert = false;
-        if (reviewing) {
-          const focus = notice ? $("message") : $("memory-heading");
+        if (reviewing || refocus) {
+          const focus = notice ? $("message") : reviewing ? $("memory-heading")
+            : rangeChanged ? $("report-title") : $("audit-title");
           focus.tabIndex = -1;
           focus.focus({ preventScroll: true });
           focus.scrollIntoView({ block: "nearest" });
@@ -180,6 +199,7 @@
         if ($("memory-status")) $("memory-status").value = page.memoryStatus || "";
         $("message").replaceChildren(notice + " " + error.message + " 仍显示上次同步的数据。",
           button("重试", () => load(next, notice)));
+        $("message").scrollIntoView({ block: "nearest" });
       }
     } finally {
       $("login").disabled = $("refresh").disabled = $("workspace").inert = false;
@@ -200,11 +220,12 @@
       else tab.removeAttribute("aria-current");
     }
     $("library").hidden = $("govern").hidden = $("governance").hidden = !current;
+    $("audit").textContent = current ? "审计与统计" : "审计记录";
     $("tabs").hidden = $("invite").hidden = !!integrations;
     $("add-integration").hidden = !integrations || page.tab === "storage";
     $("title").textContent = settings[page.tab] || current?.name || "全部项目";
     $("project-id").textContent = current?.project || "";
-    $("as-of").textContent = "同步于 " + date(data.asOf);
+    $("as-of").textContent = "同步于 " + date(report?.asOf || data.asOf);
     $("invite").disabled = !data.projects.length;
     $("projects").replaceChildren(projectButton("", "全部项目", "root"));
     $("project-select").replaceChildren(new Option("全部项目", ""));
@@ -338,6 +359,7 @@
     const control = button(label, () => edit(action, item), danger ? "quiet danger" : "quiet");
     control.dataset.action = action;
     control.dataset.member = item.member;
+    control.setAttribute("aria-label", [label, item.member, item.project].filter(Boolean).join(" · "));
     return control;
   }
 
@@ -364,7 +386,8 @@
       for (const permission of grants.get(item.member) || []) {
         const line = node("div", undefined, "permission");
         line.append(node("span", permission.project + " · " + roles[permission.role]),
-          actionButton("改权限", "grant", permission), actionButton("移除", "ungrant", permission, true));
+          actionButton("改角色", "grant", permission), actionButton("操作权限", "permissions", permission),
+          actionButton("移除", "ungrant", permission, true));
         list.append(line);
       }
       if (!list.children.length) list.append(node("small", "未授权任何项目"));
@@ -831,35 +854,91 @@
       load({ ...page, offset: page.offset + (forward ? 20 : -20) }));
   }
 
+  // 日期按本地日历取边界，结束日期含当天。夏令时切换时一天不一定是 24 小时。
+  function dayBoundary(value, following = false) {
+    if (!value) return;
+    const day = new Date(value + "T00:00");
+    if (following) day.setDate(day.getDate() + 1);
+    return day.toISOString();
+  }
+
+  function renderReport() {
+    $("content").append($("project-report").content.cloneNode(true));
+    const from = $("report-from"), through = $("report-through");
+    from.value = page.from || "";
+    through.value = page.through || "";
+    from.oninput = () => through.min = from.value;
+    from.oninput();
+    from.form.onsubmit = event => {
+      event.preventDefault();
+      load({ ...page, from: from.value, through: through.value, history: [] });
+    };
+    $("report-clear").onclick = () => load({ ...page, from: "", through: "", history: [] });
+    if (page.from || page.through) {
+      $("report-period").textContent = page.from && page.through ? page.from + " 至 " + page.through
+        : page.from ? page.from + " 起" : "截至 " + page.through;
+    }
+    const legend = node("div", undefined, "legend");
+    for (const key of Object.keys(status)) legend.append(node("span", status[key] + " " + report.tasks[key], key));
+    $("report-tasks").append(legend, progress(report.tasks));
+    function appendRow(name, active, waiting, flow) {
+      const row = node("tr");
+      const label = node("th", name);
+      label.scope = "row";
+      row.append(label);
+      for (const value of [active, waiting, flow.claims, flow.handoffs, flow.completions]) row.append(node("td", value));
+      $("report-members").append(row);
+    }
+    appendRow("项目合计", report.tasks.active, report.tasks.handoff, report.flow);
+    for (const item of report.members) appendRow(item.member, item.active, item.pendingHandoffs, item);
+  }
+
   function renderAudit() {
     const content = $("content");
+    if (report) renderReport();
+    const heading = node("h2", "审计记录");
+    heading.id = "audit-title";
+    content.append(heading);
+    const audit = report?.audit || data.audit;
     const form = node("form", undefined, "audit-form");
     const actor = node("input");
     actor.id = "actor";
     actor.setAttribute("aria-label", "操作人");
     actor.placeholder = "成员 ID、@host 或 @admin";
     actor.autocomplete = "off";
+    actor.autocapitalize = "none";
+    actor.maxLength = 64;
     actor.value = page.actor;
+    form.append(actor);
+    const action = node("select");
+    if (report) {
+      action.setAttribute("aria-label", "操作类型");
+      action.append(new Option("全部操作", ""));
+      for (const key of report.actions) action.append(new Option(actions[key] || key, key));
+      action.value = page.action || "";
+      form.append(action);
+    }
     const filter = node("button", "筛选", "primary");
     filter.id = "filter";
     form.addEventListener("submit", event => {
       event.preventDefault();
-      load({ ...page, actor: actor.value.trim(), history: [] });
+      load({ ...page, actor: actor.value.trim(), action: action.value, history: [] });
     });
-    form.append(actor, filter, button("清除", () => load({ ...page, actor: "", history: [] })));
-    content.append(form, node("p", "按操作人精确匹配。@host 表示主机，@admin 表示共用管理员凭据。仅记录开启审计后的成功操作。", "muted"));
-    if (!data.audit.items.length) empty("没有匹配的记录。可以清除筛选或切换至全部项目。");
-    for (const item of data.audit.items) {
+    form.append(filter, button("清除", () => load({ ...page, actor: "", action: "", history: [] })));
+    content.append(form, node("p", "按操作人精确匹配。@host 表示主机，@admin 表示共用管理员凭据。仅记录开启审计后的成功操作。" +
+      (report ? "此处筛选不影响统计。" : "选择项目后可按日期、操作类型筛选并查看协作统计。"), "muted"));
+    if (!audit.items.length) empty("没有匹配的记录。请尝试清除筛选或调整查询范围。");
+    for (const item of audit.items) {
       const row = node("article", undefined, "audit-row");
-      const context = [item.project, item.target, roles[item.role], item.revision && "v" + item.revision].filter(Boolean);
+      const context = ["#" + item.id, item.project, item.target, roles[item.role], item.revision && "v" + item.revision].filter(Boolean);
       const detail = node("div");
       detail.append(node("h3", actions[item.action] || item.action));
       if (context.length) detail.append(node("small", context.join(" · ")));
       row.append(node("time", date(item.createdAt)), node("span", item.actor), detail);
       content.append(row);
     }
-    pager("audit", page.history.length, data.audit.nextBefore, forward => {
-      const history = forward ? [...page.history, data.audit.nextBefore] : page.history.slice(0, -1);
+    pager("audit", page.history.length, audit.nextBefore, forward => {
+      const history = forward ? [...page.history, audit.nextBefore] : page.history.slice(0, -1);
       load({ ...page, history });
     });
   }
@@ -895,7 +974,7 @@
       init.append(node("code", "twig team db init"), " 初始化表结构，再用相同的配置启动团队服务。");
       steps.append(node("li", "切换已有服务前请停服并备份。初始化不会迁移原有团队数据。"),
         file, init, node("li", "刷新本页，核对当前数据库类型。"));
-      content.append(steps);
+      content.append(steps, node("p", "备份与恢复仅可在服务主机执行。请勿在管理页上传备份文件或主密钥。", "settings-intro"));
       return;
     }
 
@@ -1172,6 +1251,71 @@
     return input;
   }
 
+  async function loadPermissions({ project, member, role }) {
+    $("submit").hidden = true;
+    $("editor-title").textContent = member + " 的操作权限";
+    const form = pending;
+    try {
+      const result = await post("permissions", { project, member });
+      if (!result || pending !== form) return;
+      if (result.project !== project || result.member !== member || result.role !== role ||
+        !Number.isSafeInteger(result.grantVersion) || result.grantVersion < 0) {
+        throw new Error("项目授权已变动，请关闭并刷新后重新核对。");
+      }
+      Object.assign(form, { project, member, expectedRole: role, expectedRevision: result.revision,
+        expectedGrant: result.grantVersion });
+      $("instructions").textContent = project + " · " + roles[role] + " · v" + result.revision +
+        "。取消勾选即可收回权限。";
+      const group = node("fieldset", undefined, "capabilities");
+      group.append(node("legend", "角色允许的操作"));
+      // 降级后保留写入限制。任务权限会间接阻止建计划，不能把它误记成用户单独收回了计划权限。
+      const choices = [];
+      for (const [key, text] of Object.entries(capabilities)) {
+        if (role === "reader" && key !== "sources") continue;
+        const label = check(text, !result.denied.includes(key));
+        const box = label.firstElementChild;
+        box.value = key;
+        choices.push(box);
+        group.append(label);
+      }
+      const retained = result.denied.filter(key => !choices.some(box => box.value === key));
+      if (role === "reader") group.append(node("small", "只读角色无法开启写入权限。" +
+        (retained.length ? "仍保留原限制：" + retained.map(key => capabilities[key]).join("、") + "。" : "")));
+      const dependency = node("small");
+      group.append(dependency);
+      const warning = node("p");
+      warning.setAttribute("role", "status");
+      const reset = button("恢复角色默认权限", () => {
+        for (const box of choices) box.checked = true;
+        update(true);
+        $("submit").focus();
+      }, "quiet", "reset-permissions");
+      function update(resetting = false) {
+        if (resetting) delete form.denied;
+        else form.denied = retained.concat(choices.filter(box => !box.checked).map(box => box.value));
+        dependency.textContent = role === "editor" && form.denied?.includes("tasks") && !form.denied.includes("plans")
+          ? "批量创建计划暂不可用。重新允许写入任务后将自动恢复，如需继续限制请取消勾选。" : "";
+        const releasing = result.effective.includes("tasks") && form.denied?.includes("tasks");
+        warning.textContent = resetting ? "确认后会清除该成员在本项目的全部限制，包括之前角色的限制。"
+          : releasing ? "收回任务权限会立即释放该成员在本项目持有的任务。" : "";
+        warning.className = releasing ? "danger" : "muted";
+        reset.disabled = resetting;
+        $("submit").disabled = !resetting && choices.every(box => !box.checked === result.denied.includes(box.value));
+        $("submit").className = releasing ? "destructive" : "primary";
+        $("submit").textContent = resetting ? "确认恢复" : releasing ? "收回并释放任务" : "保存权限";
+      }
+      group.onchange = () => update();
+      if (result.denied.length) group.append(reset);
+      $("fields").append(group, warning);
+      update();
+      $("submit").hidden = false;
+    } catch (error) {
+      if (pending !== form) return;
+      $("instructions").textContent = "无法读取 " + project + " 的操作权限。";
+      $("action-error").textContent = error.message;
+    }
+  }
+
   function edit(action, item = {}) {
     if (request) return;
     const danger = ["reject", "retire"].includes(item.decision) ||
@@ -1186,6 +1330,10 @@
     $("submit").textContent = danger ? "确认" + actions[action] : actions[action];
     let hint;
     switch (action) {
+      case "permissions":
+        hint = "正在读取项目权限…";
+        loadPermissions(item);
+        break;
       case "policy":
       case "review":
         hint = editMemory(action, item);
@@ -1211,7 +1359,7 @@
             const current = data.grants.find(g => g.project === project.value && g.member === member.value);
             role.value = current?.role || "reader";
             $("instructions").textContent = current
-              ? "当前权限为" + roles[current.role] + "。确认后将替换该成员在此项目的权限。"
+              ? "当前角色为" + roles[current.role] + "。更改角色会保留单独收回的操作权限。"
               : "只读成员可查看项目资料。可编辑成员还可写入记录、记忆和任务。";
           }
           project.addEventListener("change", updateRole);
@@ -1248,6 +1396,16 @@
     $("submit").disabled = $("cancel").disabled = true;
     $("action-error").textContent = "";
     try {
+      if (input.action === "permissions") {
+        $("fields").querySelector("fieldset").disabled = true;
+        input.action = input.denied ? "update" : "reset";
+        const result = await post("permissions", input);
+        if (!result) return;
+        closeEditor();
+        await load(page, input.member + " 在 " + input.project + " 的操作权限已" +
+          (input.action === "reset" ? "恢复为角色默认值。" : "更新。"));
+        return;
+      }
       if (input.action === "policy" || input.action === "review") {
         if (input.action === "policy") {
           input.enabled = input.enabled === "on";
@@ -1280,6 +1438,7 @@
         : { ...firstPage, project: page.project ? (input.project ?? page.project) : "", tab: "members" };
       await load(next, actions[input.action] + "成功。");
     } catch (error) {
+      if (pending?.action === "permissions") $("submit").hidden = true;
       $("action-error").textContent = error.message;
     } finally {
       $("submit").disabled = $("cancel").disabled = false;
@@ -1294,7 +1453,7 @@
   }
 
   function cancelEditor() {
-    if (request && pending?.action === "catalog") {
+    if (request && (pending?.action === "catalog" || (pending?.action === "permissions" && $("submit").hidden))) {
       request.abort();
       request = undefined;
     }

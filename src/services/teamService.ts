@@ -1,3 +1,4 @@
+import { permissionView, permitted, requirePermission } from "./teamPermissions.js";
 import type { BriefItem } from "../domain/brief.js";
 import { briefTerm, packBrief } from "./brief.js";
 import { randomUUID } from "node:crypto";
@@ -19,7 +20,7 @@ import { teamDatabaseConfig } from "../storage/teamConnection.js";
 import { TeamRepositories, TeamUpgradeRequired } from "../storage/repositories.js";
 import { checkedPath } from "./dataPaths.js";
 import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
-import { TeamPlanning } from "./teamPlan.js";
+import { TeamAccessControl } from "./teamAccess.js";
 
 export { TeamError };
 const kind = z.enum(["spec", "decision", "progress", "handoff"]);
@@ -97,7 +98,7 @@ function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): 
   return { ...event, status: invalidated ? "invalidated" : expired ? "expired" : "active" };
 }
 
-export class TeamService extends TeamPlanning {
+export class TeamService extends TeamAccessControl {
   protected readonly repos: TeamRepositories;
   protected readonly dir: string;
 
@@ -146,7 +147,7 @@ export class TeamService extends TeamPlanning {
     return safe(() => this.repos.read(() => {
       const member = this.member(token);
       const { project, task: key, budget, query } = parse(teamInputs.brief, input);
-      const { task, role, policy, now, check } = this.inspectTask(member, { project, key });
+      const { task, role, policy, now, check, access } = this.inspectTask(member, { project, key });
       if (query) checkPrivateText(token, query);
       const items: BriefItem[] = [];
       let truncated = check.hasMoreConflicts, incompleteRules = false;
@@ -204,7 +205,7 @@ export class TeamService extends TeamPlanning {
         for (const row of knowledge.items) items.push({ kind: "knowledge", key: row.key, revision: row.revision,
           source: row.repo + "/" + row.source, text: row.title + "\n" + row.summary });
       }
-      const { experiences } = this.experienceContext(project, role, now);
+      const { experiences } = this.experienceContext(project, access.effective.includes("tasks") ? role : "reader", now, access.effective.includes("memory"));
       if (experiences) {
         const relevant = experiences.nextOffset === null ? [] :
           this.published({ project, ...(query ? { query: query.trim() } : { task: key }), limit: 5 }, now).items;
@@ -235,12 +236,14 @@ export class TeamService extends TeamPlanning {
       const memories = (key?: string) => page(this.repos.memories({
         project, scope: key ? "feature" : "project", feature: key,
       }, member, asOf, 0, limit + 1).map(row => memoryRecord(row, asOf)));
+      const access = permissionView(this.repos, project, member, role);
       const unread = this.unreadMessages(project, member);
       const subscriptions = this.subscriptionCount(project, member);
       return {
         project, name, member, role, asOf,
+        ...(access.revision && { permissions: access }),
         ...(unread || subscriptions ? { messageCenter: { unread, subscriptions } } : {}),
-        ...this.experienceContext(project, role, asOf),
+        ...this.experienceContext(project, access.effective.includes("tasks") ? role : "reader", asOf, access.effective.includes("memory")),
         knowledge: this.knowledgePage({ project, limit }),
         specs: records("spec"), decisions: records("decision"),
         progress: records("progress", feature), handoffs: records("handoff", feature),
@@ -275,7 +278,7 @@ export class TeamService extends TeamPlanning {
   publish(token: string, input: TeamPublishInput): TeamRecord {
     return this.appendFile(token, "records", (author, fileId) => {
       const { project, kind, key, content, expectedRevision } = parse(teamInputs.publish, input);
-      if (this.repos.role(project, author) !== "editor") throw new TeamError("forbidden");
+      requirePermission(this.repos, project, author, "records");
       if (kind === "spec" && this.policy(project).requireReview) throw new TeamError("review_required");
       if (this.repos.revision(project, kind, key) !== expectedRevision) throw new TeamError("conflict");
       const record = { project, kind, key, content, revision: expectedRevision + 1, author, createdAt: new Date().toISOString() };
@@ -311,7 +314,7 @@ export class TeamService extends TeamPlanning {
     return this.appendFile(token, "memories", (author, fileId) => {
       const value = parse(teamInputs.memoryWrite, input);
       const { project, scope, feature, key, expectedRevision, reason, invalidate = false } = value;
-      if (this.repos.role(project, author) !== "editor") throw new TeamError("forbidden");
+      requirePermission(this.repos, project, author, "memory");
       const createdAt = new Date().toISOString();
       const identity = { project, scope, ...(feature && { feature }), key };
       const [previous] = this.repos.memories(identity, author, createdAt, 0, 1);
@@ -342,7 +345,7 @@ export class TeamService extends TeamPlanning {
     return safe(() => this.repos.read(() => {
       const member = this.member(token);
       const query = parse(teamInputs.editCheck, input);
-      const { check, task, role, policy, now } = this.inspectTask(member, query);
+      const { check, task, access, policy, now } = this.inspectTask(member, query);
       // 范围会原样返回。凭证嵌在文件名中时也不能随 scope 或 uncovered 回显。
       const credentials = query.lease?.length === 43 ? [token, query.lease] : [token];
       checkPrivateText(credentials, query.session, query.key, ...query.scope);
@@ -354,7 +357,7 @@ export class TeamService extends TeamPlanning {
       return {
         ...check, scopeAllowed, uncovered, leaseValid, hasUnscopedLeases,
         ...(task.owner && { owner: task.owner, expiresAt: task.expiresAt }),
-        canEdit: role === "editor" && leaseValid && scopeAllowed && !uncovered.length &&
+        canEdit: access.effective.includes("tasks") && leaseValid && scopeAllowed && !uncovered.length &&
           !check.conflicts.length && !check.blockedBy.length,
       };
     }));
@@ -366,6 +369,7 @@ export class TeamService extends TeamPlanning {
     const [head] = this.repos.taskHeads({ project, key }, 0, 1);
     if (!head) throw new TeamError("invalid");
     const now = new Date().toISOString();
+    const access = permissionView(this.repos, project, member, role);
     const task = currentTask(head, now);
     const limit = 20;
     const scope = proposed ?? task.scope ?? [];
@@ -380,9 +384,9 @@ export class TeamService extends TeamPlanning {
       ...(gate && { review: !gate.revision ? "pending" as const
         : gate.stale || gate.taskRevision !== task.revision || gate.policyRevision !== policy.revision ? "stale" as const
         : gate.approve ? "approved" as const : "rejected" as const }),
-      canClaim: scopeAllowed && role === "editor" && claimable(task, member) && !conflicts.length,
+      canClaim: scopeAllowed && access.effective.includes("tasks") && claimable(task, member) && !conflicts.length,
     };
-    return { check, task, role, policy, now };
+    return { check, task, role, policy, now, access };
   }
 
   taskWrite(token: string, input: TeamTaskWriteInput): TeamTaskResult {
@@ -397,12 +401,13 @@ export class TeamService extends TeamPlanning {
     let lease: string | undefined;
     const event = this.appendFile(token, "tasks", (author, fileId) => {
       const input = validate();
-      if (this.repos.role(input.project, author) !== "editor") throw new TeamError("forbidden");
+      requirePermission(this.repos, input.project, author, "tasks");
       let query: TeamTaskWriteInput;
       if ("candidates" in input) {
         const policy = this.policy(input.project);
         query = selectClaim(this.repos, input, token, author, scope => this.allowedScope(policy, scope));
       } else query = input;
+      if (query.to && !permitted(this.repos, input.project, query.to, "tasks")) throw new TeamError("invalid");
       this.checkGate(query);
       this.checkCapture(query, author);
       const change = writeTask(this.repos, query, author, fileId);

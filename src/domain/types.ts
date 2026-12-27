@@ -330,6 +330,16 @@ export function assertSessionId(session: string) {
 
 /** 团队服务独立部署。只共享显式发布的记录，不携带本机路径和会话。 */
 export type TeamKind = "spec" | "decision" | "progress" | "handoff";
+export type TeamCapability = "tasks" | "plans" | "records" | "memory" | "messages" | "sources";
+export interface TeamPermissions {
+  project: string;
+  member: string;
+  role: TeamRole;
+  revision: number;
+  denied: TeamCapability[];
+  effective: TeamCapability[];
+}
+
 export type TeamRole = "reader" | "editor";
 export interface TeamProject {
   project: string;
@@ -371,7 +381,7 @@ export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
 
 /** Reserved record types. Only reviewed knowledge and effective policy reach readers. */
 export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate" | "experience" | "governance" | "capture"
-  | "message" | "receipt" | "unread" | "subscription" | "handoff_request" | "plan";
+  | "message" | "receipt" | "unread" | "subscription" | "handoff_request" | "plan" | "permissions";
 export type TeamStoredRecord = Omit<TeamRecord, "kind"> & { kind: TeamKind | TeamLibraryKind };
 export interface TeamKnowledge {
   kind: "stack" | "rule" | "archive" | "api" | "table" | "impact";
@@ -706,6 +716,7 @@ export interface TeamSubscriptionEvents extends TeamChanges {
 }
 
 export interface TeamStart extends TeamProject {
+  permissions?: TeamPermissions;
   messageCenter?: { unread: number; subscriptions: number };
   experiences?: TeamExperiencePage & { ttlDays: number; guidance: string };
   knowledge: TeamKnowledgePage;
@@ -724,7 +735,8 @@ export interface TeamStart extends TeamProject {
   cursor: number;
 }
 
-export type TeamAuditAction = "admin.rotate" | "admin.revoke" | "project.add" | "member.add" | "member.rotate"
+export type TeamAuditAction = "permissions.update" | "permissions.reset" | "permissions.tasks_revoked"
+  | "admin.rotate" | "admin.revoke" | "project.add" | "member.add" | "member.rotate"
   | "member.revoke" | "grant" | "ungrant" | "invite.create" | "invite.revoke" | "invite.redeem"
   | "knowledge.import" | "knowledge.retire" | "policy.update" | "spec.propose" | "spec.approve" | "spec.reject" | "gate.review"
   | "record.publish" | "memory.write" | "memory.invalidate" | `task.${TeamTaskAction}`
@@ -770,3 +782,29 @@ export interface TeamAdminOverview extends Omit<TeamAccess, "projects"> {
 }
 
 export type TeamAdminResult = { ok: true; invite?: TeamInvitation & { code: string } };
+
+export interface TeamReportQuery {
+  project: string;
+  actor?: string;
+  action?: TeamAuditAction;
+  from?: string;
+  until?: string;
+  before?: number;
+  limit?: number;
+}
+
+export interface TeamReportFlow {
+  claims: number;
+  completions: number;
+  handoffs: number;
+}
+
+export interface TeamReport {
+  project: string;
+  asOf: string;
+  tasks: TeamAdminProject["tasks"];
+  flow: TeamReportFlow;
+  members: (TeamReportFlow & { member: string; active: number; pendingHandoffs: number })[];
+  audit: TeamAdminOverview["audit"];
+  actions: TeamAuditAction[];
+}

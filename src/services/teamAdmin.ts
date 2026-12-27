@@ -111,7 +111,7 @@ export abstract class TeamAdmin {
     staged.add(join(this.dir, "audit", file + ".json"), JSON.stringify(entry) + "\n");
   }
 
-  private releaseAssignments(staged: StagedFiles, actor: Source["actor"], member: string, scope?: string) {
+  protected releaseAssignments(staged: StagedFiles, actor: Source["actor"], member: string, scope?: string) {
     const createdAt = new Date().toISOString();
     for (const event of this.repos.clearAssignments(member, scope)) {
       // 只有依赖已全部完成的任务才能被领取或交接。已过期的租约本来就可领取，不追加事件。

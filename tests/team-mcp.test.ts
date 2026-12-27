@@ -247,7 +247,7 @@ describe("团队 MCP 双客户端", () => {
     const { tools } = await reader.listTools();
     expect(tools.every(t => t.name.startsWith("team_") && t.inputSchema.additionalProperties === false)).toBe(true);
     expect(Object.fromEntries(tools.map(t => [t.name, t.annotations?.readOnlyHint]))).toEqual({
-      team_projects: true, team_context: true, team_history: true, team_publish: false,
+      team_permissions: true, team_projects: true, team_context: true, team_history: true, team_publish: false,
       team_knowledge: true, team_propose: false, team_task_check: true, team_sources: true, team_source_preview: true,
       team_memory_write: false, team_memory_search: true, team_memory_history: true,
       team_memory_capture: false, team_experiences: true,
@@ -765,4 +765,14 @@ describe("团队 Streamable HTTP", () => {
     expect(await post({}, "x".repeat(128 * 1024 + 1))).toBe(413);
     expect(await post()).toBe(200);
   });
+});
+
+it("MCP 只能查本人权限，已有连接也立即遵守最新限制", async () => {
+  const client = await connect(alice);
+  const project = "demo";
+  expect(await call(client, "team_permissions", { project })).toMatchObject({ member: "alice", revision: 0 });
+  await call(client, "team_permissions", { project, member: "bob" }, true);
+  service.hostPermissions({ project, member: "alice", action: "update", expectedRevision: 0, denied: ["records"] });
+  expect(await call(client, "team_permissions", { project })).toMatchObject({ revision: 1, denied: ["records"] });
+  expect(await call(client, "team_publish", update, true)).toMatchObject({ code: "forbidden" });
 });
