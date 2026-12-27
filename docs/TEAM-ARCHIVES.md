@@ -3,7 +3,7 @@
 [中文](#zh) · [English](#en) · [README](../README.md) · [English README](../README.en.md)
 
 <a id="zh"></a>
-## 中文 · v3.1.0 开发版
+## 中文 · v3.1.0
 
 **公司只需部署 twig。** 服务器无需克隆业务仓库。开发者在自己的工作区改代码，Agent 通过公司提供的远程 MCP 读取规范、查询开发索引、维护功能档案。团队以服务器上的版本为准，无需在本机建档、复制 Markdown 或把档案提交到 Git。
 
@@ -11,7 +11,7 @@
 
 ### 1. 管理员部署，成员接入
 
-在 **twig 开发版源码** 根目录用独立的测试项目和数据卷试用。下例使用默认 SQLite，域名请替换为公司的 HTTPS 域名。已有实例先[停服备份](TEAM.md#upgrade)，不要让不同版本共用同一份数据。
+**新建示例。** 按[安装指南](../README.md#install)检出 twig v3.1.0，在含 `compose.yaml` 的目录运行。以下示例用独立的 Compose 项目和默认 SQLite，域名请替换为公司的 HTTPS 域名。已有实例请跳过示例，先[停服备份](TEAM-BACKUP.md#zh)，再[沿用原项目名、数据卷与配置升级](TEAM.md#upgrade)。
 
 ```sh
 export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
@@ -21,7 +21,7 @@ curl -fsS http://127.0.0.1:8578/readyz
 
 默认使用主机回环端口 8578，请确保端口可用。按[团队部署指南](TEAM.md#deploy)配置 HTTPS 代理，沿用上面的 Compose 项目名执行[建项目与邀请](TEAM.md#invite)步骤，例如把管理命令里的 `docker compose exec` 换成 `docker compose -p twig-archives-demo exec`。示例项目为 `atlas`，Alice 和 Bob 都是编辑者。如需验证只读访问，可另邀一名读者。
 
-成员用各自的成员令牌[连接远程 MCP](TEAM.md#connect)，重连并刷新工具列表。**稳定版 v3.0.1 服务没有下文三个档案工具。** 若客户端只支持本机 stdio 或只显示旧工具，请检查服务版本和远程地址，更新客户端配置或工具白名单后再试。旧版的 `team_context` 仍可读规范，无法代替六份档案的读写。启用档案前请同步更新使用 `team watch` 或 `team subscription events --follow --auto-ack` 的 CLI。遇到新的 `archive` 记录时，旧版轮询可能漏读正文，旧版订阅可能停止且不确认该页。
+成员用各自的成员令牌[连接远程 MCP](TEAM.md#connect)，重连并刷新工具列表。**v3.0.1 及更早的服务没有下文三个档案工具。** 若客户端只支持本机 stdio 或只显示旧工具，请检查服务版本和远程地址，更新客户端配置或工具白名单后再试。旧版的 `team_context` 仍可读规范，无法代替六份档案的读写。启用档案前请同步更新使用 `team watch` 或 `team subscription events --follow --auto-ack` 的 CLI。遇到新的 `archive` 记录时，旧版轮询可能漏读正文，旧版订阅可能停止且不确认该页。
 
 可直接把下面这段交给 Agent 做首次只读检查。后文的工具调用是 MCP 示例，无需在 shell 中执行。
 
@@ -102,18 +102,18 @@ team_archive_write({"project":"atlas","key":"checkout","expectedRevision":2,"doc
 team_archive_read({"project":"atlas","key":"checkout"})
 ```
 
-开发版的 `team_start.archives` 提供首批摘要。[重连补读](TEAM.md#changes)时若 `team_changes` 出现 `type=record`、`kind=archive` 的变更，用其 `key` 调用 `team_archive_read` 读取最新正文。新版 `team watch` 在处理变更时也会输出最新正文，注意保护终端和日志。
+`team_start.archives` 提供首批摘要。[重连补读](TEAM.md#changes)时若 `team_changes` 出现 `type=record`、`kind=archive` 的变更，用其 `key` 调用 `team_archive_read` 读取最新正文。新版 `team watch` 在处理变更时也会输出最新正文，注意保护终端和日志。
 
 ### 4. 如果已有同名任务
 
 没有同名任务时请省略 `lease`。有同名任务时，只有该任务的有效持有人能写档案。按[任务领取与交接流程](WORK.md#zh)获取租约，在每次 `team_archive_write` 的顶层私下传入 `lease`。令牌和租约由客户端保护，不写入提示词、日志或档案。任务与档案各有版本号，`expectedRevision` 始终取本次要写的对象。新建档案即使关联已有任务，也传 0。
 
-交接或完成任务前先保存档案。下一位编辑者领取后使用自己的新租约。**改档案不会自动创建、更新或完成任务。**
+交接或完成任务前先保存档案。已完成的同名任务没有有效租约，档案只能读取。下一位编辑者领取后使用自己的新租约。**改档案不会自动创建、更新或完成任务。**
 
 ---
 
 <a id="en"></a>
-## English · v3.1.0 development build
+## English · v3.1.0
 
 **Deploy twig on the company server.** Developers keep application repositories in their own workspaces. The server needs no application checkout. Agents use remote MCP to read project rules, browse the development index and maintain six Markdown documents per feature. The server holds the authoritative copy. Members can work without creating local archives or committing them to Git.
 
@@ -121,7 +121,7 @@ team_archive_read({"project":"atlas","key":"checkout"})
 
 ### 1. Deploy the server and connect two members
 
-Start in the **twig development source tree** with a separate test project and data volume. This example uses the default SQLite backend. Substitute your company’s HTTPS domain. [Stop and back up](TEAM.en.md#upgrade) existing instances before upgrading. Keep versions on separate data volumes.
+**New installation.** [Check out twig v3.1.0](../README.en.md#install) and work beside `compose.yaml`. This example uses a separate Compose project and the default SQLite backend. Substitute your company’s HTTPS domain. For an existing server, skip this example. [Stop and back up](TEAM-BACKUP.md#en), then [upgrade with the original project name, volume and settings](TEAM.en.md#upgrade).
 
 ```sh
 export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
@@ -131,7 +131,7 @@ curl -fsS http://127.0.0.1:8578/readyz
 
 Make sure host loopback port 8578 is available. Configure the [HTTPS reverse proxy](TEAM.en.md#deploy). When [creating a project and inviting members](TEAM.en.md#invite), use the same Compose project name by replacing `docker compose exec` with `docker compose -p twig-archives-demo exec`. In project `atlas`, invite Alice and Bob as editors. Optionally invite a third member as a reader to check read-only access.
 
-Each member [connects to remote MCP](TEAM.en.md#connect) with their own member token. Reconnect and refresh the tool list. **Stable v3.0.1 servers lack the three archive tools below.** If a client only supports local stdio or shows an older tool list, check the server build and endpoint, then update the client or its tool allowlist. Older clients can still use `team_context` for specs. It cannot read or update the six documents. Upgrade CLI clients running `team watch` or `team subscription events --follow --auto-ack` before enabling archives. When an `archive` record appears, older watchers can miss its content and older subscription followers can stop without acknowledging the page.
+Each member [connects to remote MCP](TEAM.en.md#connect) with their own member token. Reconnect and refresh the tool list. **Servers running v3.0.1 or earlier lack the three archive tools below.** If a client only supports local stdio or shows an older tool list, check the server build and endpoint, then update the client or its tool allowlist. Older clients can still use `team_context` for specs. It cannot read or update the six documents. Upgrade CLI clients running `team watch` or `team subscription events --follow --auto-ack` before enabling archives. When an `archive` record appears, older watchers can miss its content and older subscription followers can stop without acknowledging the page.
 
 Try this read-only prompt first. The calls below are MCP examples, so keep them out of your shell.
 
@@ -212,10 +212,10 @@ team_archive_write({"project":"atlas","key":"checkout","expectedRevision":2,"doc
 team_archive_read({"project":"atlas","key":"checkout"})
 ```
 
-The development build includes an initial page of summaries in `team_start.archives`. [On reconnect](TEAM.en.md#changes), check `team_changes` for entries with `type=record` and `kind=archive`. Pass their `key` to `team_archive_read` for the latest content. The updated `team watch` also prints the latest documents on changes, so protect its output and logs.
+`team_start.archives` includes up to five summaries. [On reconnect](TEAM.en.md#changes), check `team_changes` for entries with `type=record` and `kind=archive`. Pass their `key` to `team_archive_read` for the latest content. The updated `team watch` also prints the latest documents on changes, so protect its output and logs.
 
 ### 4. When a task has the same key
 
 Omit `lease` if there is no matching task. Otherwise, only the active task holder can write the archive. Follow the [claim and handoff procedure](WORK.md#en). Have the client privately supply the top-level `lease` field on each `team_archive_write` call. Keep tokens and leases out of prompts, logs and documents. Tasks and archives have independent revisions. Set `expectedRevision` to the revision of the object being written. Creating an archive still takes 0 even when the task exists.
 
-Save the archive before handing off or completing the task. The next editor must claim the task and use their own lease. **Archive edits do not automatically create, update or complete tasks.**
+A completed task has no active lease, so its matching archive becomes read-only. Save the archive before handing off or completing the task. The next editor must claim the task and use their own lease. **Archive edits do not automatically create, update or complete tasks.**
