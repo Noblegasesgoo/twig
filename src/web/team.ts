@@ -65,6 +65,8 @@ async function adminRequest(req: IncomingMessage, res: ServerResponse, service: 
   try {
     if (req.url === "/admin/governance") return json(res, 200, service.adminGovernance(token, input));
     if (req.url === "/admin/library") return json(res, 200, service.adminLibrary(token, input));
+    if (req.url === "/admin/permissions") return json(res, 200, service.adminPermissions(token, input));
+    if (req.url === "/admin/reports") return json(res, 200, service.adminReports(token, input));
     if (req.url === "/admin/data") return json(res, 200, service.adminOverview(token, input));
     if (req.url === "/admin/integrations") return json(res, 200, await service.adminIntegration(token, input));
     const result = service.adminAction(token, input);
@@ -90,7 +92,7 @@ export async function handleTeamPage(req: IncomingMessage, res: ServerResponse, 
   if (path === "/messages" || path === "/admin" || path.startsWith("/admin/") || path === "/join" || path.startsWith("/join/")) {
     const origin = pageOrigin(req, external);
     if (!origin) return json(res, 403, { code: "forbidden" });
-    if (req.method === "POST" && ["/admin/library", "/admin/data", "/admin/action", "/admin/integrations", "/admin/governance"].includes(path)) {
+    if (req.method === "POST" && ["/admin/permissions", "/admin/reports", "/admin/library", "/admin/data", "/admin/action", "/admin/integrations", "/admin/governance"].includes(path)) {
       return adminRequest(req, res, service, origin);
     }
   }

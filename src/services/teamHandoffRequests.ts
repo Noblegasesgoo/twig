@@ -1,3 +1,4 @@
+import { permitted, requirePermission } from "./teamPermissions.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -66,7 +67,7 @@ export abstract class TeamHandoffRequests extends TeamSubscriptions {
     return safe(() => this.repos.read(() => {
       const actor = this.member(token);
       const { project, box = "inbox", key, before, limit = 10 } = parse(list, input);
-      if (this.repos.role(project, actor) !== "editor") throw new TeamError("forbidden");
+      requirePermission(this.repos, project, actor, "tasks");
       const rows = this.repos.handoffRequestRows(project, actor, { box, key, before, limit: limit + 1 });
       if (!rows) throw new TeamError("invalid");
       const now = new Date().toISOString();
@@ -79,7 +80,7 @@ export abstract class TeamHandoffRequests extends TeamSubscriptions {
     return this.privateWrite(staged => {
       const actor = this.member(token);
       const { project, action, id, key, expectedRevision, reason, lease, progress } = parse(write, input);
-      if (this.repos.role(project, actor) !== "editor") throw new TeamError("forbidden");
+      requirePermission(this.repos, project, actor, "tasks");
       checkPrivateText(token, key, reason, progress);
       const request = id ?? requestKey(project, actor, key!, expectedRevision!);
       const box = action === "request" || action === "cancel" ? "sent" : "inbox";
@@ -94,7 +95,7 @@ export abstract class TeamHandoffRequests extends TeamSubscriptions {
         const [head] = this.repos.taskHeads({ project, key }, 0, 1);
         const task = head && currentTask(head, new Date().toISOString());
         if (!task || task.revision !== expectedRevision || task.state !== "active" || !task.owner ||
-          this.repos.activeRole(project, task.owner) !== "editor") throw new TeamError("conflict");
+          !permitted(this.repos, project, task.owner, "tasks")) throw new TeamError("conflict");
         if (task.owner === actor) throw new TeamError("invalid");
         const audit = String(this.repos.audit({}, 1)[0]?.id ?? 0);
         this.appendLibrary(staged, project, "handoff_request", request, 0, {
@@ -114,7 +115,7 @@ export abstract class TeamHandoffRequests extends TeamSubscriptions {
     return this.privateWrite(staged => {
       const actor = this.member(token);
       const { project, key, expectedRevision, session, lease, recipients, progress } = parse(auto, input);
-      if (this.repos.role(project, actor) !== "editor") throw new TeamError("forbidden");
+      requirePermission(this.repos, project, actor, "tasks");
       const [head] = this.repos.taskHeads({ project, key }, 0, 1);
       const now = new Date().toISOString();
       const task = head && currentTask(head, now);
@@ -128,7 +129,7 @@ export abstract class TeamHandoffRequests extends TeamSubscriptions {
         const id = requestKey(project, recipient, key, expectedRevision);
         const [row] = this.repos.handoffRequestRows(project, actor, { box: "inbox", id, key, limit: 1 }) ?? [];
         if (!row || row.author !== recipient || requestView(project, row, now).status !== "pending" ||
-          this.repos.activeRole(project, recipient) !== "editor") continue;
+          !permitted(this.repos, project, recipient, "tasks")) continue;
         const { reason, ...result } = this.resolveRequest(staged, actor, project, row, "accept", lease, shared);
         return result;
       }
@@ -158,6 +159,7 @@ export abstract class TeamHandoffRequests extends TeamSubscriptions {
 
   // 与普通交接共用校验、任务事件和审计。私有请求的处理结果与交接同事务发布。
   private acceptHandoff(staged: StagedFiles, actor: string, input: TeamTaskWriteInput) {
+    if (!input.to || !permitted(this.repos, input.project, input.to, "tasks")) throw new TeamError("conflict");
     this.checkGate(input);
     this.checkCapture(input, actor);
     const fileId = randomUUID();

@@ -408,7 +408,7 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Version | Status | Focus |
 | --- | --- | --- |
-| v2.9.0 | Planned | Team governance · Fine-grained permissions, auditing, backup and recovery, and collaboration metrics |
+| v2.9.0 | In development | Team governance · [Per-member project permissions](docs/TEAM-PERMISSIONS.md#english), [audit filters, export and collaboration reports](docs/TEAM-REPORTS.md#english), [offline SQLite backup and restore to a new directory](docs/TEAM-BACKUP.md#en) |
 | v3.0.0 | Planned | AI development platform for teams · Unify administration, cover the full development workflow, standardize deployment and improve reliability |
 
 ### Released in v2.8.0 · Agent collaboration

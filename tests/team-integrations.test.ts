@@ -268,12 +268,24 @@ it("外部驱动错误脱敏，审计发布失败时回滚轮换且不返回业�
 
 it.each([
   ["ungrant", "forbidden"], ["rotate", "conflict"], ["revoke", "forbidden"], ["member", "unauthorized"],
-  ["authorize", "forbidden"],
+  ["authorize", "forbidden"], ["deny", "forbidden"], ["deny-reset", "conflict"],
+  ["regrant", "conflict"], ["role-cycle", "conflict"],
 ])("查询途中 %s，丢弃已取回的业务行且不记成功审计", async (action, error) => {
   const id = await createSource();
   vi.mocked(sourcePreview).mockImplementationOnce(async () => {
     if (action === "ungrant") service.ungrant(project, "reader");
-    else if (action === "member") service.rotate("reader");
+    else if (action === "regrant" || action === "role-cycle") {
+      const peer = new TeamService(dir);
+      try {
+        if (action === "regrant") peer.ungrant(project, "reader");
+        else peer.grant(project, "reader", "editor");
+        peer.grant(project, "reader", "reader");
+      } finally { peer.close(); }
+    } else if (action === "deny" || action === "deny-reset") {
+      const scope = { project, member: "reader" };
+      service.hostPermissions({ ...scope, action: "update", expectedRevision: 0, denied: ["sources"] });
+      if (action === "deny-reset") service.hostPermissions({ ...scope, action: "reset", expectedRevision: 1 });
+    } else if (action === "member") service.rotate("reader");
     else if (action === "authorize") await manage({ action, id, expectedRevision: 2, tables: [] });
     else await manage({ action, id, expectedRevision: 2, ...(action === "rotate" && { value: replacement }) });
     return preview;
@@ -303,4 +315,15 @@ it("目录返回前复核管理员身份和版本，旧目录无法覆盖并发�
   expect(await manage({ action: "authorize", ...ref, tables: [grant] }, 409)).toEqual({ code: "conflict" });
   expect(stored(id).item).toMatchObject({ tables: [], revision: 2 });
   expect(audit(id).map(e => e.action)).toEqual(["source.create", "source.rotate"]);
+});
+
+it("同一成员在另一项目的授权变动、同项目其他成员的变化不影响当前预览", async () => {
+  const id = await createSource();
+  vi.mocked(sourcePreview).mockImplementationOnce(async () => {
+    service.grant("other", "reader", "editor");
+    service.grant(project, "editor", "reader");
+    return preview;
+  });
+  expect(await tool("team_source_preview", { project, source: id, ...grant })).toEqual(preview);
+  expect(audit(id).at(-1)).toMatchObject({ actor: "reader", action: "source.read" });
 });

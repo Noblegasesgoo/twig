@@ -4,7 +4,7 @@ import { TeamConnection, teamDatabaseConfig, type Parameter, type TeamSqlConfig 
 import Database from "better-sqlite3";
 import type { ProjectRecords, ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
 import type {
-  TeamAdminProject, TeamAdminQuery, TeamAuditData, TeamAuditEntry,
+  TeamAdminProject, TeamAdminQuery, TeamAuditData, TeamAuditEntry, TeamReportQuery,
   TeamAccess, TeamChange, TeamContextInput, TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemorySearchInput,
   TeamHandoffRequestRow, TeamInvitation, TeamInvitationEvent, TeamInvitationState,
   TeamLibraryKind, TeamMessage, TeamStoredRecord, TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
@@ -856,7 +856,7 @@ export class TeamRepositories {
       .run(project, randomBytes(16).toString("hex"), Number(id));
   }
 
-  private eventField(field: "state" | "to" | "owner" | "expiresAt" | "scope") {
+  private eventField(field: "state" | "to" | "owner" | "expiresAt" | "scope" | "action" | "author" | "createdAt") {
     if (this.storageKind() === "postgresql") return `(e.event::json->>'${field}')`;
     const json = `json_extract(e.event,'$.${field}')`;
     return this.storageKind() === "mysql" ? `json_unquote(${json})` : json;
@@ -913,6 +913,14 @@ export class TeamRepositories {
       .pluck().get(project, member) as TeamRole | undefined;
   }
 
+  // 授权可能先撤销再恢复为同一角色。只在管理权限或跨事务查询业务库时读取，
+  // 沿 (project,id) 索引倒查。启用审计前的历史授权从 0 开始。
+  grantVersion(project: string, member: string): number {
+    return Number(this.db.prepare(`SELECT id FROM team_audit WHERE project=? AND target=?
+      AND action IN ('grant','ungrant','invite.redeem') ORDER BY id DESC LIMIT 1`)
+      .pluck().get(project, member) ?? 0);
+  }
+
   revision(project: string, kind: TeamStoredRecord["kind"], key: string) {
     return this.db.prepare(`SELECT COALESCE(MAX(revision),0) FROM team_records
       WHERE project=? AND kind=? AND key=?`).pluck().get(project, kind, key) as number;
@@ -929,7 +937,7 @@ export class TeamRepositories {
     // 必须一并撤回，连草稿的键、作者和游标也不能对成员公开。
     if (record.kind === "capture" || record.kind === "experience" || record.kind === "governance" ||
       record.kind === "message" || record.kind === "receipt" || record.kind === "unread" ||
-      record.kind === "subscription" || record.kind === "handoff_request" || record.kind === "plan") {
+      record.kind === "subscription" || record.kind === "handoff_request" || record.kind === "plan" || record.kind === "permissions") {
       if (this.storageKind() === "sqlite") {
         const removed = this.db.prepare(`DELETE FROM team_changes WHERE id=(SELECT MAX(id) FROM team_changes)
           AND project=? AND record_id=?`).run(record.project, row.lastInsertRowid);
@@ -1017,7 +1025,7 @@ export class TeamRepositories {
         AND ${audit} IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM team_audit x WHERE x.id>CAST(${audit} AS ${integer}) AND x.target=r.author
           AND (x.action='member.revoke' OR (x.project=r.project AND
-            (x.action='ungrant' OR (x.action='grant' AND x.role='reader'))))
+            (x.action IN ('ungrant','permissions.tasks_revoked') OR (x.action='grant' AND x.role='reader'))))
         ) THEN e.revision END AS active_revision
       FROM team_records r LEFT JOIN team_records a
         ON a.project=r.project AND a.kind=r.kind AND a.key=r.key AND a.revision=2
@@ -1373,6 +1381,55 @@ export class TeamRepositories {
     return { id: Number(row.lastInsertRowid), createdAt, ...data };
   }
 
+  private taskStateSql() {
+    return `CASE
+        WHEN t.done=1 THEN 'done'
+        WHEN t.assignee IS NOT NULL AND ${this.eventField("to")} IS NOT NULL THEN 'handoff'
+        WHEN t.assignee IS NOT NULL AND ${this.eventField("expiresAt")}>@now THEN 'active'
+        WHEN EXISTS (SELECT 1 FROM team_task_dependencies d JOIN team_tasks p
+          ON p.project=d.project AND p.key=d.dependency
+          WHERE d.project=t.project AND d.key=t.key AND p.done=0) THEN 'blocked'
+        ELSE 'todo' END`;
+  }
+
+  reportMembers(project: string) {
+    return this.db.prepare("SELECT member FROM team_grants WHERE project=?").pluck().all(project) as string[];
+  }
+
+  reportTasks(project: string, now: string) {
+    return this.db.prepare(`WITH current_tasks AS (
+      SELECT t.assignee, ${this.taskStateSql()} AS state
+      FROM team_tasks t JOIN team_task_events e USING(project,cursor) WHERE t.project=@project
+    ) SELECT state,assignee,COUNT(*) AS count FROM current_tasks GROUP BY state,assignee`)
+      .all({ project, now }) as { state: keyof TeamAdminProject["tasks"]; assignee: string | null; count: number }[];
+  }
+
+  // v3/v4 task events predate auditing. Count committed transitions, using the event's own clock.
+  reportFlow({ project, from, until }: TeamReportQuery) {
+    const conditions = ["e.project=@project", `${this.eventField("action")} IN ('claim','complete','handoff')`];
+    if (from) conditions.push(`${this.eventField("createdAt")}>=@from`);
+    if (until) conditions.push(`${this.eventField("createdAt")}<@until`);
+    return this.db.prepare(`SELECT ${this.eventField("author")} AS author, ${this.eventField("action")} AS action,
+      COUNT(*) AS count FROM team_task_events e WHERE ${conditions.join(" AND ")} GROUP BY author,action`)
+      .all({ project, from, until }) as { author: string; action: "claim" | "complete" | "handoff"; count: number }[];
+  }
+
+  reportAudit({ project, actor, action, from, until, before }: TeamReportQuery, limit: number): TeamAuditEntry[] {
+    // Personal memory leaves a targetless receipt in the instance audit. Exclude it before LIMIT.
+    const conditions = ["project=@project", "(target IS NOT NULL OR action NOT IN ('memory.write','memory.invalidate'))"];
+    if (actor) conditions.push("actor=@actor");
+    if (action) conditions.push("action=@action");
+    if (from) conditions.push("createdAt>=@from");
+    if (until) conditions.push("createdAt<@until");
+    if (before !== undefined) conditions.push("id<@before");
+    const rows = this.db.prepare(`SELECT id,createdAt,actor,action,project,target,role,revision FROM team_audit
+      WHERE ${conditions.join(" AND ")} ORDER BY id DESC LIMIT @limit`)
+      .all({ project, actor, action, from, until, before, limit }) as TeamAuditEntry[];
+    return rows.map(({ target, role, revision, ...row }) => ({
+      ...row, ...(target && { target }), ...(role && { role }), ...(revision != null && { revision }),
+    }));
+  }
+
   audit({ project, actor, before }: TeamAdminQuery, limit: number): TeamAuditEntry[] {
     const conditions = [];
     if (project) conditions.push("project=@project");
@@ -1389,14 +1446,7 @@ export class TeamRepositories {
   adminProjects(now: string): TeamAdminProject[] {
     // 只聚合每项任务的当前版本。失权或过期后的状态与 currentTask 的读取规则一致。
     const rows = this.db.prepare(`WITH task_states AS (
-      SELECT t.project, CASE
-        WHEN t.done=1 THEN 'done'
-        WHEN t.assignee IS NOT NULL AND ${this.eventField("to")} IS NOT NULL THEN 'handoff'
-        WHEN t.assignee IS NOT NULL AND ${this.eventField("expiresAt")}>@now THEN 'active'
-        WHEN EXISTS (SELECT 1 FROM team_task_dependencies d JOIN team_tasks p
-          ON p.project=d.project AND p.key=d.dependency
-          WHERE d.project=t.project AND d.key=t.key AND p.done=0) THEN 'blocked'
-        ELSE 'todo' END AS state
+      SELECT t.project, ${this.taskStateSql()} AS state
       FROM team_tasks t JOIN team_task_events e USING(project,cursor)
     ), totals AS (
       SELECT project,state,COUNT(*) AS count FROM task_states GROUP BY project,state
@@ -1586,4 +1636,83 @@ export function scanCacheStore(file: string, identity: string, resume: boolean, 
       close,
     };
   });
+}
+
+// 这五份投影与追加写入时的 JSON 一致。记忆的 status 按写入时刻重建，不能按备份时间判断。
+function* teamBackupArchives(db: Database.Database) {
+  const projections = {
+    records: "SELECT file_id,project,kind,key,revision,content,author,createdAt FROM team_records",
+    memories: `SELECT file_id,project,scope,NULLIF(feature,'') feature,key,revision,content,source,author,
+      createdAt,expiresAt,reason,CASE WHEN invalidated THEN 'invalidated'
+        WHEN expiresAt<=createdAt THEN 'expired' ELSE 'active' END status FROM team_memories`,
+    tasks: `SELECT e.file_id,e.event,e.project,e.key,e.cursor,e.revision,t.cursor AS head,t.done,
+      t.assignee,t.lease_hash IS NOT NULL AS leased,
+      CASE WHEN e.cursor=t.cursor THEN (SELECT json_group_array(d.dependency)
+        FROM team_task_dependencies d WHERE d.project=e.project AND d.key=e.key) END AS dependencies
+      FROM team_task_events e LEFT JOIN team_tasks t USING(project,key)`,
+    invitations: `SELECT e.file_id,i.id,i.project,i.member,i.role,i.expiresAt,e.action,e.createdAt
+      FROM team_invitation_events e JOIN team_invitations i ON i.id=e.invitation`,
+    audit: "SELECT file_id,id,createdAt,actor,action,project,target,role,revision FROM team_audit",
+  };
+  for (const [folder, sql] of Object.entries(projections)) {
+    const rows = db.prepare<[], { file_id: string; [key: string]: unknown }>(sql + " ORDER BY file_id");
+    for (const { file_id, ...row } of rows.iterate()) {
+      const expected = folder === "tasks" ? JSON.parse(row.event as string)
+        : Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
+      if (folder === "tasks") {
+        if (["project", "key", "cursor", "revision"].some(field => row[field] !== expected[field]) ||
+            typeof row.head !== "number" || row.head < expected.cursor) {
+          throw new Error("团队任务与事件不一致");
+        }
+        if (row.head === expected.cursor) {
+          // 旧版撤权可直接清空指派和租约，历史快照仍可能显示原持有人。
+          if (row.done !== Number(expected.state === "done") ||
+              (row.assignee !== null && row.assignee !== (expected.owner ?? expected.to)) ||
+              row.leased !== Number(row.assignee !== null && expected.state === "active")) {
+            throw new Error("团队任务状态与事件不一致");
+          }
+          // 仅核对最新事件。按 (project,key) 主键前缀查询，数据库顺序可不同于声明顺序。
+          const dependencies: string[] = JSON.parse(row.dependencies as string);
+          const declared = new Set<string>(expected.dependsOn);
+          if (!Array.isArray(expected.dependsOn) || declared.size !== expected.dependsOn.length ||
+              declared.size !== dependencies.length || dependencies.some(key => !declared.has(key))) {
+            throw new Error("团队任务依赖与事件不一致");
+          }
+        }
+      }
+      yield { folder, id: file_id, expected };
+    }
+  }
+}
+
+/** 文件源必须真正取得独占锁，readonly 的 BEGIN EXCLUSIVE 实际仍可并发写入。
+ * 校验/恢复只打开已读取的备份字节，避免路径二次打开及 SQLite 修改输入。 */
+export function withTeamBackup<T>(source: string | Buffer, inspect: (
+  bytes: Buffer, archives: ReturnType<typeof teamBackupArchives>,
+  integrations: Iterable<{ id: string; payload: string; revision: number }>,
+) => T): T {
+  const db = new Database(source, { readonly: Buffer.isBuffer(source), fileMustExist: true, timeout: 0 });
+  try {
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY");
+    const run = db.transaction(() => {
+      // v7 标准 DDL 的摘要（按对象名排序，折叠空白）。拒绝同名但被替换的触发器及额外对象。
+      // ANALYZE 可按需创建 SQLite 内部统计表。仅接受其原生定义。
+      const schema = db.prepare<[], string>(`SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL
+        AND NOT (type='table' AND (
+          (name='sqlite_stat1' AND sql='CREATE TABLE sqlite_stat1(tbl,idx,stat)') OR
+          (name='sqlite_stat4' AND sql='CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)')
+        )) ORDER BY name`)
+        .pluck().all().map(sql => sql.replace(/\s+/g, " "));
+      if (db.pragma("user_version", { simple: true }) !== 7 ||
+          hash("sha256", JSON.stringify(schema)) !== "3c3a54a955c2bc25569a39c9c5e36176ca991cb2eb7a492dab106aad176fe57d" ||
+          db.pragma("integrity_check", { simple: true }) !== "ok" ||
+          db.prepare("PRAGMA foreign_key_check").get() ||
+          db.prepare(`SELECT 1 FROM team_tasks t JOIN team_task_events e USING(project,cursor)
+            WHERE t.key<>e.key LIMIT 1`).get()) throw new Error("团队库校验失败");
+      const integrations = db.prepare<[], { id: string; payload: string; revision: number }>(
+        "SELECT id,payload,revision FROM team_integrations");
+      return inspect(typeof source === "string" ? db.serialize() : source, teamBackupArchives(db), integrations.iterate());
+    });
+    return typeof source === "string" ? run.exclusive() : run.deferred();
+  } finally { db.close(); }
 }

@@ -1,9 +1,13 @@
+import { registerTeamBackup } from "./teamBackupCli.js";
+import { registerTeamReports } from "./teamReportsCli.js";
+import { integer, project as remoteProject, remote } from "./teamRemoteCli.js";
 import { registerTeamMessages } from "./teamMessagesCli.js";
 import { registerTeamWork } from "./teamWorkCli.js";
 import { registerBrief } from "./briefCli.js";
 import { registerTeamScan } from "./teamScanCli.js";
 import { registerTeamWatch } from "./teamWatchCli.js";
 import { registerTeamGit } from "./teamGitCli.js";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
@@ -21,10 +25,34 @@ export function registerTeamCommands(program: Command): void {
   registerTeamWatch(team);
   registerTeamMessages(team);
   registerTeamWork(team);
+  registerTeamReports(team);
+  registerTeamBackup(team);
 
-  async function withTeam(action: (service: TeamService) => void | Promise<void>) {
+  remoteProject(team.command("my-permissions").description("向团队服务查询本人在项目中的实际权限"))
+    .action(opts => remote(opts, call => call("team_permissions")));
+
+  team.command("permissions <project> <member>").description("主机查看或收紧成员的项目权限")
+    .allowExcessArguments(false)
+    .option("--role <role>", "修改时复核读取到的项目角色 reader 或 editor")
+    .option("--grant-version <n>", "复核读取到的 grantVersion，防止撤权后重新授权使旧操作生效", integer)
+    .option("--deny <keys...>", "替换限制列表，可用 tasks plans records memory messages sources")
+    .option("--reset", "清空限制，恢复项目角色的原权限")
+    .option("--revision <n>", "更新或重置前必须读取当前权限版本", integer)
+    .action((project, member, opts) => {
+      const write = opts.deny || opts.reset;
+      if ((!write && (opts.role !== undefined || opts.grantVersion !== undefined)) ||
+        (opts.deny && opts.reset) || Boolean(write) !== (opts.revision !== undefined))
+        throw new Error("仅修改时提供 --revision，并且只选 --deny 或 --reset 之一");
+      const input = { project, member, ...(write && { expectedRevision: opts.revision, expectedRole: opts.role, expectedGrant: opts.grantVersion,
+        ...(opts.reset ? { action: "reset" } : { action: "update", denied: opts.deny }) }) };
+      return withTeam(service => { console.log(JSON.stringify(service.hostPermissions(input), null, 2)); }, true);
+    });
+
+  async function withTeam(action: (service: TeamService) => void | Promise<void>, existing = false) {
     const dir: string = team.opts().dataDir ?? process.env.TWIG_TEAM_HOME ?? join(homedir(), ".twig-team");
     if (!dir.trim()) throw new Error("请指定有效的团队数据目录");
+    if (existing && process.env.TWIG_TEAM_DATABASE_URL === undefined && process.env.TWIG_TEAM_DATABASE_URL_FILE === undefined &&
+      !existsSync(join(dir, "team.db"))) throw new Error("未找到团队数据库，请核对团队数据目录");
     const { TeamService } = await import("./services/teamService.js");
     const service = new TeamService(resolve(dir));
     try {

@@ -1,3 +1,4 @@
+import { permitted, requirePermission } from "./teamPermissions.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -90,7 +91,7 @@ export abstract class TeamLibrary extends TeamIntegrations {
     return this.audited(staged => {
       const actor = this.member(token);
       const { project, ...draft } = parse(proposal, input);
-      if (this.repos.role(project, actor) !== "editor") throw new TeamError("forbidden");
+      requirePermission(this.repos, project, actor, "records");
       if (this.repos.revision(project, "spec", draft.key) !== draft.expectedRevision) throw new TeamError("conflict");
       const target = randomUUID();
       const revision = this.appendLibrary(staged, project, "proposal", target, 0, { pending: true, ...draft }, actor);
@@ -209,7 +210,7 @@ export abstract class TeamLibrary extends TeamIntegrations {
         if (!row || row.revision !== 1 || expectedRevision !== 1) throw new TeamError("conflict");
         const draft = JSON.parse(row.content);
         if (cmd.approve) {
-          if (this.repos.activeRole(project, row.author) !== "editor") throw new TeamError("forbidden");
+          if (!permitted(this.repos, project, row.author, "records")) throw new TeamError("forbidden");
           this.appendLibrary(staged, project, "spec", draft.key, draft.expectedRevision, draft.content, row.author);
         }
         const version = this.appendLibrary(staged, project, "proposal", key, expectedRevision, { pending: false, approved: cmd.approve });

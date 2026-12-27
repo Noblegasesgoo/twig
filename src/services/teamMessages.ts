@@ -1,3 +1,4 @@
+import { requirePermission } from "./teamPermissions.js";
 import { z } from "zod";
 import type { TeamMessage, TeamMessagePage } from "../domain/types.js";
 import { StagedFiles } from "./stagedFiles.js";
@@ -96,7 +97,7 @@ export abstract class TeamMessages extends TeamGovernance {
       const from = this.member(token);
       const cmd = parse(send, input);
       const { project, to, content, requestId, agent, replyTo } = cmd;
-      if (this.repos.role(project, from) !== "editor") throw new TeamError("forbidden");
+      requirePermission(this.repos, project, from, "messages");
       if (to === from || !this.repos.activeRole(project, to)) throw new TeamError("invalid");
       checkPrivateText(token, content, cmd.feature, agent);
       if (requestId.includes(token) || requestId === digest(token)) throw new TeamError("invalid");

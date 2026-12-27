@@ -1,3 +1,4 @@
+import { requirePermission } from "./teamPermissions.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Integration, SourceItem, SourceTable } from "../domain/integrations.js";
@@ -137,8 +138,7 @@ export abstract class TeamIntegrations extends TeamAdmin {
   private memberForSource(token: string, project: string) {
     const member = this.repos.authenticate(digest(token));
     if (!member) throw new TeamError("unauthorized");
-    if (!this.repos.role(project, member)) throw new TeamError("forbidden");
-    return member;
+    return requirePermission(this.repos, project, member, "sources");
   }
 
   sources(token: string, input: z.infer<typeof listQuery>) {
@@ -159,7 +159,7 @@ export abstract class TeamIntegrations extends TeamAdmin {
   async previewSource(token: string, input: z.infer<typeof sourceQuery>) {
     const { source, project, table, columns, limit = 10 } = parse(sourceQuery, input);
     const grant = () => {
-      const actor = this.memberForSource(token, project);
+      const { member: actor, revision: permissionRevision } = this.memberForSource(token, project);
       const raw = this.repos.integration(source);
       if (!raw) throw new TeamError("forbidden");
       const row = unpack(raw);
@@ -169,7 +169,8 @@ export abstract class TeamIntegrations extends TeamAdmin {
       }
       requireEndpoint(item);
       checkPolicy([{ table, columns }], item.tables);
-      return { actor, item, password: openValue(row) };
+      const grantVersion = this.repos.grantVersion(project, actor);
+      return { actor, grantVersion, permissionRevision, item, password: openValue(row) };
     };
     const before = safe(() => this.repos.read(grant));
     const result = await external(async () => {
@@ -178,8 +179,10 @@ export abstract class TeamIntegrations extends TeamAdmin {
     });
     // A revocation or rotation during the query invalidates the entire response.
     return this.audited(() => {
-      const { actor, item } = grant();
-      if (actor !== before.actor || item.revision !== before.item.revision) throw new TeamError("conflict");
+      const { actor, item, permissionRevision, grantVersion } = grant();
+      if (actor !== before.actor || item.revision !== before.item.revision ||
+        permissionRevision !== before.permissionRevision || grantVersion !== before.grantVersion)
+        throw new TeamError("conflict");
       return { result, audit: { actor, action: "source.read", project, target: source, revision: item.revision } };
     });
   }

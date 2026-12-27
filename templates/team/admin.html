@@ -102,6 +102,38 @@
     </div>
   </main>
 
+  <template id="project-report">
+    <section aria-labelledby="report-title">
+      <h2 id="report-title">协作统计</h2>
+      <form class="report-range" autocomplete="off">
+        <label>开始日期<input id="report-from" type="date"></label>
+        <label>结束日期<input id="report-through" type="date"></label>
+        <button class="secondary" type="submit">应用日期</button>
+        <button class="quiet" id="report-clear" type="button">全部日期</button>
+      </form>
+      <p class="muted">按本地日期统计领取、交接、完成次数和审计记录，含首尾两天。当前任务不受日期限制。</p>
+      <div id="report-tasks"></div>
+      <table class="activity">
+        <caption>成员协作情况</caption>
+        <thead>
+          <tr>
+            <th rowspan="2" scope="col">成员</th>
+            <th colspan="2" scope="colgroup">当前任务</th>
+            <th colspan="3" scope="colgroup" id="report-period">全部日期</th>
+          </tr>
+          <tr>
+            <th scope="col">持有</th>
+            <th scope="col">待接手</th>
+            <th scope="col">领取</th>
+            <th scope="col">交接</th>
+            <th scope="col">完成</th>
+          </tr>
+        </thead>
+        <tbody id="report-members"></tbody>
+      </table>
+    </section>
+  </template>
+
   <dialog id="editor" aria-labelledby="editor-title" aria-describedby="instructions">
     <form id="action-form" autocomplete="off">
       <h2 id="editor-title"></h2>
