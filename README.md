@@ -69,15 +69,21 @@ node dist/cli.js team watch --url https://twig.example.com/mcp --project shop --
 
 **部署一次，每位成员都能用自己的 Agent 接手工作。** 管理员在服务器上创建项目并发出一次性邀请。成员加入后，把接入语句发给自己的 Agent，就能按权限读取团队规范、决策、进度和有出处的记忆。
 
-### 🎬 从邀请到交接
+### 🎬 v3.0.0 实测 · 两个人同时领取，谁能继续编辑？
 
-ming 把退款通知的去重任务交给 ling。ling 的 Agent 读取项目约定，接手任务并写下去重规则。ming 随后就能查到这条记忆和完成记录。
+Ben 和 Cleo 同时领取同一笔退款任务。Cleo 先领到，Ben 随后申请接手。Cleo 同意后，旧租约失效，Ben 重新领取并核对可编辑范围。只读成员 Dana 最后核对交付结果。
 
-[![twig v1.5.0 实录，邀请成员、接入 Agent、交接退款任务并核对审计记录](docs/images/twig-1.5.0-team-zh.gif)](docs/images/twig-1.5.0-team-zh.gif)
+[![两人同时领取退款任务，Cleo 领取成功并同意 Ben 接手，Dana 核对交付结果](docs/images/twig-3.0.0-team-zh.gif)](docs/images/twig-3.0.0-team-zh.gif)
 
-[查看原图](docs/images/twig-1.5.0-team-zh.gif) · [部署与升级](docs/TEAM.md) · [成员接入](docs/TEAM.md#connect)
+在一台 Mac 上用四个成员账号和独立的管理员凭据测试。动图节选自 MCP、CLI 和管理接口的实际请求与返回，已隐去凭据。
 
-演示录制于 v1.5.0，使用测试项目。管理页与邀请页为浏览器实录，Agent 画面展示 MCP SDK 的实际返回摘要。
+### 从审核到确认交付
+
+管理员审核购物车数量的边界测试。审核通过后，成员通过 MCP 完成任务，管理员再确认交付。三个步骤可以分别核对。
+
+[![管理员审核购物车数量边界测试，成员完成任务后管理员确认交付](docs/images/twig-3.0.0-admin-zh.gif)](docs/images/twig-3.0.0-admin-zh.gif)
+
+[交付流程](docs/DELIVERY.md#zh) · [部署与升级](docs/TEAM.md) · [成员接入](docs/TEAM.md#connect) · [早期邀请演示（v1.5.0）](docs/images/twig-1.5.0-team-zh.gif)
 
 ### 接入你的项目
 
@@ -222,6 +228,16 @@ Claude Code 使用项目的 `.mcp.json` 文件。
 ```
 
 完整工作约定见 [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md)——**该文件整段可作为系统提示词发给任意 Agent，跨机器通用**。
+
+### 🎬 本机交接 · 什么时候要重跑测试？
+
+S1 跑通 5 个测试，交接时请 S2 补测午夜时段。S2 新增用例后，`twig check` 提示原验证结果已过期。运行 `twig run-quality` 重测，6 个用例全部通过，警告消失。
+
+[![S1 交接时段合并功能，S2 补测午夜场景并重新验证](docs/images/twig-3.0.0-local-zh.gif)](docs/images/twig-3.0.0-local-zh.gif)
+
+这是 v3.0.0 终端输出节选。两个会话共用同一个本地库。
+
+**从 Git 接手（开发分支）**　`start-feature` 开工和 `update-status` 更新状态时会同步写入当前进度和开发索引。旧档案出现 `status-consistency` 警告时，先核对实际进度，再用 `twig update-status --key merge --status 验证中` 登记确认的状态。请按实际功能和状态替换示例值，检查并暂存档案后再交接。新库执行 `twig init` 会从索引重建状态，接手人需核对分支并重新取锁。
 
 <a name="how-it-works"></a>
 ## 🌳 架构

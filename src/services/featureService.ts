@@ -3,7 +3,7 @@ import { maxDecision } from "./decisionService.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Feature, Project } from "../domain/types.js";
-import { assertFeatureStatus, FEATURE_STATUSES, resolveStaleLockHours, SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
+import { assertFeatureKey, assertFeatureStatus, FEATURE_STATUSES, resolveStaleLockHours, SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
@@ -146,7 +146,7 @@ export class FeatureService {
   appendSession(key: string, title: string, content: string, startedAt: string, endedAt: string | null): { path: string; seq: number } {
     const archive = new ArchiveService(this.project);
     const feature = this.repos.getFeature(this.project.id, key);
-    archive.initFeature(key, feature?.title ?? title);
+    archive.initFeature(key, feature?.title ?? title, { state: feature, seedOnly: true });
     const entry = this.repos.appendSession(this.project.id, key, title, content, startedAt, endedAt,
       maxSession(join(archive.featureDir(key), "会话记录.md")));
     const seq = entry.seq;
@@ -161,7 +161,8 @@ export class FeatureService {
   /** 写入穿透：追加决策记录（文件 + db + 同步基线）。seq 由库原子分配。 */
   appendDecision(key: string, title: string, body: string): { path: string; seq: number } {
     const archive = new ArchiveService(this.project);
-    archive.initFeature(key, key);
+    const feature = this.repos.getFeature(this.project.id, key);
+    archive.initFeature(key, feature?.title ?? key, { state: feature, seedOnly: true });
     const seq = this.repos.appendDecision(this.project.id, key, title, body,
       maxDecision(join(archive.featureDir(key), "决策记录.md"))).seq;
     const text = [`## D-${seq}：${title}`, ``, body, ``].join("\n");
@@ -174,7 +175,12 @@ export class FeatureService {
   updateStatus(key: string, status: string, mainSession?: string, title?: string) {
     const s = status.trim();
     assertFeatureStatus(s);
-    return this.repos.upsertFeature(this.project.id, key, { status: s, mainSession, title });
+    assertFeatureKey(key);
+    return this.repos.transaction(() => {
+      const feature = this.repos.upsertFeature(this.project.id, key, { status: s, mainSession, title });
+      this.sync.writeFeature(feature);
+      return feature;
+    });
   }
 
   /** 获取主处理锁：同一功能同一时刻只允许一个 Session。持有者重入返回 acquired=true。 */
@@ -204,7 +210,7 @@ export class FeatureService {
   /**
    * 换机状态重建（init 步骤）：扫描 features/ 目录与开发索引，把 db 中无记录的功能 key
    * 回写为 db 元数据（title/status 取自开发索引行；索引缺失/损坏时降级为默认标题 + 待澄清）。
-   * db 已有记录一律不动（db 为准）；主 Session 无法从档案得知，一律置空并在 notes 中说明。
+   * db 已有记录一律不动（db 为准）；档案记录的会话仅供追溯，不继承另一台机器的会话、锁或分支。
    * 幂等：重复执行只补新出现的 key。
    */
   rebuildFromArchive(): {
@@ -213,7 +219,8 @@ export class FeatureService {
     notes: string[];
   } {
     const archive = new ArchiveService(this.project);
-    const keys = [...new Set([...archive.listFeatureKeysOnDisk(), ...archive.listFeatureKeysInIndex()])].sort();
+    const rows = archive.indexRows();
+    const keys = [...new Set([...archive.listFeatureKeysOnDisk(), ...rows.keys()])].sort();
     const restored: { key: string; title: string; status: string }[] = [];
     const skipped: string[] = [];
     const notes: string[] = [];
@@ -227,7 +234,7 @@ export class FeatureService {
         skipped.push(key);
         continue;
       }
-      const row = archive.indexRow(key);
+      const row = rows.get(key);
       const raw = row?.status ?? "";
       const status = (FEATURE_STATUSES as readonly string[]).includes(raw) ? raw : "待澄清";
       if (row?.status && status !== row.status) {
@@ -238,7 +245,7 @@ export class FeatureService {
       restored.push({ key, title: row?.title ?? key, status });
     }
     if (restored.length > 0) {
-      notes.push("主处理 Session 无法从档案得知，已置空；如需恢复请 update-status --session");
+      notes.push("不会继承主处理 Session、锁或登记分支。请核对本地分支，用自己的会话取锁后再执行 update-status --session");
     }
     return { restored, skipped, notes };
   }
@@ -253,7 +260,8 @@ export class FeatureService {
     ops: { check?: string[]; uncheck?: string[]; append?: string[] },
   ): { path: string; updated: number; appended: number; items: ReturnType<ArchiveService["checklistItems"]> } {
     const archive = new ArchiveService(this.project);
-    archive.initFeature(key, key); // 确保六件套与清单文件存在（幂等，已有文件保留）
+    const feature = this.repos.getFeature(this.project.id, key);
+    archive.initFeature(key, feature?.title ?? key, { state: feature, seedOnly: true }); // 确保六件套与清单文件存在（幂等，已有文件保留）
     const target = join(archive.featureDir(key), "验收清单.md");
     const lines = readFileSync(target, "utf8").split("\n");
     const items = archive.checklistItems(key);

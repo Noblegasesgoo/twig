@@ -1,10 +1,58 @@
-import { checkedPath } from "./dataPaths.js";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { checkedPath, readText } from "./dataPaths.js";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { SIX_FILES, type Project, type SixFile, assertFeatureKey } from "../domain/types.js";
+import { SIX_FILES, type Feature, type Project, type SixFile, assertFeatureKey } from "../domain/types.js";
 import { archiveBase, archiveDir, specFilePath } from "./archivePaths.js";
 import { loadTemplate, render } from "./specService.js";
+
+type Registration = Pick<Feature, "status" | "mainSession">;
+interface InitOptions {
+  state?: Registration;
+  /** 旧库延迟建档时只给新文件填入已有登记，不覆盖已存在的元数据。 */
+  seedOnly?: boolean;
+  stage?: boolean;
+  record?: (path: string, before: string | undefined) => void;
+}
+type Change = { path: string; before?: string; after: string };
+
+// 同目录替换，写入中途失败不会截断已有的手工档案。
+function writeChange({ path, before, after }: Change) {
+  if (before === undefined) return writeFileSync(path, after, { flag: "wx" });
+  const tmp = path + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(tmp, after, { flag: "wx", mode: statSync(path).mode });
+    if (readText(path) !== before) throw new Error("档案已变化，请重试：" + path);
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+// 只读页首元数据，历史记录和示例中的同名字段不参与同步。
+function progressHeader(text: string) {
+  const end = text.search(/^(?:#{2,}\s| {0,3}(?:```|~~~))/m);
+  return end < 0 ? text : text.slice(0, end);
+}
+const statusField = /^([ \t]*[-*][ \t]+当前状态[ \t]*[:：][ \t]*)([^\r\n]*)/m;
+const sessionField = /^([ \t]*[-*][ \t]+当前主处理[ \t]*Session[ \t]*[:：][ \t]*)([^\r\n]*)/m;
+const timeField = /^([ \t]*[-*][ \t]+最近更新时间[ \t]*[:：][ \t]*)([^\r\n]*)/m;
+const cell = (value: string) => value.replace(/[\r\n]+/g, " ").replace(/\|/g, "｜");
+
+function updateProgress(text: string, state: Registration, now: string) {
+  const header = progressHeader(text);
+  if (!statusField.test(header)) throw new Error("当前进度.md 缺少「- 当前状态：」字段，请先核对档案");
+  const next = header.replace(statusField, (_, prefix) => prefix + state.status)
+    .replace(sessionField, (_, prefix) => prefix + cell(state.mainSession || "无"));
+  if (next === header) return text;
+  return next.replace(timeField, (_, prefix) => prefix + now) + text.slice(header.length);
+}
+
+// 只有目录列标识功能，关联列可能引用其他功能。
+function indexKey(cols: string[]) {
+  return cols[2]?.trim().match(/^`?features\/([^\s|/]+)\/`?$/)?.[1];
+}
 
 /**
  * 档案服务：档案 .md 文件是交接权威载体（默认随仓库走，也可由 twig 集中托管，见 archivePaths）；
@@ -50,21 +98,49 @@ export class ArchiveService {
     return join(this.featuresDir, key);
   }
 
-  /** 初始化功能目录（若不存在），返回实际创建的文件列表。已有文件一律保留。 */
-  initFeature(key: string, title: string): { created: string[]; dir: string } {
+  /** 已有正文保留。显式登记时仅更新进度头和本功能的索引元数据。 */
+  initFeature(key: string, title: string, options: InitOptions = {}) {
     assertFeatureKey(key);
+    const { state, seedOnly, record, stage = true } = options;
     const dir = this.featureDir(key);
-    const created: string[] = [];
-    mkdirSync(dir, { recursive: true });
-    const vars = { feature_key: key, feature_name: title || key };
+    const vars = { feature_key: key, feature_name: cell(title || key) };
+    const now = new Date().toISOString();
+    const changes: Change[] = [];
     for (const name of SIX_FILES) {
-      const target = join(dir, name);
-      if (existsSync(target)) continue;
-      writeFileSync(target, render(loadTemplate(`archive/${name}`), vars));
-      created.push(target);
+      const path = join(dir, name);
+      const exists = existsSync(checkedPath(path));
+      if (exists && (seedOnly || !state || name !== "当前进度.md")) continue;
+      const before = exists ? readText(path) : undefined;
+      let after = before ?? render(loadTemplate("archive/" + name), vars);
+      if (state && name === "当前进度.md") after = updateProgress(after, state, now);
+      if (before !== after) changes.push({ path, before, after });
     }
-    this.ensureIndexRow(key, title);
-    if (created.length > 0 || existsSync(this.indexFile)) this.gitAdd([...created, this.indexFile]);
+    const created = changes.filter(c => c.before === undefined).map(c => c.path);
+    const index = this.indexFile;
+    const before = existsSync(checkedPath(index)) ? readText(index) : undefined;
+    const after = this.withIndexRow(before ?? this.emptyIndex(), key, title, now, options);
+    if (before !== after) changes.push({ path: index, before, after });
+
+    // 全部输入验证后再写。后续文件或基线写入失败时回退已写文件。
+    const dirty = stage && changes.some(c => c.before !== undefined) ? this.unstagedMarkdown() : [];
+    const written: Change[] = [];
+    mkdirSync(dir, { recursive: true });
+    try {
+      for (const change of changes) {
+        writeChange(change);
+        written.push(change);
+        record?.(change.path, change.before);
+      }
+    } catch (err) {
+      for (const { path, before, after } of written.reverse()) {
+        if (readText(path) !== after) continue;
+        if (before === undefined) rmSync(path);
+        else writeChange({ path, before: after, after: before });
+      }
+      throw err;
+    }
+    // 保留用户原来没有暂存的改动。
+    if (stage) this.gitAdd(changes.map(c => c.path).filter(p => !dirty.includes(relative(this.root, p))));
     return { created, dir };
   }
 
@@ -72,20 +148,21 @@ export class ArchiveService {
   ensureIndex(): void {
     if (existsSync(this.indexFile)) return;
     mkdirSync(this.archiveDir, { recursive: true });
-    writeFileSync(
-      this.indexFile,
-      [
-        "# 开发索引",
-        "",
-        "| 功能标识 | 功能目录 | 当前状态 | 主处理 Session | 最近更新时间 | 关联功能 | 下一步／阻塞 |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-        "",
-        "## 已归档功能",
-        "",
-        "<暂无>",
-        "",
-      ].join("\n"),
-    );
+    writeFileSync(this.indexFile, this.emptyIndex());
+  }
+
+  private emptyIndex() {
+    return [
+      "# 开发索引",
+      "",
+      "| 功能标识 | 功能目录 | 当前状态 | 主处理 Session | 最近更新时间 | 关联功能 | 下一步／阻塞 |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      "",
+      "## 已归档功能",
+      "",
+      "<暂无>",
+      "",
+    ].join("\n");
   }
 
   /** 列出 archiveRoot 下全部 .md（相对档案根路径，排序）。供看板文件浏览器与同步共用。 */
@@ -138,55 +215,52 @@ export class ArchiveService {
     return this.indexRow(key)?.status;
   }
 
-  /** 从开发索引行解析功能的标题与当前状态（换机重建回写用；无该行返回 undefined）。 */
-  indexRow(key: string): { title: string; status: string | undefined } | undefined {
-    if (!existsSync(this.indexFile)) return undefined;
-    for (const line of readFileSync(this.indexFile, "utf8").split("\n")) {
-      if (!line.startsWith("|") || !line.includes(`features/${key}/`)) continue;
-      const cols = line.split("|").map((c) => c.trim());
-      // 列序：（空）| 功能标识 | 功能目录 | 当前状态 | ...
-      if (cols.length < 5) return { title: key, status: undefined };
-      const ident = cols[1] || key;
-      const m = ident.match(/^(.+?)（(.+)）$/);
-      const title = m && m[1] === key ? m[2] : key;
-      return { title, status: cols[3] || undefined };
-    }
-    return undefined;
+  progressStatus(key: string) {
+    const path = join(this.featureDir(key), "当前进度.md");
+    if (!existsSync(checkedPath(path))) return undefined;
+    return progressHeader(readText(path)).match(statusField)?.[2].trim();
   }
 
-  /** 若索引中无该功能行则追加（幂等）。 */
-  ensureIndexRow(key: string, title: string): void {
-    if (!existsSync(this.archiveDir)) mkdirSync(this.archiveDir, { recursive: true });
-    const line = `| ${key}${title ? `（${title}）` : ""} | features/${key}/ | 待澄清 | 无 | ${new Date().toISOString()} | 无 | 待澄清 |`;
-    if (existsSync(this.indexFile)) {
-      const content = readFileSync(this.indexFile, "utf8");
-      if (content.includes(`features/${key}/`)) return;
-      // 插在表头后第一个数据行之前
-      const lines = content.split("\n");
-      const headerIdx = lines.findIndex((l) => l.startsWith("| ---"));
-      if (headerIdx >= 0) {
-        lines.splice(headerIdx + 1, 0, line);
-        writeFileSync(this.indexFile, lines.join("\n"));
-      } else {
-        appendFileSync(this.indexFile, `\n${line}\n`);
-      }
-    } else {
-      writeFileSync(
-        this.indexFile,
-        [
-          "# 开发索引",
-          "",
-          "| 功能标识 | 功能目录 | 当前状态 | 主处理 Session | 最近更新时间 | 关联功能 | 下一步／阻塞 |",
-          "| --- | --- | --- | --- | --- | --- | --- |",
-          line,
-          "",
-          "## 已归档功能",
-          "",
-          "<暂无>",
-          "",
-        ].join("\n"),
-      );
+  indexRow(key: string) {
+    return this.indexRows().get(key);
+  }
+
+  indexRows() {
+    const rows = new Map<string, { title: string; status: string | undefined }>();
+    if (!existsSync(checkedPath(this.indexFile))) return rows;
+    for (const line of readText(this.indexFile).split("\n")) {
+      if (!line.startsWith("|")) continue;
+      const cols = line.split("|");
+      const key = indexKey(cols);
+      if (!key || rows.has(key)) continue;
+      const m = cols[1].trim().match(/^(.+?)（(.+)）$/);
+      rows.set(key, { title: m?.[1] === key ? m[2] : key, status: cols[3]?.trim() || undefined });
     }
+    return rows;
+  }
+
+  private withIndexRow(text: string, key: string, title: string, now: string, { state, seedOnly }: InitOptions) {
+    const lines = text.split("\n");
+    const matches = lines.flatMap((line, i) => line.startsWith("|") && indexKey(line.split("|")) === key ? [i] : []);
+    if (matches.length) {
+      if (!state || seedOnly) return text;
+      const cols = lines[matches[0]].split("|");
+      if (matches.length > 1 || cols.length < 5) throw new Error("开发索引.md 中 " + key + " 的行重复或不完整，请核对");
+      const session = cell(state.mainSession || "无");
+      if (cols[3].trim() === state.status && (cols.length < 6 || cols[4].trim() === session)) return text;
+      cols[3] = " " + state.status + " ";
+      if (cols.length >= 6) cols[4] = " " + session + " ";
+      if (cols.length >= 7) cols[5] = " " + now + " ";
+      lines[matches[0]] = cols.join("|");
+      return lines.join("\n");
+    }
+    const label = title ? key + "（" + cell(title) + "）" : key;
+    const line = `| ${label} | features/${key}/ | ${state?.status ?? "待澄清"} | ${cell(state?.mainSession || "无")} | ${now} | 无 | ${state ? "无" : "待澄清"} |`;
+    const header = lines.findIndex(l => l.startsWith("| ---"));
+    const cr = text.includes("\r\n") ? "\r" : "";
+    if (header < 0) return text + cr + "\n" + line + cr + "\n";
+    lines.splice(header + 1, 0, line + cr);
+    return lines.join("\n");
   }
 
   appendToFile(key: string, file: SixFile, markdown: string): string {
@@ -219,10 +293,7 @@ export class ArchiveService {
 
   /** 解析开发索引中登记的 feature key（取"功能目录"列的 features/<key>/；key 允许中文等非空白字符）。 */
   listFeatureKeysInIndex(): string[] {
-    if (!existsSync(this.indexFile)) return [];
-    const content = readFileSync(this.indexFile, "utf8");
-    const matches = content.matchAll(/features\/([^\s|/]+)\//g);
-    return [...new Set([...matches].map((m) => m[1]))].sort();
+    return [...this.indexRows().keys()].sort();
   }
 
   checklistUnchecked(key: string): string[] {

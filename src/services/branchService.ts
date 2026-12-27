@@ -1,3 +1,4 @@
+import { SyncService } from "./syncService.js";
 import { execFileSync } from "node:child_process";
 import type { Feature, Project } from "../domain/types.js";
 import { assertTaskType, assertFeatureKey, checkSession } from "../domain/types.js";
@@ -101,7 +102,17 @@ export class BranchService {
       for (const dep of deps) assertFeatureKey(dep);
       const blockers = this.blockedBy(key, deps);
       const retain = existing?.status === "排队中" || blockers.length > 0;
-      return this.start(key, taskType, sessionId, title, retain ? deps : dependsOn, blockers, base);
+      const result = this.start(key, taskType, sessionId, title, retain ? deps : dependsOn, blockers, base);
+      // 排队不会切换工作分支，也不得改变暂存区。
+      const feature = this.repos.getFeature(this.project.id, key)!;
+      try {
+        new SyncService(this.repos, this.project).writeFeature(feature, !result.queued);
+      } catch (err) {
+        if (!result.base) throw err;
+        // Git 已切换分支，不能因数据库回滚而静默删除工作分支。
+        throw new Error(`已切换到 ${result.branch}，但开工登记已回滚。修正档案后请在该分支按延续任务重新开工。${err}`);
+      }
+      return result;
     });
   }
 
