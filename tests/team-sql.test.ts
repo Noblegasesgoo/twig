@@ -551,6 +551,7 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
       expect(list("pending")).toMatchObject({
         policy: { enabled: true, ttlDays: 60, revision: 1 }, items: [{ ...draft, key, revision, status: "pending" }],
       });
+      expect(peer.adminWorkbench(admin, { project }).pending.experiences).toBe(1);
       expect(list("published")).toMatchObject({ items: [] });
       expect(peer.experiences(other, { project }).items).toEqual([]);
       expect(peer.context(other, { project }).items).toEqual([]);
@@ -559,6 +560,7 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
 
       const review = { project, action: "review", decision: "publish", key, expectedRevision: revision, reason: "已复核" };
       peer.adminGovernance(admin, review);
+      expect(service.adminWorkbench(admin, { project }).pending.experiences).toBe(0);
       expect(() => service.adminGovernance(admin, review)).toThrow(expect.objectContaining({ code: "conflict" }));
       expect(list("pending")).toMatchObject({ items: [] });
       expect(list("published")).toMatchObject({ items: [{ key, revision: 2, status: "published" }] });
@@ -641,8 +643,12 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
       const { specStamp } = manage({ action: "list" }) as { specStamp: string };
       expect(specStamp).toHaveLength(64);
       const gate = { action: "gate", key: task.key, specStamp, approve: true, evidence: "验收通过", taskRevision: progress.revision };
+      const view = () => peer.adminWorkbench(admin, { project, q: " 联调 " });
+      expect(view()).toMatchObject({ total: 2, counts: { review: 1, todo: 2 }, pending: { proposals: 0 } });
       manage({ ...gate, policyRevision: 1, expectedRevision: 0 });
+      expect(view().counts.active).toBe(1);
       manage({ ...policy, standard: "新版要求", expectedRevision: 1 });
+      expect(view().items[0]).toMatchObject({ stage: "review", gate: { revision: 1 } });
       expect(() => peer.taskWrite(token, complete)).toThrow(error("review_required"));
       manage({ ...gate, policyRevision: 2, expectedRevision: 1 });
       expect(peer.taskWrite(token, complete).state).toBe("done");
@@ -658,6 +664,11 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
       ]);
       expect(archives("tasks").sort((a, b) => a.cursor - b.cursor)).toEqual(peer.taskEvents(token, { project }).items);
       expect(existsSync(join(dir, "team.db"))).toBe(kind === "sqlite");
+      expect(view().counts.ready).toBe(1);
+      const { snapshot } = service.adminDelivery(admin, task);
+      service.adminDelivery(admin, { ...task, action: "confirm", expectedRevision: 0, snapshot, note: "通过" });
+      expect(view().counts.confirmed).toBe(1);
+      expect(peer.delivery(token, task)).toMatchObject({ status: "confirmed", revision: 1 });
       service.revoke(member);
       service.adminRevoke();
     } finally {

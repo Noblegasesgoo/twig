@@ -411,7 +411,16 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Version | Status | Focus |
 | --- | --- | --- |
-| v3.0.0 | Planned | AI development platform for teams · Unify administration, cover the full development workflow, standardize deployment and improve reliability |
+| v3.0.0 | In development | Team AI development platform · Project workbench, review and delivery history, deployment checks |
+
+### In development · v3.0.0 team AI development platform
+
+These steps require the server and CLI built from v3.0.0 source. Stable downloads above remain on v2.9.0.
+
+1. Select a project in `/admin`. The workbench groups tasks by eight stages from unclaimed through delivery, including blocked work, handoffs, pending reviews and revoked confirmations. Filter the list by stage, task title or key. Counts still cover the entire project. Open pending specification and experience reviews directly from the workbench.
+2. Open a plan’s root task to inspect its steps, dependencies, progress and evidence. When review is required, an administrator reviews progress before the owner completes the task. Recheck after a task or rule change. Administrators can [confirm delivery or revoke confirmation](docs/DELIVERY.md#en). Each decision is recorded without changing code or deployments.
+3. Authorized members can run `twig team delivery --project atlas --key checkout` or call the read-only `team_delivery` tool. Review evidence and administrator notes stay private. The remote MCP server now offers 37 tools. The local server retains 25.
+4. Follow the [deployment and recovery guide](docs/DEPLOYMENT.md#en). Run `twig team doctor --url https://twig.example.com/mcp` to check liveness and readiness separately. Administrators can inspect failures under **部署健康**.
 
 ### Released in v2.9.0 · Team governance
 

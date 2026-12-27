@@ -112,6 +112,10 @@ export abstract class TeamLibrary extends TeamIntegrations {
 
   protected taskGate(project: string, key: string, currentStamp = this.specStamp(project)) {
     const [record] = this.repos.library(project, "gate", { key });
+    return this.readGate(record, currentStamp);
+  }
+
+  protected readGate(record: { content: string; revision: number } | undefined, currentStamp: string | null) {
     if (!record) return { revision: 0, stale: false, approve: false, taskRevision: 0, policyRevision: 0, evidence: "" };
     const { taskRevision, policyRevision, approve, evidence, specStamp = null } = JSON.parse(record.content);
     return { revision: record.revision, stale: specStamp !== currentStamp, approve: approve === true, taskRevision: Number(taskRevision),

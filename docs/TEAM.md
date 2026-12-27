@@ -6,6 +6,8 @@
 
 **须同步替换所有旧服务和主机工具。** 旧版可能打开同结构的库并忽略[操作权限限制](TEAM-PERMISSIONS.md)。下文示例假设项目角色没有额外限制。成员可用 `twig team my-permissions --project atlas` 核对本人权限。主机修改前先运行 `twig team permissions atlas alice`，将返回的 `revision`、`grantVersion` 和 `role` 分别传给 `--revision`、`--grant-version` 和 `--role`。即使重新授予相同角色，授权版本也会变化。
 
+**v3.0.0 开发版**与 v2.9.0 使用相同的团队库版本。请先备份，再用隔离副本试运行。新版的就绪探针、部署健康、四机试点和异机恢复见[部署手册](DEPLOYMENT.md#zh)。下方下载与安装仍指向已发布版本。
+
 本文以稳定版 [twig v2.9.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.9.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接、[项目变更](#changes)与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。本地档案、源码、聊天与锁不会自动同步。
 
 [部署](#deploy) → [建项目与邀请](#invite) → [成员接入](#connect) · [接续项目变更](#changes) · [权限与审计](#audit) · [升级与恢复](#upgrade)
@@ -53,7 +55,7 @@ npm ci --omit=optional --include=dev --ignore-scripts && npm run build &&
 
 ### 检查服务与配置 HTTPS
 
-在主机上检查服务，直接运行 Node.js 时另开终端。正常返回 `{"ok":true}`。`/healthz` 无需令牌，只检查服务是否可用。
+在主机上检查服务，直接运行 Node.js 时另开终端。正常返回 `{"ok":true}`。`/healthz` 无需令牌，仅确认 HTTP 服务存活。v3.0.0 开发版另提供 `GET /readyz` 和 `twig team doctor`，检查团队库和数据卷。
 
 ```sh
 curl -fsS http://127.0.0.1:8578/healthz
@@ -67,6 +69,8 @@ twig.example.com {
     reverse_proxy @twig 127.0.0.1:8578
 }
 ```
+
+开发版如需从可信网络远程执行 `team doctor`，在同源代理为受限来源增设 `/healthz` 和 `/readyz` 两条精确路径，保留请求头并禁用缓存。只在主机检查时无需转发。
 
 升级现有代理时，若要启用[成员消息中心](MESSAGES.md#zh)，请在 `@twig path` 中添加 `/messages`，保留同源的 `/team-assets/*` 和 `/mcp`。
 

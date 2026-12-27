@@ -6,7 +6,7 @@ import type { ProjectRecords, ArchiveLocation, DecisionEntry, Feature, Project, 
 import type {
   TeamAdminProject, TeamAdminQuery, TeamAuditData, TeamAuditEntry, TeamReportQuery,
   TeamAccess, TeamChange, TeamContextInput, TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemorySearchInput,
-  TeamHandoffRequestRow, TeamInvitation, TeamInvitationEvent, TeamInvitationState,
+  TeamDeliveryRow, TeamDeliveryDetail, TeamHandoffRequestRow, TeamInvitation, TeamInvitationEvent, TeamInvitationState,
   TeamLibraryKind, TeamMessage, TeamStoredRecord, TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
 } from "../domain/types.js";
 
@@ -825,6 +825,16 @@ export class TeamRepositories {
     return this.db instanceof SqlTeamDatabase ? this.db.config.kind : "sqlite";
   }
 
+  /** One bounded read. Probe every team table, including empty ones, without fetching any contents. */
+  checkStorage(): boolean {
+    const external = this.db instanceof SqlTeamDatabase;
+    if (!external && this.db.pragma("user_version", { simple: true }) !== 7) return false;
+    const probes = teamTables.filter(name => name !== "team_meta")
+      .map(name => "(SELECT 1 FROM " + name + " LIMIT 1) AS " + name);
+    const version = external ? " FROM team_meta WHERE id=1 AND schema_version=2" : "";
+    return !!this.db.prepare("SELECT " + probes.join(", ") + version).get();
+  }
+
   integration(id: string): string | undefined {
     return this.db.prepare("SELECT payload FROM team_integrations WHERE id=?").pluck().get(id) as string | undefined;
   }
@@ -856,7 +866,7 @@ export class TeamRepositories {
       .run(project, randomBytes(16).toString("hex"), Number(id));
   }
 
-  private eventField(field: "state" | "to" | "owner" | "expiresAt" | "scope" | "action" | "author" | "createdAt") {
+  private eventField(field: "title" | "progressRevision" | "state" | "to" | "owner" | "expiresAt" | "scope" | "action" | "author" | "createdAt") {
     if (this.storageKind() === "postgresql") return `(e.event::json->>'${field}')`;
     const json = `json_extract(e.event,'$.${field}')`;
     return this.storageKind() === "mysql" ? `json_unquote(${json})` : json;
@@ -937,7 +947,8 @@ export class TeamRepositories {
     // 必须一并撤回，连草稿的键、作者和游标也不能对成员公开。
     if (record.kind === "capture" || record.kind === "experience" || record.kind === "governance" ||
       record.kind === "message" || record.kind === "receipt" || record.kind === "unread" ||
-      record.kind === "subscription" || record.kind === "handoff_request" || record.kind === "plan" || record.kind === "permissions") {
+      record.kind === "subscription" || record.kind === "handoff_request" || record.kind === "plan" ||
+      record.kind === "permissions" || record.kind === "delivery") {
       if (this.storageKind() === "sqlite") {
         const removed = this.db.prepare(`DELETE FROM team_changes WHERE id=(SELECT MAX(id) FROM team_changes)
           AND project=? AND record_id=?`).run(record.project, row.lastInsertRowid);
@@ -948,7 +959,7 @@ export class TeamRepositories {
 
   // 同表也有纯文本记录，不依赖优化器对 WHERE 的求值顺序。精确比较顶层属性，
   // 避免把正文中的收件人、嵌套 JSON 或转义字符串当成授权或路由信息。
-  private privateField(kind: "message" | "handoff_request", field: "to" | "feature" | "agent" | "owner" | "key" | "audit") {
+  private privateField(kind: "delivery" | "message" | "handoff_request", field: "action" | "to" | "feature" | "agent" | "owner" | "key" | "audit") {
     const engine = this.storageKind();
     const json = `json_extract(r.content,'$.${field}')`;
     // 先检查 JSON 类型。直接转成文本会将数字 123 投递给成员 "123"。
@@ -1032,6 +1043,60 @@ export class TeamRepositories {
       LEFT JOIN team_tasks t ON t.project=r.project AND t.key=${task}
       LEFT JOIN team_task_events e ON e.project=t.project AND e.cursor=t.cursor
       WHERE ${filter} ORDER BY r.id DESC LIMIT @limit`).all(params) as TeamHandoffRequestRow[];
+  }
+
+  // 同一事务读取最多 20 个计划节点。完成事件不保留工作范围，需回看完成前的版本。
+  deliveryRows(project: string, keys: string[]): (TeamDeliveryRow & { archiveIds: (string | null)[] })[] {
+    if (!keys.length) return [];
+    const rows = this.db.prepare(`SELECT e.event, e.file_id AS event_id, p.file_id AS previous_id,
+      g.file_id AS gate_id, r.file_id AS progress_id, t.assignee IS NOT NULL AS assigned, p.event AS previous_event,
+      g.revision AS gate_revision,g.content AS gate_content,
+      r.revision AS progress_revision,r.content AS progress_content,r.author AS progress_author,r.createdAt AS progress_time
+      FROM team_tasks t JOIN team_task_events e USING(project,cursor)
+      LEFT JOIN team_task_events p ON t.done=1 AND p.project=t.project AND p.key=t.key AND p.revision=e.revision-1
+      LEFT JOIN team_records g ON g.project=t.project AND g.kind='gate' AND g.key=t.key
+        AND g.revision=(SELECT MAX(revision) FROM team_records WHERE project=t.project AND kind='gate' AND key=t.key)
+      LEFT JOIN team_records r ON r.project=t.project AND r.kind='progress' AND r.key=t.key
+        AND r.revision=(SELECT MAX(revision) FROM team_records WHERE project=t.project AND kind='progress' AND key=t.key)
+      WHERE t.project=? AND t.key IN (${keys.map(() => "?").join(",")})`).all(project, ...keys) as {
+        event_id: string; previous_id: string | null; gate_id: string | null; progress_id: string | null;
+        event: string; assigned: number; previous_event: string | null; gate_revision: number | null; gate_content: string | null;
+        progress_revision: number | null; progress_content: string; progress_author: string; progress_time: string;
+      }[];
+    return rows.map(row => ({
+      archiveIds: [row.event_id, row.previous_id, row.gate_id, row.progress_id],
+      event: JSON.parse(row.event), assigned: !!row.assigned,
+      ...(row.previous_event && { previous: JSON.parse(row.previous_event) }),
+      reviewRevision: row.gate_revision ?? 0, reviewContent: row.gate_content,
+      ...(row.progress_revision && { progressRecord: {
+        revision: row.progress_revision, content: row.progress_content, author: row.progress_author, createdAt: row.progress_time,
+      } }),
+    }));
+  }
+
+  deliveryDependencies(project: string, keys: string[]): (TeamDeliveryDetail["dependencies"][number] & { archiveId: string })[] {
+    if (!keys.length) return [];
+    const rows = this.db.prepare(`SELECT t.key,t.done,e.revision,e.file_id FROM team_tasks t
+      JOIN team_task_events e USING(project,cursor)
+      WHERE t.project=? AND t.key IN (${keys.map(() => "?").join(",")})`)
+      .all(project, ...keys) as { key: string; revision: number; file_id: string; done: number }[];
+    return rows.map(({ key, revision, done, file_id }) => ({ key, revision, done: !!done, archiveId: file_id }));
+  }
+
+  // Same latest records as policy() and specStamp(). The archive identities survive a full restore.
+  deliveryRuleIds(project: string) {
+    const row = this.db.prepare(`SELECT
+      (SELECT file_id FROM team_records WHERE project=? AND kind='policy' AND key='settings'
+        ORDER BY revision DESC LIMIT 1) AS policy_id,
+      (SELECT file_id FROM team_records WHERE project=? AND kind='spec'
+        ORDER BY id DESC LIMIT 1) AS spec_id`).get(project, project) as { policy_id: string | null; spec_id: string | null };
+    return [row.policy_id, row.spec_id];
+  }
+
+  deliveryHistory(project: string, key: string, limit: number) {
+    return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records
+      WHERE project=? AND kind='delivery' AND key=? ORDER BY revision DESC LIMIT ?`)
+      .all(project, key, limit) as TeamStoredRecord[];
   }
 
   experienceHistory(project: string, key: string, offset: number, limit: number) {
@@ -1235,10 +1300,19 @@ export class TeamRepositories {
   }
 
   taskHeads(input: TeamTaskListInput, offset: number, limit: number,
-    mine?: { member: string; now: string; before?: number }): TeamTaskHead[] {
+    mine?: { member: string; now: string; before?: number }, keys?: string[]): TeamTaskHead[] {
     const { project, key } = input;
     const filters = ["t.project=@project"];
     if (key !== undefined) filters.push("t.key=@key");
+    const batch: Record<string, string> = {};
+    if (keys) {
+      if (!keys.length) return [];
+      const slots = keys.map((value, index) => {
+        batch["k" + index] = value;
+        return "@k" + index;
+      });
+      filters.push(`t.key IN (${slots.join(",")})`);
+    }
     if (mine?.before !== undefined) filters.push("t.cursor<@before");
     // 先排除过期租约，防止它们占用页内名额。撤权时会同时清除 assignee。
     if (mine) filters.push("t.assignee=@member", `(
@@ -1255,7 +1329,7 @@ export class TeamRepositories {
       FROM team_tasks t JOIN team_task_events e USING(project,cursor)
       WHERE ${filters.join(" AND ")}
       ORDER BY t.cursor DESC LIMIT @limit OFFSET @offset`)
-      .all({ project, key, offset, limit, ...mine }) as { event: string; assigned: number; blockers: string | null }[];
+      .all({ project, key, offset, limit, ...mine, ...batch }) as { event: string; assigned: number; blockers: string | null }[];
     return rows.map(row => ({
       event: JSON.parse(row.event), assigned: !!row.assigned, blockers: JSON.parse(row.blockers ?? "[]"),
     }));
@@ -1394,6 +1468,40 @@ export class TeamRepositories {
 
   reportMembers(project: string) {
     return this.db.prepare("SELECT member FROM team_grants WHERE project=?").pluck().all(project) as string[];
+  }
+
+  // Evaluate a single read snapshot in bounded batches. Only fetch full task events for the visible page.
+  *workbenchRows(project: string, now: string, withTitle: boolean) {
+    const query = this.db.prepare(`SELECT t.key,t.cursor,e.revision,${this.taskStateSql()} AS state,
+      ${withTitle ? this.eventField("title") : "NULL"} AS title, ${this.eventField("progressRevision")} AS progress,
+      g.content AS gate,g.revision AS gate_revision,p.revision AS plan,${this.privateField("delivery", "action")} AS decision
+      FROM team_tasks t JOIN team_task_events e USING(project,cursor)
+      LEFT JOIN team_records p ON p.project=t.project AND p.key=t.key AND p.kind='plan' AND p.revision=1
+      LEFT JOIN team_records g ON g.project=t.project AND g.key=t.key AND g.kind='gate'
+        AND g.revision=(SELECT MAX(v.revision) FROM team_records v WHERE v.project=t.project AND v.kind='gate' AND v.key=t.key)
+      LEFT JOIN team_records r ON r.project=t.project AND r.key=t.key AND r.kind='delivery'
+        AND r.revision=(SELECT MAX(v.revision) FROM team_records v WHERE v.project=t.project AND v.kind='delivery' AND v.key=t.key)
+      WHERE t.project=@project AND t.cursor<@before ORDER BY t.cursor DESC LIMIT 128`);
+    let before = Number.MAX_SAFE_INTEGER;
+    for (;;) {
+      const rows = query.all({ project, now, before }) as {
+        key: string; cursor: number; revision: number; state: keyof TeamAdminProject["tasks"];
+        title: string | null; progress: string | number | null; gate: string | null; gate_revision: number;
+        plan: number | null; decision: "confirm" | "revoke" | null;
+      }[];
+      yield* rows;
+      if (rows.length < 128) return;
+      before = Number(rows.at(-1)!.cursor);
+    }
+  }
+
+  pendingCount(project: string, kind: "proposal" | "experience") {
+    const find = this.storageKind() === "postgresql" ? "strpos" : "instr";
+    const row = this.db.prepare(`SELECT COUNT(*) AS count FROM team_records r
+      WHERE r.project=? AND r.kind=? AND ${find}(r.content,?)>0 AND NOT EXISTS (
+        SELECT 1 FROM team_records n WHERE n.project=r.project AND n.kind=r.kind AND n.key=r.key AND n.revision>r.revision)`)
+      .get(project, kind, kind === "proposal" ? '"pending":true' : '"status":"pending"') as { count: number };
+    return Number(row.count);
   }
 
   reportTasks(project: string, now: string) {

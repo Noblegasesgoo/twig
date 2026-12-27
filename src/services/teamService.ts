@@ -20,7 +20,8 @@ import { teamDatabaseConfig } from "../storage/teamConnection.js";
 import { TeamRepositories, TeamUpgradeRequired } from "../storage/repositories.js";
 import { checkedPath } from "./dataPaths.js";
 import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
-import { TeamAccessControl } from "./teamAccess.js";
+import { TeamWorkbench } from "./teamWorkbench.js";
+import { teamReadiness, type TeamStorageIdentity } from "./teamReadiness.js";
 
 export { TeamError };
 const kind = z.enum(["spec", "decision", "progress", "handoff"]);
@@ -98,7 +99,19 @@ function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): 
   return { ...event, status: invalidated ? "invalidated" : expired ? "expired" : "active" };
 }
 
-export class TeamService extends TeamAccessControl {
+export class TeamService extends TeamWorkbench {
+  private readonly storageIdentity: TeamStorageIdentity;
+
+  readiness() { return teamReadiness(this.repos, this.dir, this.storageIdentity); }
+
+  adminReadiness(token: string, input: unknown) {
+    safe(() => this.repos.read(() => {
+      this.requireAdmin(token);
+      parse(z.strictObject({}), input);
+    }));
+    return this.readiness();
+  }
+
   protected readonly repos: TeamRepositories;
   protected readonly dir: string;
 
@@ -107,8 +120,11 @@ export class TeamService extends TeamAccessControl {
     if (!dataDir?.trim()) throw new TeamError("invalid");
     this.dir = safe(() => checkedPath(dataDir));
     const config = teamDatabaseConfig();
-    this.repos = safe(() => {
+    this.storageIdentity = safe(() => {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      return { directory: lstatSync(this.dir, { bigint: true }) };
+    });
+    this.repos = safe(() => {
       if (config) {
         try { return new TeamRepositories(config); }
         catch (error) {
@@ -120,6 +136,7 @@ export class TeamService extends TeamAccessControl {
       const st = lstatSync(file, { throwIfNoEntry: false });
       if (st && (!st.isFile() || st.nlink !== 1)) throw new TeamError("internal");
       closeSync(openSync(file, "a", 0o600));
+      this.storageIdentity.database = lstatSync(file, { bigint: true });
       return new TeamRepositories(file);
     });
   }

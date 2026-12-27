@@ -247,7 +247,7 @@ describe("团队 MCP 双客户端", () => {
     const { tools } = await reader.listTools();
     expect(tools.every(t => t.name.startsWith("team_") && t.inputSchema.additionalProperties === false)).toBe(true);
     expect(Object.fromEntries(tools.map(t => [t.name, t.annotations?.readOnlyHint]))).toEqual({
-      team_permissions: true, team_projects: true, team_context: true, team_history: true, team_publish: false,
+      team_delivery: true, team_permissions: true, team_projects: true, team_context: true, team_history: true, team_publish: false,
       team_knowledge: true, team_propose: false, team_task_check: true, team_sources: true, team_source_preview: true,
       team_memory_write: false, team_memory_search: true, team_memory_history: true,
       team_memory_capture: false, team_experiences: true,
@@ -765,6 +765,14 @@ describe("团队 Streamable HTTP", () => {
     expect(await post({}, "x".repeat(128 * 1024 + 1))).toBe(413);
     expect(await post()).toBe(200);
   });
+});
+
+it("MCP 交付查询只接受项目与任务键，拒绝管理员写入字段", async () => {
+  const client = await connect(alice);
+  const project = "demo", key = "orders";
+  service.taskWrite(alice, { project, key, title: key, action: "create", expectedRevision: 0 });
+  expect(await call(client, "team_delivery", { project, key })).toMatchObject({ project, key, status: "in_progress" });
+  await call(client, "team_delivery", { project, key, action: "confirm" }, true);
 });
 
 it("MCP 只能查本人权限，已有连接也立即遵守最新限制", async () => {

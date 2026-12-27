@@ -1,3 +1,4 @@
+import { registerTeamDoctor } from "./teamDoctorCli.js";
 import { registerTeamBackup } from "./teamBackupCli.js";
 import { registerTeamReports } from "./teamReportsCli.js";
 import { integer, project as remoteProject, remote } from "./teamRemoteCli.js";
@@ -26,6 +27,11 @@ export function registerTeamCommands(program: Command): void {
   registerTeamMessages(team);
   registerTeamWork(team);
   registerTeamReports(team);
+  registerTeamDoctor(team);
+
+  remoteProject(team.command("delivery").description("只读查看团队任务或计划的交付状态与历史"))
+    .requiredOption("--key <key>", "任务或计划键")
+    .action(opts => remote(opts, call => call("team_delivery", { key: opts.key })));
   registerTeamBackup(team);
 
   remoteProject(team.command("my-permissions").description("向团队服务查询本人在项目中的实际权限"))
