@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { HandoffIssue, HandoffReport, Project } from "../domain/types.js";
-import { assertArchiveLocation, SIX_FILES, SPEC_UPGRADE_FEATURE_KEY, resolveStaleLockHours } from "../domain/types.js";
+import { assertArchiveLocation, FEATURE_STATUSES, SIX_FILES, SPEC_UPGRADE_FEATURE_KEY, resolveStaleLockHours } from "../domain/types.js";
 import { Repositories } from "../storage/repositories.js";
 import { openMemoryDb } from "../storage/db.js";
 import { ArchiveService } from "./archiveService.js";
@@ -71,8 +71,8 @@ export class HandoffService {
     }
 
     // 4. 索引登记的功能目录存在
-    const indexed = new Set(archive.listFeatureKeysInIndex());
-    for (const key of indexed) {
+    const indexed = archive.indexRows();
+    for (const key of [...indexed.keys()].sort()) {
       if (key === SPEC_UPGRADE_FEATURE_KEY) continue;
       if (!features.has(key)) {
         issues.push({ level: "error", check: "index-consistency", message: `索引登记的功能目录不存在或不是普通目录：features/${key}/` });
@@ -182,6 +182,24 @@ export class HandoffService {
         level: "warn",
         check: "stale-lock",
         message: `主处理锁疑似僵尸锁：${l.key} 由持有 Session ${l.sessionId} 持有 ${formatHeldAge(l.heldMs)}（超过 ${this.staleLockHours} 小时未释放）。确认持有者失联后执行 twig lock release --force --key ${l.key}，并按规范在 决策记录.md 留痕说明理由`,
+      });
+    }
+
+    // 12. 仅比较明确记录的合法状态，不引入默认值或依赖推导的「排队中」。CI 空库只比较两份档案。
+    const stored = new Map(this.repos.listFeatures(this.project.id).map(f => [f.key, f.status]));
+    for (const key of features) {
+      const sources = [
+        { label: "本地库", status: stored.get(key) },
+        { label: "开发索引.md", status: indexed.get(key)?.status },
+        { label: `features/${key}/当前进度.md`, status: archive.progressStatus(key) },
+      ].filter(({ status }) => FEATURE_STATUSES.some(value => value === status));
+      if (new Set(sources.map(source => source.status)).size < 2) continue;
+      const details = sources.map(({ label, status }) => `${label}「${status}」`).join("、");
+      const stage = this.project.archiveLocation === "twig" ? "" : "并暂存";
+      issues.push({
+        level: "warn",
+        check: "status-consistency",
+        message: `功能 ${key} 状态不一致：${details}。核实后用 twig update-status（MCP update_feature_status）统一状态，或手动修正档案${stage}后运行 twig sync`,
       });
     }
 

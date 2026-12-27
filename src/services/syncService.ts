@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { Project } from "../domain/types.js";
+import type { Feature, Project } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { archiveBase } from "./archivePaths.js";
 import { ArchiveService } from "./archiveService.js";
@@ -48,6 +48,22 @@ export class SyncService {
       this.repos.upsertFileHash(this.project.id, rel, hash);
     }
     return { scanned: files.length, changed, unchanged };
+  }
+
+  /** 调用方持有写事务。已有的手工漂移必须留给用户核对，不能顺带确认。 */
+  writeFeature(feature: Feature, stage = true) {
+    const archive = new ArchiveService(this.project);
+    // 未开工的排队任务留在库内，避免在其他功能的工作分支上新建档案。
+    if (!stage && !existsSync(archive.featureDir(feature.key))) return;
+    archive.initFeature(feature.key, feature.title, {
+      state: feature, stage,
+      record: (path, before) => {
+        const rel = relative(archive.baseDir, path);
+        const hash = this.repos.getFileHash(this.project.id, rel);
+        if (before !== undefined && hash !== undefined && sha1(before) !== hash) return;
+        this.recordFile(path);
+      },
+    });
   }
 
   /** 供写入穿透调用：单个文件写入后立即刷新基线。 */

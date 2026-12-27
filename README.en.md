@@ -69,15 +69,21 @@ node dist/cli.js team watch --url https://twig.example.com/mcp --project shop --
 
 **Deploy once and let each teammate use their own agent.** An administrator creates the project and sends each new member a single-use invitation. Once a member joins, their setup prompt gives their agent access to the project’s specs, decisions, progress and shared memories with sources, subject to their role.
 
-### 🎬 From invitation to handoff
+### 🎬 v3.0.0 demo · Who can edit after a simultaneous claim?
 
-Ming hands Ling a task to prevent duplicate refund notifications. Ling’s agent reads the project rules, claims the task and records the decision. Ming can then retrieve that memory and see the completed task.
+Ben and Cleo try to claim the same refund task. Cleo gets it first. When she accepts Ben’s handoff request, her lease becomes invalid immediately. Ben claims the task and checks his edit scope. Dana verifies delivery with read-only access.
 
-[![twig v1.5.0 demo showing an invitation, agent setup, a refund task handoff and its audit trail](docs/images/twig-1.5.0-team-en.gif)](docs/images/twig-1.5.0-team-en.gif)
+[![Cleo wins a simultaneous claim, hands the refund task to Ben and Dana verifies delivery](docs/images/twig-3.0.0-team-en.gif)](docs/images/twig-3.0.0-team-en.gif)
 
-[Open the GIF](docs/images/twig-1.5.0-team-en.gif) · [Deployment and upgrades](docs/TEAM.en.md) · [Member setup](docs/TEAM.en.md#connect)
+This replay uses selected MCP, CLI and admin API requests and responses from a test on one Mac with four member accounts and separate admin credentials. Credentials are omitted.
 
-This demo was recorded on v1.5.0 using a test project. The browser recording shows the Chinese interface with English captions. The agent views summarize actual MCP SDK responses.
+### From review to delivery
+
+An administrator reviews the cart quantity boundary tests. After approval, a member completes the task via MCP. The administrator then confirms delivery. The recording shows the Chinese interface with English captions.
+
+[![An administrator reviews cart quantity limits and confirms delivery after the member completes the task](docs/images/twig-3.0.0-admin-en.gif)](docs/images/twig-3.0.0-admin-en.gif)
+
+[Delivery workflow](docs/DELIVERY.md#en) · [Deployment and upgrades](docs/TEAM.en.md) · [Member setup](docs/TEAM.en.md#connect) · [Earlier invitation demo (v1.5.0)](docs/images/twig-1.5.0-team-en.gif)
 
 ### Connect to your project
 
@@ -225,6 +231,16 @@ For Claude Code, use the project's `.mcp.json` file.
 ```
 
 The full working convention lives in [docs/AGENT-ONBOARDING.md](docs/AGENT-ONBOARDING.md) — **paste it verbatim as a system prompt into any agent; it is machine-portable**.
+
+### 🎬 Local handoff · When should you rerun tests?
+
+S1 passes five tests and asks S2 to cover midnight. Once S2 adds the test, `twig check` flags the previous results as stale. S2 runs `twig run-quality` again. All six tests pass and the warning clears.
+
+[![S1 hands off a time slot merger and S2 adds a midnight test and reruns checks](docs/images/twig-3.0.0-local-en.gif)](docs/images/twig-3.0.0-local-en.gif)
+
+This replay shows selected v3.0.0 terminal output with English captions. Both sessions use the same local database.
+
+**Git handoff (development branch)**　When work starts, `start-feature` writes the status to the progress file and development index. `update-status` keeps them in sync. If `status-consistency` flags older records, verify the actual progress and run `twig update-status --key merge --status 验证中` with the correct key and status. Review and stage the files before handoff. In a fresh database, `twig init` restores the status from the index. Check the local branch and acquire a new lock before editing.
 
 <a name="how-it-works"></a>
 ## 🌳 How it works
