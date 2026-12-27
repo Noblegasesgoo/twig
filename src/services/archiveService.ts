@@ -41,14 +41,14 @@ const statusField = /^([ \t]*[-*][ \t]+当前状态[ \t]*[:：][ \t]*)([^\r\n]*)
 export function syncProgressStatus(text: string, status: string) {
   // 自定义进度只识别可选一级标题后的首组元数据，遇到正文、代码或其他标题即停止。
   let first = true;
-  for (const { 0: line, index } of text.matchAll(/^.+/gm)) {
+  for (const { 0: line, index } of text.matchAll(/[^\r\n]+/g)) {
     if (!line.trim()) continue;
     const heading = first && /^ {0,3}#[ \t]/.test(line);
     first = false;
     if (heading) continue;
     if (!/^ {0,3}[-*][ \t]+[^:：]+[:：]/.test(line)) break;
     const match = line.match(statusField);
-    if (match) return text.slice(0, index) + match[1] + status + text.slice(index + line.length);
+    if (match?.index === 0) return text.slice(0, index) + match[1] + status + text.slice(index + line.length);
   }
   return text;
 }

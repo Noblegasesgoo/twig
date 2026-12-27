@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { TeamAutoClaimInput, TeamStoredRecord } from "../src/domain/types.js";
+import type { TeamArchive, TeamAutoClaimInput, TeamStoredRecord } from "../src/domain/types.js";
 import { TeamService } from "../src/services/teamService.js";
 import { StagedFiles } from "../src/services/stagedFiles.js";
 import { initializeTeamDatabase, TeamRepositories } from "../src/storage/repositories.js";
@@ -85,7 +85,9 @@ it("SQLite v6 已有库补扩展表并升级到 v7，保留业务数据", () => 
 });
 
 // 子进程已发布暂存文件但尚未提交，第二个写者必须等锁后再检查最新状态。
-async function compete(winner: { project: string } | { token: string; claim: TeamAutoClaimInput }, attempt: () => unknown) {
+type ArchivePatch = Parameters<TeamService["archivePatch"]>[1];
+type Winner = { project: string } | { token: string; claim: TeamAutoClaimInput } | { token: string; patch: ArchivePatch };
+async function compete(winner: Winner, attempt: () => unknown) {
   const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
     import { TeamService } from "./src/services/teamService.ts";
     import { StagedFiles } from "./src/services/stagedFiles.ts";
@@ -99,6 +101,7 @@ async function compete(winner: { project: string } | { token: string; claim: Tea
     const winner = JSON.parse(process.env.TEST_WINNER);
     try {
       if (winner.claim) service.autoClaim(winner.token, winner.claim);
+      else if (winner.patch) service.archivePatch(winner.token, winner.patch);
       else service.addProject(winner.project, "winner");
     } finally { service.close(); }
   `], { env: { ...process.env, TEST_WINNER: JSON.stringify(winner), TEST_DIR: dir }, stdio: ["ignore", "pipe", "inherit"] });
@@ -206,6 +209,25 @@ function recordArchives(): TeamStoredRecord[] {
     JSON.parse(readFileSync(join(dir, "records", file), "utf8")));
 }
 
+// 用独立连接比对磁盘与数据库，包括事务失败后不应留下的审计或额外修订。
+function checkArchiveStorage({ project, key }: { project: string; key: string }, expected: TeamArchive[]) {
+  const repo = new TeamRepositories(teamDatabaseConfig() ?? join(dir, "team.db"));
+  try {
+    const records = recordArchives().filter(row => row.project === project && row.key === key);
+    const rows = records.filter(row => row.kind === "archive").sort((a, b) => b.revision - a.revision);
+    expect(repo.archiveRevisions(project, key, undefined, expected.length + 1)).toEqual(rows);
+    expect(rows.map(({ kind, content, ...metadata }) => ({ ...metadata, ...JSON.parse(content) })))
+      .toEqual([...expected].reverse());
+    const audit = readdirSync(join(dir, "audit")).map(name =>
+      JSON.parse(readFileSync(join(dir, "audit", name), "utf8")))
+      .filter(row => row.project === project).sort((a, b) => b.id - a.id);
+    expect(repo.audit({ project }, audit.length + 1)).toEqual(audit);
+    // 同键进度、交接与档案均记作 record.publish。
+    expect(audit.filter(row => row.action === "record.publish" && row.target === key)
+      .map(row => [row.revision, row.actor]).sort()).toEqual(records.map(row => [row.revision, row.author]).sort());
+  } finally { repo.close(); }
+}
+
 // 同一套用例在 SQLite 上始终运行。外部引擎必须和上面的集成测试一样显式指定一次性库。
 for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
   const raw = kind === "sqlite" ? undefined : process.env[kind === "mysql" ? "TWIG_TEST_MYSQL_URL" : "TWIG_TEST_POSTGRESQL_URL"];
@@ -263,6 +285,105 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
         { project, action: "record.publish", actor: editor, revision: 2 },
       ]);
       expect(existsSync(join(dir, "team.db"))).toBe(kind === "sqlite");
+    } finally { peer.close(); service.close(); }
+  }, 30000);
+
+  it.skipIf(skip)(`${kind} 两个编辑按同一修订竞争保存，重读重试时历史分页保持稳定`, async () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir);
+    const project = randomUUID(), author = randomUUID(), editor = randomUUID();
+    const feature = { project, key: "退款 ?@key' 🌱 " };
+    try {
+      service.addProject(project, "档案并发");
+      const alice = service.addMember(author), bob = service.addMember(editor);
+      for (const member of [author, editor]) service.grant(project, member, "editor");
+      const create = { ...feature, title: "退款", expectedRevision: 0, documents: { checklist: "- [ ] 验证金额\r\n" } };
+      const first = service.archiveWrite(alice, create);
+      service.archiveWrite(alice, { ...create, key: feature.key.trimEnd(), title: "另一个功能" });
+      const context = service.featureContext(bob, feature);
+      expect(context.archive).toEqual(first);
+      expect(context.write).toEqual({ mode: "update", expectedRevision: 1 });
+      const patch: ArchivePatch = { ...feature, expectedRevision: 1, status: "验证中", operations: [
+        { op: "check", label: "验证金额", checked: true },
+        { op: "append", document: "sessions", text: "金额已验证" },
+      ] };
+      const retry: ArchivePatch = { ...feature, expectedRevision: context.write.expectedRevision,
+        operations: [{ op: "append", document: "decisions", text: "按分计算" }] };
+      await compete({ token: alice, patch }, () => service.archivePatch(bob, retry));
+      const second = service.archiveRead(bob, feature);
+      expect(second).toMatchObject({ revision: 2, author, status: "验证中", documents: {
+        checklist: "- [x] 验证金额\r\n", progress: expect.stringContaining("当前状态：验证中"),
+        sessions: expect.stringContaining("金额已验证"), decisions: first.documents.decisions,
+      } });
+      const page = service.archiveHistory(bob, { ...feature, limit: 1 });
+      expect(page).toEqual({ items: [{ key: feature.key, title: first.title, revision: 2, status: second.status,
+        author, createdAt: second.createdAt, changed: ["status", "progress", "checklist", "sessions"] }], nextBefore: 2 });
+      const refreshed = service.featureContext(bob, feature);
+      expect(refreshed.archive).toEqual(second);
+      const third = service.archivePatch(bob, { ...retry, expectedRevision: refreshed.write.expectedRevision });
+      expect(third.documents).toEqual({ ...second.documents, decisions: expect.stringContaining("按分计算") });
+      for (const value of [second.documents.decisions, third.createdAt, editor]) expect(third.documents.decisions).toContain(value);
+      expect(service.archiveHistory(alice, { ...feature, before: page.nextBefore! })).toEqual({ items: [{
+        key: feature.key, title: first.title, revision: 1, status: first.status, author, createdAt: first.createdAt,
+        changed: ["title", "status", "requirements", "contract", "progress", "decisions", "checklist", "sessions"],
+      }], nextBefore: null });
+      expect(service.archiveHistory(alice, feature).items.map(row => [row.revision, row.changed])).toEqual([
+        [3, ["decisions"]], [2, page.items[0].changed], [1, ["title", "status", ...Object.keys(first.documents)]],
+      ]);
+      expect(service.changes(alice, { project, after: context.changeCursor! }).items.map(row => row.revision)).toEqual([2, 3]);
+      checkArchiveStorage(feature, [first, second, third]);
+    } finally { service.close(); }
+  }, 30000);
+
+  it.skipIf(skip)(`${kind} 上下文按功能隔离，档案补丁校验租约且整批回滚正文、游标和审计`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir), peer = new TeamService(dir);
+    const project = randomUUID(), member = randomUUID(), key = "支付 🌱", feature = { project, key };
+    try {
+      service.addProject(project, "接续");
+      const token = service.addMember(member);
+      service.grant(project, member, "editor");
+      const context = () => peer.featureContext(token, feature);
+      expect(context()).toMatchObject({ ...feature, member, spec: null, task: null, archive: null, changeCursor: null,
+        write: { mode: "create", expectedRevision: 0 } });
+      const spec = service.publish(token, { project, key: "workflow", kind: "spec", content: "核对金额", expectedRevision: 0 });
+      const progress = service.publish(token, { ...feature, kind: "progress", content: "待复核", expectedRevision: 0 });
+      const handoff = service.publish(token, { ...feature, kind: "handoff", content: "核对币种", expectedRevision: 0 });
+      service.publish(token, { ...feature, key: key + " ", kind: "progress", content: "不同功能", expectedRevision: 0 });
+      const memory = { project, key: "币种", source: "验收", expectedRevision: 0 };
+      const shared = service.memoryWrite(token, { ...memory, scope: "project", content: "人民币" });
+      const local = service.memoryWrite(token, { ...memory, scope: "feature", feature: key, content: "精确到分" });
+      service.memoryWrite(token, { ...memory, scope: "feature", feature: key + " ", content: "不同功能" });
+      const first = service.archiveWrite(token, { ...feature, title: "支付", expectedRevision: 0,
+        documents: { requirements: "待复核。金额，金额。" } });
+      service.taskWrite(token, { ...feature, action: "create", title: "核对金额", expectedRevision: 0 });
+      const { lease } = service.taskWrite(token, { ...feature, action: "claim", expectedRevision: 1, session: "verify" });
+      const before = context();
+      expect(before).toMatchObject({ spec, progress, handoff, archive: first, task: { key, owner: member, revision: 2 },
+        memories: { items: [shared] }, featureMemories: { items: [local] }, write: { mode: "lease_required", expectedRevision: 1 } });
+      expect(JSON.stringify(before)).not.toContain(lease);
+      const replace = { op: "replace", document: "requirements", before: "待复核", after: "通过" } as const;
+      const patch: ArchivePatch = { ...feature, lease, expectedRevision: 1, operations: [replace] };
+      const conflict = expect.objectContaining({ code: "conflict" });
+      expect(() => peer.archivePatch(token, { ...patch, lease: undefined })).toThrow(conflict);
+      for (const target of ["金额", "缺失"]) {
+        expect(() => peer.archivePatch(token, { ...patch, operations: [replace, { ...replace, before: target }] })).toThrow(conflict);
+      }
+      const publish = StagedFiles.prototype.publish;
+      vi.spyOn(StagedFiles.prototype, "publish").mockImplementationOnce(function(this: StagedFiles) {
+        publish.call(this);
+        throw new Error("file conflict");
+      });
+      expect(() => peer.archivePatch(token, patch)).toThrow(expect.objectContaining({ code: "internal" }));
+      expect(context()).toEqual({ ...before, asOf: expect.any(String) });
+      checkArchiveStorage(feature, [first]);
+      const second = peer.archivePatch(token, patch);
+      expect(second.documents).toEqual({ ...first.documents, requirements: "通过。金额，金额。" });
+      expect(service.featureContext(token, feature)).toMatchObject({ archive: second, write: { expectedRevision: 2 } });
+      expect(service.changes(token, { project, after: before.changeCursor! }).items).toMatchObject([
+        { kind: "archive", key, revision: 2, author: member },
+      ]);
+      checkArchiveStorage(feature, [first, second]);
     } finally { peer.close(); service.close(); }
   }, 30000);
 

@@ -20,6 +20,8 @@ twig helps developers and AI agents pick up work from project records. Work offl
 
 **Team archives · [Set up server hosting in v3.1.0](docs/TEAM-ARCHIVES.md#en)** · Deploy twig on your company server without cloning application repositories there. Agents read the project spec and development index and update the six Markdown documents over remote MCP. Members can skip local `twig init` and keep archives out of Git. Existing local archives stay on the original machine or in Git.
 
+**[v3.2.0 in development · Resume a feature](docs/TEAM-RESUME.md#en)** · Use a project and feature key to read the spec, archive, task and handoff in one call. See who changed which documents and patch just the relevant text. An agent must explicitly save updates. twig never reports local work automatically. Stable v3.1.0 lacks these three new tools.
+
 **Developers control commits.** twig can create branches and agents can stage changes. Developers write commit messages, commit, push and merge.
 
 **[Four-person workflow](#team-v2) · [Team setup](#team) · [Install](#install) · [Linux server](#linux)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
@@ -284,6 +286,7 @@ This replay shows selected v3.0.0 terminal output with English captions. Both se
 
 | Goal | Entry point |
 | --- | --- |
+| Remote handoff (v3.2.0 in development) | [One-line prompt, two editors and conflict recovery](docs/TEAM-RESUME.md#en) |
 | Team archives | [Host records, resume work and resolve conflicts](docs/TEAM-ARCHIVES.md#en) |
 | Team platform | [Workbench and delivery](docs/DELIVERY.md#en) · [Deployment, diagnostics and recovery](docs/DEPLOYMENT.md#en) |
 | Team governance | [Member permissions](docs/TEAM-PERMISSIONS.md#english) · [Audit and reports](docs/TEAM-REPORTS.md#english) · [Backup and recovery](docs/TEAM-BACKUP.md#en) |
@@ -450,9 +453,14 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Version | Status | Focus |
 | --- | --- | --- |
+| v3.2.0 | In development | [Resume work over remote MCP](docs/TEAM-RESUME.md#en) · Read feature context, browse revision summaries and patch documents |
 | v3.1.0 | Released | [Team archives](docs/TEAM-ARCHIVES.md#en) · Browse the index, read past revisions and update documents over remote MCP |
 | v3.0.1 | Released | [Git handoff](#git-handoff) · Keep status in sync and flag discrepancies in existing records |
 | v3.0.0 | Released | Team AI development platform · Project workbench, review and delivery history, deployment checks |
+
+### In development · v3.2.0 · Resume work over remote MCP
+
+When switching machines or agents, use `team_feature_context` to check the latest archive, task owner and write permissions. Browse summaries with `team_archive_history` and read older revisions as needed. Use `team_archive_patch` to replace text, check items or append handoff notes in one revision. On conflict, read again and merge. [Try the walkthrough with Alice and Bob](docs/TEAM-RESUME.md#en).
 
 ### Released in v3.1.0 · Team archives
 

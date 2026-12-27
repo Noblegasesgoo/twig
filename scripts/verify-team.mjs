@@ -168,6 +168,7 @@ try {
   // Exercise the packaged templates and the mounted volume across a container replacement.
   const archive = await invoke(writer, "team_archive_write", {
     ...task, title: create.title, lease: first.lease, expectedRevision: 0,
+    documents: { checklist: "- [ ] 退款已验证" },
   });
   assert.equal(Object.keys(archive.documents).length, 6);
   await writer.close();
@@ -178,6 +179,12 @@ try {
   assert.deepEqual(resumed.items.slice(0, -1).map(c => [c.action, c.taskCursor]), [["create", 1], ["create", 2], ["claim", 3]]);
   assert.equal(resumed.items.at(-1).kind, "archive");
   assert.deepEqual(await invoke(reader, "team_archive_read", task), archive);
+  const context = await invoke(reader, "team_feature_context", task);
+  assert.deepEqual(context.archive, archive);
+  assert.deepEqual(context.write, { mode: "read_only", expectedRevision: 1 });
+  assert.equal(context.featureMemories.items[0].content, "七个工作日");
+  assert.equal(context.handoff.content, "已联调，下一步补退款用例");
+  assert.equal(context.changeCursor, resumed.nextCursor);
   assert.equal(resumed.hasMore, false);
   assert.equal((await invoke(reader, "team_start", { project: "atlas" })).changeCursor, resumed.nextCursor);
   const read = () => reader.callTool({ name: "team_context", arguments: record });
@@ -204,8 +211,18 @@ try {
   assert.deepEqual(pending.myTasks, { items: [transfer], nextBefore: null });
   assert.deepEqual(await invoke(reader, "team_task_list", { project: "atlas", mine: true }), pending.myTasks);
   const second = await invoke(reader, "team_task_write", { ...claim, session: "second", expectedRevision: transfer.revision });
-  const next = await invoke(reader, "team_archive_write", { ...task, lease: second.lease,
-    expectedRevision: archive.revision, documents: { checklist: "- [x] 退款已验证" } });
+  const { write } = await invoke(reader, "team_feature_context", task);
+  assert.equal(write.mode, "lease_required");
+  const next = await invoke(reader, "team_archive_patch", { ...task, lease: second.lease,
+    expectedRevision: write.expectedRevision, operations: [
+      { op: "check", label: "退款已验证", checked: true },
+      { op: "append", document: "sessions", text: "已按政策验证退款时限。" },
+    ] });
+  assert.equal(next.documents.checklist, "- [x] 退款已验证");
+  assert.ok(next.documents.sessions.includes("已按政策验证退款时限。"));
+  const history = await invoke(returning, "team_archive_history", { ...task, limit: 1 });
+  assert.deepEqual(history.items[0].changed, ["checklist", "sessions"]);
+  assert.equal(history.nextBefore, 2);
   assert.equal(next.revision, 2);
   assert.equal(next.author, "bob");
   assert.deepEqual(await invoke(returning, "team_archive_read", task), next);
@@ -294,6 +311,7 @@ try {
   assert.equal((await read()).isError, true);
   assert.equal((await search()).isError, true);
   assert.equal((await reader.callTool({ name: "team_archive_read", arguments: task })).isError, true);
+  assert.equal((await reader.callTool({ name: "team_feature_context", arguments: task })).isError, true);
   const denied = await reader.callTool({ name: "team_changes", arguments: { project: "atlas", after: before.changeCursor } });
   assert.equal(denied.isError, true);
   assert.equal(JSON.parse(denied.content[0].text).code, "forbidden");
