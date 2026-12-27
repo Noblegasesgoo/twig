@@ -16,7 +16,9 @@ twig helps developers and AI agents pick up work from project records. Work offl
 
 **Local by default.** The CLI, stdio MCP server, dashboard and desktop app share a local SQLite database (`~/.twig/twig.db`). They work offline.
 
-**Archives travel with Git by default.** Each feature has six Markdown files. Use `twig init --archive-location twig` to keep them in `~/.twig/archives/` on your machine. Both modes keep local records separate from the team server.
+**In personal mode, archives default to the repository.** Each feature has six Markdown files. Use `twig init --archive-location twig` to keep them in `~/.twig/archives/` on your machine. Both modes keep local records separate from the team server.
+
+**In development for v3.1.0 · [Server-hosted archives](docs/TEAM-ARCHIVES.md#en)** · Deploy twig on your company server without cloning application repositories there. Agents read the project spec and development index and update the six Markdown documents over remote MCP. Members can skip local `twig init` and keep archives out of Git.
 
 **Developers control commits.** twig can create branches and agents can stage changes. Developers write commit messages, commit, push and merge.
 
@@ -256,7 +258,8 @@ This replay shows selected v3.0.0 terminal output with English captions. Both se
 
 - **Four local entry points**: CLI (the default `serve` is the stdio MCP server), MCP Server (register it in Kimi Code / Claude Code directly), Web dashboard (`twig web`, <http://127.0.0.1:8577> by default), and a Desktop app (Electron shell reusing the same dashboard; no system Node required).
 - **Local SQLite storage** in `~/.twig/twig.db` holds the project registry, indexes, spec versions, sync baselines, locks and self-check history. Each repository configures paths and archive location in `.twig.json`. The team server uses a separate `team.db` by default.
-- **Each feature has six files** covering its contract, current progress, requirements and design, decision log, session log and acceptance checklist. Session and decision entries are appended to Markdown and recorded in SQLite. Progress and checklists can be updated. Files are authoritative. Keep them in Git or run `twig init --archive-location twig` to store them under `~/.twig/archives/` on this machine. If both copies have changed when switching locations, twig preserves both for a manual merge.
+- **Team archives (v3.1.0 development build)** keep project specs and feature revisions on the server. The development index reflects the latest revisions. Members resume work via [remote MCP](docs/TEAM-ARCHIVES.md#en).
+- **In local mode, each feature has six files** covering its contract, current progress, requirements and design, decision log, session log and acceptance checklist. Session and decision entries are appended to Markdown and recorded in SQLite. Progress and checklists can be updated. Files are authoritative. Keep them in Git or run `twig init --archive-location twig` to store them under `~/.twig/archives/` on this machine. If both copies have changed when switching locations, twig preserves both for a manual merge.
 - **Templates first**: spec and archive wording comes from `templates/`; spec upgrades are materialized in batch via `twig upgrade-spec --all` — never hand-edit generated artifacts.
 
 ![Dashboard (dark)](docs/images/dashboard-board.png)
@@ -444,8 +447,13 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Version | Status | Focus |
 | --- | --- | --- |
+| v3.1.0 | In development | [Team archives](docs/TEAM-ARCHIVES.md#en) · Browse the index, read past revisions and update documents over remote MCP |
 | v3.0.1 | Released | [Git handoff](#git-handoff) · Keep status in sync and flag discrepancies in existing records |
 | v3.0.0 | Released | Team AI development platform · Project workbench, review and delivery history, deployment checks |
+
+### In development for v3.1.0 · Team archives
+
+On a development server, use `team_archive_index` for the spec and feature list, `team_archive_read` for one feature and `team_archive_write` to create or update a revision. Specs still follow the project’s publishing or review process. Stable v3.0.1 lacks these three tools. Local archives do not migrate automatically and task status stays separate. [Try the walkthrough](docs/TEAM-ARCHIVES.md#en).
 
 ### Released in v3.0.1 · Git handoff fix
 

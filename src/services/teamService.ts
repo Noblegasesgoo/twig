@@ -5,7 +5,9 @@ import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { archiveInputs, archivePage, readSnapshot, saveArchive } from "./teamArchive.js";
 import type {
+  TeamArchive, TeamArchiveIndex, TeamStoredRecord,
   TeamAutoClaimInput, TeamEditCheck, TeamEditCheckInput,
   TeamContextInput, TeamHistoryInput, TeamPage, TeamPublishInput, TeamRecord, TeamTaskEvent,
   TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemoryPage, TeamMemoryRecord, TeamMemorySearchInput,
@@ -258,6 +260,7 @@ export class TeamService extends TeamWorkbench {
       const subscriptions = this.subscriptionCount(project, member);
       return {
         project, name, member, role, asOf,
+        archives: archivePage(this.repos, project, 0, limit, feature),
         ...(access.revision && { permissions: access }),
         ...(unread || subscriptions ? { messageCenter: { unread, subscriptions } } : {}),
         ...this.experienceContext(project, access.effective.includes("tasks") ? role : "reader", asOf, access.effective.includes("memory")),
@@ -271,6 +274,33 @@ export class TeamService extends TeamWorkbench {
         changeCursor: this.repos.changeCursor(project),
       };
     }));
+  }
+
+  archiveIndex(token: string, input: z.infer<typeof archiveInputs.index>): TeamArchiveIndex {
+    return safe(() => this.repos.read(() => {
+      const member = this.member(token);
+      const { project, offset = 0, limit = 10 } = parse(archiveInputs.index, input);
+      if (!this.repos.role(project, member)) throw new TeamError("forbidden");
+      const [spec] = this.repos.records({ project, kind: "spec", key: "workflow" }, true, 0, 1);
+      return { project, spec: spec ?? null, ...archivePage(this.repos, project, offset, limit) };
+    }));
+  }
+
+  archiveRead(token: string, input: z.infer<typeof archiveInputs.read>): TeamArchive {
+    return safe(() => this.repos.read(() => {
+      const member = this.member(token);
+      const { project, key, revision } = parse(archiveInputs.read, input);
+      if (!this.repos.role(project, member)) throw new TeamError("forbidden");
+      const row = this.repos.archiveRecord(project, key, revision);
+      if (!row) throw new TeamError("not_found");
+      return readSnapshot(row);
+    }));
+  }
+
+  archiveWrite(token: string, input: z.infer<typeof archiveInputs.write>): TeamArchive {
+    const row = this.appendFile(token, "records", (author, fileId) =>
+      saveArchive(this.repos, author, token, fileId, parse(archiveInputs.write, input)));
+    return readSnapshot(row);
   }
 
   context(token: string, input: TeamContextInput): TeamPage {
@@ -481,7 +511,7 @@ export class TeamService extends TeamWorkbench {
     }));
   }
 
-  private appendFile<T extends TeamRecord | TeamMemoryRecord | TeamTaskEvent>(
+  private appendFile<T extends TeamStoredRecord | TeamMemoryRecord | TeamTaskEvent>(
     token: string, directory: "records" | "memories" | "tasks", save: (author: string, fileId: string) => T,
   ): T {
     return this.audited(staged => {

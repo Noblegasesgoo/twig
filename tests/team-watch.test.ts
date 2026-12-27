@@ -135,6 +135,30 @@ it("保留 null 快照位置，分页补读 20+ 条，消费者中断后精确�
   }
 }, 15000);
 
+it("完整快照按页返回档案摘要，增量事件按键回查六件套，断点后不重复输出", async () => {
+  const keys = Array.from({ length: 7 }, (_, i) => "archive-" + i);
+  for (const key of keys) {
+    service.archiveWrite(token, { project, key, title: key, expectedRevision: 0, documents: { contract: "仅在正文" } });
+  }
+  const reader = service.addMember("reader");
+  service.grant(project, "reader", "reader");
+  vi.stubEnv("TWIG_TEAM_TOKEN", reader);
+  const snapshot = await poll({ full: true });
+  expect(snapshot).toMatchObject([
+    { type: "context", more: ["archives"] },
+    { type: "context-page", section: "archives", next: null },
+  ]);
+  const entries = [...snapshot[0].data.archives.items, ...snapshot[1].items];
+  expect(entries.map(item => item.key)).toEqual(keys);
+  expect(JSON.stringify(snapshot)).not.toContain("仅在正文");
+  const key = keys.at(-1)!;
+  const current = service.archiveWrite(token, { project, key, expectedRevision: 1, documents: { sessions: "本轮已验证" } });
+  const [, change] = await poll();
+  expect(change.event).toMatchObject({ type: "record", kind: "archive", key, revision: 2 });
+  expect(change.current).toEqual(current);
+  expect(await poll()).toHaveLength(1);
+});
+
 it("完整快照翻页只带已发布经验，内部审核和关闭设置不产生共享事件", async () => {
   const admin = service.adminRotate();
   const manage = (input: object) => service.adminGovernance(admin, { project, ...input });

@@ -210,6 +210,62 @@ function recordArchives(): TeamStoredRecord[] {
 for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
   const raw = kind === "sqlite" ? undefined : process.env[kind === "mysql" ? "TWIG_TEST_MYSQL_URL" : "TWIG_TEST_POSTGRESQL_URL"];
   const skip = kind !== "sqlite" && (!raw || process.env.TWIG_TEST_DISPOSABLE !== "1");
+  it.skipIf(skip)(`${kind} 功能档案跨连接保留历史，写文件失败时正文和审计一起回滚`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir), peer = new TeamService(dir);
+    const project = randomUUID(), author = randomUUID(), editor = randomUUID();
+    const identity = { project, key: "结算 ?@key' 🌱" };
+    const audits = () => readdirSync(join(dir, "audit")).map(file =>
+      JSON.parse(readFileSync(join(dir, "audit", file), "utf8")))
+      .filter(entry => entry.target === identity.key).sort((a, b) => a.id - b.id);
+    try {
+      service.addProject(project, "团队档案");
+      const alice = service.addMember(author), bob = service.addMember(editor);
+      service.grant(project, author, "editor");
+      service.grant(project, editor, "editor");
+      const spec = service.publish(alice, { project, kind: "spec", key: "workflow", content: "# 规范", expectedRevision: 0 });
+      const title = '结算 "验收" 🌱', requirements = "# 需求\n\n支持退款 🌱\n";
+      const first = service.archiveWrite(alice, { ...identity, title, documents: { requirements }, expectedRevision: 0 });
+      expect(first).toMatchObject({ ...identity, title, status: "待澄清", revision: 1, author, documents: { requirements } });
+      expect(Object.keys(first.documents).sort()).toEqual(["checklist", "contract", "decisions", "progress", "requirements", "sessions"]);
+      expect(peer.archiveRead(bob, identity)).toEqual(first);
+
+      const before = [recordArchives(), audits()];
+      const documents = { decisions: "## 决策\n退款支持原路退回" };
+      const update = { ...identity, documents, expectedRevision: 1 };
+      const publish = StagedFiles.prototype.publish;
+      vi.spyOn(StagedFiles.prototype, "publish").mockImplementationOnce(function(this: StagedFiles) {
+        publish.call(this);
+        throw new Error("file conflict");
+      });
+      expect(() => peer.archiveWrite(bob, update)).toThrow(expect.objectContaining({ code: "internal" }));
+      expect(service.archiveRead(alice, identity)).toEqual(first);
+      expect([recordArchives(), audits()]).toEqual(before);
+
+      const second = peer.archiveWrite(bob, update);
+      expect(second.documents).toEqual({ ...first.documents, ...documents });
+      expect(() => service.archiveWrite(alice, update)).toThrow(expect.objectContaining({ code: "conflict" }));
+      expect(service.archiveRead(alice, { ...identity, revision: 1 })).toEqual(first);
+      expect(service.archiveRead(alice, identity)).toEqual(second);
+      expect(service.changes(alice, { project }).items).toMatchObject([
+        { kind: "spec", key: spec.key, revision: 1 },
+        { kind: "archive", key: identity.key, revision: 1, author },
+        { kind: "archive", key: identity.key, revision: 2, author: editor },
+      ]);
+      expect(service.archiveIndex(alice, { project })).toEqual({ project, spec, nextOffset: null, items: [
+        { key: identity.key, title, status: first.status, revision: 2, author: editor, createdAt: second.createdAt },
+      ] });
+      const rows = recordArchives().filter(row => row.kind === "archive").sort((a, b) => a.revision - b.revision);
+      expect(rows).toMatchObject([{ ...identity, revision: 1, author }, { ...identity, revision: 2, author: editor }]);
+      expect(rows.map(row => JSON.parse(row.content).documents)).toEqual([first.documents, second.documents]);
+      expect(audits()).toMatchObject([
+        { project, action: "record.publish", actor: author, revision: 1 },
+        { project, action: "record.publish", actor: editor, revision: 2 },
+      ]);
+      expect(existsSync(join(dir, "team.db"))).toBe(kind === "sqlite");
+    } finally { peer.close(); service.close(); }
+  }, 30000);
+
   it.skipIf(skip)(`${kind} 跨进程争领任务只提交一次，同会话重放不多领`, async () => {
     if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
     const service = new TeamService(dir);

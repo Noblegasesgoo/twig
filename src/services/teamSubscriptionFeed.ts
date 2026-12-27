@@ -11,7 +11,7 @@ const base = {
 };
 const event = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("record"),
-    kind: z.enum(["spec", "decision", "progress", "handoff", "knowledge", "policy", "proposal", "gate"]) }),
+    kind: z.enum(["spec", "decision", "progress", "handoff", "knowledge", "policy", "proposal", "gate", "archive"]) }),
   z.strictObject({ ...base, type: z.literal("memory"), scope: z.enum(["project", "feature"]),
     feature: z.string().optional(), action: z.enum(["write", "invalidate"]), expiresAt: z.string().optional() }),
   z.strictObject({ ...base, type: z.literal("task"), taskCursor: z.int().positive(),

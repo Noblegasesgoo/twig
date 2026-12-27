@@ -16,7 +16,9 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 
 **默认在本机运行。** 本地状态存放在 `~/.twig/twig.db`，不需要连接服务器。CLI、stdio MCP、Web 看板和桌面应用共用本地工作流。
 
-**档案默认随 Git 共享。** 每个功能有六份 Markdown 档案。也可以用 `twig init --archive-location twig` 将档案保存在本机的 `~/.twig/archives/`。两种模式都不会自动上传到团队服务器。
+**个人使用时，档案默认放在仓库中。** 每个功能有六份 Markdown 档案。也可以用 `twig init --archive-location twig` 将档案保存在本机的 `~/.twig/archives/`。两种模式都不会自动上传到团队服务器。
+
+**v3.1.0 开发中 · [由公司服务器托管档案](docs/TEAM-ARCHIVES.md#zh)**　公司只部署 twig，无需在服务器克隆业务仓库。成员的 Agent 通过远程 MCP 读取项目规范和开发索引，直接更新功能的六份 Markdown。这个流程无需在本机运行 `twig init`，也无需提交档案到 Git。
 
 **提交权归开发者。** twig 可按约定创建分支，Agent 可暂存修改。提交说明由开发者编写，提交、推送与合并均由开发者执行。
 
@@ -253,7 +255,8 @@ S1 跑通 5 个测试，交接时请 S2 补测午夜时段。S2 新增用例后�
 
 - **本地模式的四个入口**：CLI（默认 `serve` 即 stdio MCP Server）、MCP Server（Kimi Code / Claude Code 等直接注册）、Web 看板（`twig web`，默认 <http://127.0.0.1:8577>）、桌面应用（Electron 壳，复用同一套看板，不依赖系统 Node）。
 - **本地 SQLite 库** `~/.twig/twig.db` 保存项目登记、索引、规范版本、同步基线、锁和自检历史。各仓库在 `.twig.json` 中配置路径和档案位置。自托管团队服务默认使用独立的 `team.db`。
-- **每项功能有六份档案**，分别记录功能契约、当前进度、需求与方案、决策、会话和验收清单。会话和决策追加到 Markdown 并写入 SQLite，进度与清单可以更新。内容以文件为准。档案默认放在仓库中，也可以用 `twig init --archive-location twig` 集中存放于 `~/.twig/archives/`。切换位置时，若两边都有改动，系统会保留两份并提示人工合并。
+- **团队托管（v3.1.0 开发版）** 由服务端保存项目规范和每次功能修订，开发索引由最新修订生成。成员通过 [远程 MCP](docs/TEAM-ARCHIVES.md#zh) 接续工作。
+- **本地模式下，每项功能有六份档案**，分别记录功能契约、当前进度、需求与方案、决策、会话和验收清单。会话和决策追加到 Markdown 并写入 SQLite，进度与清单可以更新。内容以文件为准。档案默认放在仓库中，也可以用 `twig init --archive-location twig` 集中存放于 `~/.twig/archives/`。切换位置时，若两边都有改动，系统会保留两份并提示人工合并。
 - **模板先行**：规范与六件套措辞统一来自 `templates/`，规范升级走 `twig upgrade-spec --all` 批量物化，不手工改生成产物。
 
 ![功能看板（暗色）](docs/images/dashboard-board.png)
@@ -441,8 +444,13 @@ npm run dev -- status   # tsx 直跑 CLI
 
 | 版本 | 状态 | 方向 |
 | --- | --- | --- |
+| v3.1.0 | 开发中 | [团队档案托管](docs/TEAM-ARCHIVES.md#zh) · 远程查询索引、读取历史版本、按版本更新六份档案 |
 | v3.0.1 | 已发布 | [Git 交接](#git-handoff) · 同步功能状态，提示旧库与档案的差异 |
 | v3.0.0 | 已发布 | 团队 AI 研发平台 · 项目工作台、验收与交付追溯、部署健康检查 |
+
+### 开发中 · v3.1.0 团队档案托管
+
+在开发版团队服务上，用 `team_archive_index` 查规范和功能列表，`team_archive_read` 读一项功能，`team_archive_write` 按版本创建或更新。项目规范沿用发布或送审流程。v3.0.1 稳定版没有这三个工具。已有本机档案不会自动迁移，档案状态与团队任务也不会自动同步。[按步骤试用](docs/TEAM-ARCHIVES.md#zh)。
 
 ### 已发布 · v3.0.1 Git 交接修复
 

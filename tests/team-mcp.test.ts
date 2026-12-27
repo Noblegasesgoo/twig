@@ -248,6 +248,7 @@ describe("团队 MCP 双客户端", () => {
     expect(tools.every(t => t.name.startsWith("team_") && t.inputSchema.additionalProperties === false)).toBe(true);
     expect(Object.fromEntries(tools.map(t => [t.name, t.annotations?.readOnlyHint]))).toEqual({
       team_delivery: true, team_permissions: true, team_projects: true, team_context: true, team_history: true, team_publish: false,
+      team_archive_index: true, team_archive_read: true, team_archive_write: false,
       team_knowledge: true, team_propose: false, team_task_check: true, team_sources: true, team_source_preview: true,
       team_memory_write: false, team_memory_search: true, team_memory_history: true,
       team_memory_capture: false, team_experiences: true,

@@ -7,6 +7,8 @@
 !scripts/sql/*.sql
 !scripts/team-keygen.mjs
 !templates/team/join.html
+!templates/archive/*.md
+!templates/spec/*.md
 !templates/team/team.css
 !templates/team/join.js
 !templates/team/admin.html

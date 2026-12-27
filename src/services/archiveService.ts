@@ -36,6 +36,22 @@ function progressHeader(text: string) {
   return end < 0 ? text : text.slice(0, end);
 }
 const statusField = /^([ \t]*[-*][ \t]+当前状态[ \t]*[:：][ \t]*)([^\r\n]*)/m;
+
+/** 团队档案允许自定义正文。仅在页首有状态元数据时同步，保留后文中的示例和历史。 */
+export function syncProgressStatus(text: string, status: string) {
+  // 自定义进度只识别可选一级标题后的首组元数据，遇到正文、代码或其他标题即停止。
+  let first = true;
+  for (const { 0: line, index } of text.matchAll(/^.+/gm)) {
+    if (!line.trim()) continue;
+    const heading = first && /^ {0,3}#[ \t]/.test(line);
+    first = false;
+    if (heading) continue;
+    if (!/^ {0,3}[-*][ \t]+[^:：]+[:：]/.test(line)) break;
+    const match = line.match(statusField);
+    if (match) return text.slice(0, index) + match[1] + status + text.slice(index + line.length);
+  }
+  return text;
+}
 const sessionField = /^([ \t]*[-*][ \t]+当前主处理[ \t]*Session[ \t]*[:：][ \t]*)([^\r\n]*)/m;
 const timeField = /^([ \t]*[-*][ \t]+最近更新时间[ \t]*[:：][ \t]*)([^\r\n]*)/m;
 const cell = (value: string) => value.replace(/[\r\n]+/g, " ").replace(/\|/g, "｜");

@@ -36,6 +36,7 @@ async function latest(call: CallTeam, change: TeamChange) {
     return item?.status === "active" ? item : { status: item?.status ?? "missing" };
   }
   const { kind } = change;
+  if (kind === "archive") return call("team_archive_read", { key });
   if (kind === "knowledge") return (await call<TeamKnowledgePage>("team_knowledge", { key })).items[0] ?? null;
   if (kind === "policy") return (await call<TeamKnowledgePage>("team_knowledge", { limit: 1 })).policy;
   if (kind !== "spec" && kind !== "decision" && kind !== "progress" && kind !== "handoff") return null;
@@ -44,6 +45,7 @@ async function latest(call: CallTeam, change: TeamChange) {
 
 async function snapshot(start: TeamStart, opts: WatchOptions, emit: Emit) {
   const sections = [
+    ["archives", "team_archive_index", {}],
     ["specs", "team_context", { kind: "spec" }],
     ["decisions", "team_context", { kind: "decision" }],
     ["progress", "team_context", { kind: "progress", key: opts.feature }],
