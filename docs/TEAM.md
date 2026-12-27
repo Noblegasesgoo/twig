@@ -2,9 +2,11 @@
 
 [English](TEAM.en.md) · [返回 README](../README.md)
 
-> **升级前先停服备份。** 从 v2.0.0、v2.0.1、v2.1.0、v2.2.0、v2.3.0、v2.4.0、v2.6.0 或 v2.7.0 升级无需迁移团队库。[团队 SQLite](#upgrade) 库 1–6 首次打开自动升级至 7。MySQL 或 PostgreSQL 团队库若为 1，须用 [`team db upgrade`](DATA-SOURCES.md#upgrade) 升至 2。另见[四人协作示例](../README.md#team-v2)和[团队试运行指南](TEAM-V2.md)。
+> **升级前先停服备份。** 从 v2.0.0、v2.0.1、v2.1.0、v2.2.0、v2.3.0、v2.4.0、v2.6.0、v2.7.0 或 v2.8.0 升级无需迁移团队库。[团队 SQLite](#upgrade) 库 1–6 首次打开自动升级至 7。MySQL 或 PostgreSQL 团队库若为 1，须用 [`team db upgrade`](DATA-SOURCES.md#upgrade) 升至 2。另见[四人协作示例](../README.md#team-v2)和[团队试运行指南](TEAM-V2.md)。
 
-本文以稳定版 [twig v2.8.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.8.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接、[项目变更](#changes)与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。本地档案、源码、聊天与锁不会自动同步。
+**须同步替换所有旧服务和主机工具。** 旧版可能打开同结构的库并忽略[操作权限限制](TEAM-PERMISSIONS.md)。下文示例假设项目角色没有额外限制。成员可用 `twig team my-permissions --project atlas` 核对本人权限。主机修改前先运行 `twig team permissions atlas alice`，将返回的 `revision`、`grantVersion` 和 `role` 分别传给 `--revision`、`--grant-version` 和 `--role`。即使重新授予相同角色，授权版本也会变化。
+
+本文以稳定版 [twig v2.9.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.9.0) 为例，介绍单实例部署、一次性邀请、团队记忆、跨机器任务交接、[项目变更](#changes)与审计。仍在使用 v1.1.0 的团队可按第 2 节手动签发令牌。本地档案、源码、聊天与锁不会自动同步。
 
 [部署](#deploy) → [建项目与邀请](#invite) → [成员接入](#connect) · [接续项目变更](#changes) · [权限与审计](#audit) · [升级与恢复](#upgrade)
 
@@ -15,10 +17,10 @@
 <a id="deploy"></a>
 ## 1. 在 Linux 服务器部署团队服务
 
-下载 [v2.8.0 源码](https://github.com/Noblegasesgoo/twig/tree/v2.8.0) 或用下列命令检出。部署和管理命令都在含 `compose.yaml` 的仓库根目录执行。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
+下载 [v2.9.0 源码](https://github.com/Noblegasesgoo/twig/tree/v2.9.0) 或用下列命令检出。部署和管理命令都在含 `compose.yaml` 的仓库根目录执行。**已有团队库请先[停服备份](#upgrade)，再运行新版服务或管理命令。**
 
 ```sh
-git clone --branch v2.8.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v2.9.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -263,7 +265,7 @@ team_memory_search({"project":"atlas","feature":"checkout","query":"退款","inc
 
 ## 6. 跨机器领取和交接任务
 
-要安排多项相关工作，先用 `team_plan` 预览拆解结果，编辑者确认后再用 `team_apply_plan` 批量创建。`team_schedule` 只读列出依赖、并行建议和范围冲突。规范或策略变化、活跃租约未声明范围时，先核对再领取。`team_auto_handoff` 需要持有人明确同意，接手人须另行领取。参见 [v2.8.0 双人示例](AUTOMATION.md#demo)。
+要安排多项相关工作，先用 `team_plan` 预览拆解结果，编辑者确认后再用 `team_apply_plan` 批量创建。`team_schedule` 只读列出依赖、并行建议和范围冲突。规范或策略变化、活跃租约未声明范围时，先核对再领取。`team_auto_handoff` 需要持有人明确同意，接手人须另行领取。参见 [v2.9.0 双人示例](AUTOMATION.md#demo)。
 
 下文演示手动领取和直接交接。若希望按优先顺序选取任务，或向当前持有人申请接手，请看[按序领取、编辑前检查与交接请求](WORK.md#zh)。交接申请由双方用 `team_handoff_requests` 单独查询。只有接受后产生的任务交接才进入项目变更流。
 
@@ -385,26 +387,28 @@ team_task_list({"project":"atlas","mine":true,"before":42})
 | 管理页面 | 可核对和执行的操作 |
 | --- | --- |
 | 概览 | 查看项目授权人数、最新共享记录数、有效共享记忆数（不含个人）及当前任务状态。选定项目后可查看任务、持有人、阻塞项和进度，每页 20 条。 |
-| 成员与邀请 | 创建或撤销待领邀请、授权或改变角色、移除某项目授权、撤销成员在所有项目的令牌。确认前核对作用范围。恢复成员令牌须在主机上执行 `twig_admin member rotate <成员ID>`。 |
+| 成员与邀请 | 创建或撤销待领邀请、授权或改变角色、移除某项目授权、撤销成员在所有项目的令牌。可点「操作权限」[单独收紧某项操作](TEAM-PERMISSIONS.md)。确认前核对作用范围。恢复成员令牌须在主机上执行 `twig_admin member rotate <成员ID>`。 |
 | 知识治理 | 选择项目，在「记忆设置」中开启或关闭[自动记忆](GOVERNANCE.md#zh)，设置有效期。核对来源、评分与冲突提示，填写理由后发布、退回、合并、停用、复核或恢复为待审版本。 |
-| 审计记录 | 按项目或操作者精确查询，从新到旧每页 25 条。查全局操作时选择全部项目。 |
+| 审计与统计 | 查看当前任务分布、日期内的领取与交接，按操作人或类型[筛选审计记录](TEAM-REPORTS.md)。查全局操作时选择全部项目的「审计记录」。 |
 
-管理页通过 `POST /admin/data` 读取、`POST /admin/action` 提交变更。存储、业务库与平台密钥使用 `POST /admin/integrations`。知识库、项目策略和任务验收使用 `POST /admin/library`。自动记忆设置与经验审核使用 `POST /admin/governance`。五个接口都需要管理员 Bearer 令牌和 JSON 请求体。收到 401 时检查管理员令牌是否已轮换或撤销。
+管理页通过 `POST /admin/data` 读取、`POST /admin/action` 提交变更。存储、业务库与平台密钥使用 `POST /admin/integrations`。知识库、项目策略和任务验收使用 `POST /admin/library`。自动记忆设置与经验审核使用 `POST /admin/governance`。成员操作权限使用 `POST /admin/permissions`，项目报表使用 `POST /admin/reports`。七个接口都需要管理员 Bearer 令牌和 JSON 请求体。收到 401 时检查管理员令牌是否已轮换或撤销。
 
 审计从 v1.5.0 开始记录成功的管理操作和业务写入，不补录旧版历史。主机命令记为 `@host`，网页操作记为 `@admin`。网页共用一个管理员凭据，不能区分各位管理员。成员操作和领取邀请记成员 ID。审计不会记录正文、个人记忆键、邀请码、租约、令牌或凭据摘要。
 
-「团队存储」显示实际后端。「平台密钥」管理实例级凭据。成员无法通过 MCP 取值。「业务库」按项目授权，项目内的 `reader` 和 `editor` 均可用 `team_sources` 查授权，用 `team_source_preview` 预览授权列。详见[操作与审计范围](DATA-SOURCES.md#admin)。
+「团队存储」显示实际后端。「平台密钥」管理实例级凭据。成员无法通过 MCP 取值。「业务库」按项目授权，项目内仍有 `sources` 权限的成员可用 `team_sources` 查授权，用 `team_source_preview` 预览授权列。详见[操作与审计范围](DATA-SOURCES.md#admin)。
 
 <a id="upgrade"></a>
 ## 8. 备份、升级与恢复
+
+[停服备份和新目录恢复](TEAM-BACKUP.md#zh)适用于标准 SQLite 团队库 7 和默认回滚日志。`twig team restore` 要求目标目录尚不存在，即使空目录也会拒绝。下文的整卷快照采用另一套恢复流程。旧库先停服另存完整快照，再用新版打开隔离副本，切勿混用不同版本的服务。
 
 **先核对后端。** 下列步骤适用于 SQLite。外部 SQL 须先在同一停写窗口[备份数据库、整个团队目录或卷及部署配置](DATA-SOURCES.md#recovery)。若库版本为 1，须在启动新版前[执行 `team db upgrade`](DATA-SOURCES.md#upgrade)。库 2 无需迁移。无论使用哪种后端，主密钥和数据库凭据都须与数据备份分开保管。
 
 Compose 的 [`team-data` 命名卷](https://docs.docker.com/engine/storage/volumes/) 挂载到 `/data`。直接运行 Node 时备份整个团队目录。两者都包含 `team.db` 和追加写入的 JSON 目录 `records/`、`memories/`、`tasks/`、`invitations/`、`audit/`（有相应事件时）。仅复制 JSON 无法恢复权限或项目变更索引。个人版 `twig backup` 不覆盖团队库。只运行一个实例，勿执行 `docker compose down -v`。
 
 1. **备份。** 暂停管理操作，执行 `docker compose stop twig-team` 或停止 Node 服务，快照整个卷或目录，包含 SQLite 日志文件。备份含明文记录、授权和凭据摘要，请限制访问并加密保存。常规备份成功后执行 `docker compose start twig-team`。升级时保持停服。
-2. **升级。** 在 v2.8.0 源码目录按第 1 节重建，沿用原数据目录或 Compose 项目名及原有配置。新版服务或管理命令首次打开旧版 `team.db` 时自动迁移。个人库 `twig.db` 不受影响。核对健康状态、`twig_admin access` 和已有记录。首次启用管理页按第 2 节签发专用令牌。
-   - v2.8.0 将团队 SQLite 库 1–6 自动升级到 7。v1.6.0 和 v1.7.0 使用库 6，升级后沿用授权与已有变更游标。启用 `requireScope` 前，先释放或交接仍未声明范围的活动任务。
+2. **升级。** 在 v2.9.0 源码目录按第 1 节重建，沿用原数据目录或 Compose 项目名及原有配置。新版服务或管理命令首次打开旧版 `team.db` 时自动迁移。个人库 `twig.db` 不受影响。核对健康状态、`twig_admin access` 和已有记录。首次启用管理页按第 2 节签发专用令牌。
+   - v2.9.0 将团队 SQLite 库 1–6 自动升级到 7。v1.6.0 和 v1.7.0 使用库 6，升级后沿用授权与已有变更游标。启用 `requireScope` 前，先释放或交接仍未声明范围的活动任务。
    - 项目变更索引只记录启用后的写入，历史记录和任务事件仍可通过原工具查询。请勿用旧版打开已升级的库。
 3. **恢复或回退。** 停服并隔离网络，把可信快照恢复到空卷或空目录，确保运行账户可读写，用快照对应版本核验。回退用升级前快照，不含后续写入。异常关机后先比对数据库与记录文件，再判断残留文件是否已提交。
 4. **重新开放前。** 旧快照可能恢复已撤销的管理员或成员令牌、授权、未过期的邀请或租约。核对 `twig_admin invite list`、权限与任务状态，按需轮换或撤销。恢复后客户端应重查任务列表，用 `team_task_events` 从 `after: 0` 重新同步任务事件。支持 `team_changes` 的客户端还应丢弃恢复前的项目变更游标，按[首次接入](#changes)重建基线。
