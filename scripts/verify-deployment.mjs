@@ -73,6 +73,8 @@ try {
     token = first.addMember(member);
     first.grant(project, member, "editor");
     admin = first.adminRotate();
+    const archive = first.archiveWrite(token, { project, key: "pilot", title: "部署演练", expectedRevision: 0 });
+    assert.equal(Object.keys(archive.documents).length, 6);
     policy = first.hostPermissions({ project, member, action: "update", expectedRevision: 0, denied: ["records"] });
     audit = first.adminOverview(admin, {}).audit;
     await check(first, admin, true);
@@ -86,6 +88,7 @@ try {
   try {
     assert.deepEqual(second.hostPermissions({ project, member }), policy);
     assert.deepEqual(second.adminOverview(admin, {}).audit, audit);
+    assert.equal(second.archiveRead(token, { project, key: "pilot" }).title, "部署演练");
     const fresh = second.adminRotate();
     assert.throws(() => second.adminReadiness(admin, {}));
     const rotated = second.rotate(member);

@@ -16,7 +16,7 @@ const write = z.strictObject({
   expectedRevision: z.int().nonnegative().describe("新建或删除后重建传 0，否则传该订阅的最新 revision"),
   types: z.array(z.enum(["record", "task", "memory"])).min(1).max(3)
     .refine(values => new Set(values).size === values.length).optional().describe("set 必填。新建和改变条件时从当前项目快照末尾开始"),
-  feature: key.optional().describe("仅 set 可选，精确匹配任务、进度、交接和功能记忆。任务也包含解除该任务阻塞的上游完成事件"),
+  feature: key.optional().describe("仅 set 可选，精确匹配任务、进度、交接、档案和功能记忆。任务也包含解除该任务阻塞的上游完成事件"),
   after: cursor.nullish().describe("ack 必填，原样传本页 after，包括 null"),
   cursor: cursor.optional().describe("ack 必填，处理完本页后传前进了的 nextCursor"),
 }).refine(input => {
@@ -34,7 +34,7 @@ function matches(change: TeamChange, { types, feature }: TeamSubscription): bool
     // 最后一项依赖完成时，只有上游产生事件，下游没有自己的新修订。
     case "task": return change.key === feature || (change.action === "complete" && change.unblocked.includes(feature));
     case "memory": return change.scope === "feature" && change.feature === feature;
-    case "record": return (change.kind === "progress" || change.kind === "handoff") && change.key === feature;
+    case "record": return (change.kind === "progress" || change.kind === "handoff" || change.kind === "archive") && change.key === feature;
   }
 }
 

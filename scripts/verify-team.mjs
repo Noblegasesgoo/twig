@@ -165,12 +165,19 @@ try {
     assert.equal(rejected.stdout, "");
     assert.ok(!rejected.stderr.includes("private"));
   }
+  // Exercise the packaged templates and the mounted volume across a container replacement.
+  const archive = await invoke(writer, "team_archive_write", {
+    ...task, title: create.title, lease: first.lease, expectedRevision: 0,
+  });
+  assert.equal(Object.keys(archive.documents).length, 6);
   await writer.close();
 
   await start(true);
   const reader = await connect(bob);
   const resumed = await poll(reader, page.nextCursor);
-  assert.deepEqual(resumed.items.map(c => [c.action, c.taskCursor]), [["create", 1], ["create", 2], ["claim", 3]]);
+  assert.deepEqual(resumed.items.slice(0, -1).map(c => [c.action, c.taskCursor]), [["create", 1], ["create", 2], ["claim", 3]]);
+  assert.equal(resumed.items.at(-1).kind, "archive");
+  assert.deepEqual(await invoke(reader, "team_archive_read", task), archive);
   assert.equal(resumed.hasMore, false);
   assert.equal((await invoke(reader, "team_start", { project: "atlas" })).changeCursor, resumed.nextCursor);
   const read = () => reader.callTool({ name: "team_context", arguments: record });
@@ -197,6 +204,11 @@ try {
   assert.deepEqual(pending.myTasks, { items: [transfer], nextBefore: null });
   assert.deepEqual(await invoke(reader, "team_task_list", { project: "atlas", mine: true }), pending.myTasks);
   const second = await invoke(reader, "team_task_write", { ...claim, session: "second", expectedRevision: transfer.revision });
+  const next = await invoke(reader, "team_archive_write", { ...task, lease: second.lease,
+    expectedRevision: archive.revision, documents: { checklist: "- [x] 退款已验证" } });
+  assert.equal(next.revision, 2);
+  assert.equal(next.author, "bob");
+  assert.deepEqual(await invoke(returning, "team_archive_read", task), next);
   const complete = { ...task, action: "complete", expectedRevision: second.revision };
   const stale = await returning.callTool({ name: "team_task_write", arguments: { ...complete, lease: first.lease } });
   assert.ok(stale.isError);
@@ -207,7 +219,7 @@ try {
   assert.ok(!JSON.stringify(events).includes(second.lease));
   assert.equal((await list()).items.find(t => t.key === "release").state, "todo");
   const updates = await poll(reader, resumed.nextCursor);
-  assert.deepEqual(updates.items.map(c => c.action), ["handoff", "claim", "complete"]);
+  assert.deepEqual(updates.items.map(c => c.action ?? c.kind), ["handoff", "claim", "archive", "complete"]);
   assert.equal(updates.items[0].to, "bob");
   assert.equal(updates.items[0].cursor, pending.changeCursor);
   assert.deepEqual(updates.items.at(-1).unblocked, ["release"]);
@@ -233,6 +245,8 @@ try {
   assert.equal(loaded.role, "reader");
   assert.equal(loaded.tasks.items[0].state, "done");
   assert.equal(loaded.handoffs.items[0].author, "alice");
+  assert.equal(loaded.archives.items[0].revision, 2);
+  assert.deepEqual(await invoke(joined, "team_archive_read", { ...task, revision: 1 }), archive);
   assert.equal(loaded.featureMemories.items[0].source, "政策 P-7");
   assert.equal(loaded.cursor, events.nextCursor);
   assert.equal(loaded.changeCursor, updates.nextCursor);
@@ -279,6 +293,7 @@ try {
   await joined.close();
   assert.equal((await read()).isError, true);
   assert.equal((await search()).isError, true);
+  assert.equal((await reader.callTool({ name: "team_archive_read", arguments: task })).isError, true);
   const denied = await reader.callTool({ name: "team_changes", arguments: { project: "atlas", after: before.changeCursor } });
   assert.equal(denied.isError, true);
   assert.equal(JSON.parse(denied.content[0].text).code, "forbidden");

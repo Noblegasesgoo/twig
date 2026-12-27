@@ -80,7 +80,7 @@ async function adminRequest(req: IncomingMessage, res: ServerResponse, service: 
     return json(res, 200, { ok: true });
   } catch (e) {
     const code = e instanceof TeamError ? e.code : "internal";
-    const status = { upgrade_required: 409, capture_required: 409, review_required: 409, scope_required: 409, invalid: 400, unauthorized: 401, forbidden: 403, conflict: 409, locked: 423, unavailable: 502, internal: 500 };
+    const status = { not_found: 404, upgrade_required: 409, capture_required: 409, review_required: 409, scope_required: 409, invalid: 400, unauthorized: 401, forbidden: 403, conflict: 409, locked: 423, unavailable: 502, internal: 500 };
     return json(res, status[code], { code });
   }
 }

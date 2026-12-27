@@ -381,8 +381,30 @@ export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
 
 /** Reserved record types. Only reviewed knowledge and effective policy reach readers. */
 export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate" | "experience" | "governance" | "capture"
-  | "message" | "receipt" | "unread" | "subscription" | "handoff_request" | "plan" | "permissions" | "delivery";
+  | "message" | "receipt" | "unread" | "subscription" | "handoff_request" | "plan" | "permissions" | "delivery"
+  | "archive";
 export type TeamStoredRecord = Omit<TeamRecord, "kind"> & { kind: TeamKind | TeamLibraryKind };
+
+export interface TeamArchiveEntry {
+  key: string;
+  title: string;
+  status: typeof FEATURE_STATUSES[number];
+  revision: number;
+  author: string;
+  createdAt: string;
+}
+export interface TeamArchive extends TeamArchiveEntry {
+  project: string;
+  documents: Record<"requirements" | "contract" | "progress" | "decisions" | "checklist" | "sessions", string>;
+}
+export interface TeamArchivePage {
+  items: TeamArchiveEntry[];
+  nextOffset: number | null;
+}
+export interface TeamArchiveIndex extends TeamArchivePage {
+  project: string;
+  spec: TeamRecord | null;
+}
 export interface TeamKnowledge {
   kind: "stack" | "rule" | "archive" | "api" | "table" | "impact";
   repo: string;
@@ -716,6 +738,7 @@ export interface TeamSubscriptionEvents extends TeamChanges {
 }
 
 export interface TeamStart extends TeamProject {
+  archives?: TeamArchivePage;
   permissions?: TeamPermissions;
   messageCenter?: { unread: number; subscriptions: number };
   experiences?: TeamExperiencePage & { ttlDays: number; guidance: string };

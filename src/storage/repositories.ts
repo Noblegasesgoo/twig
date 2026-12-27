@@ -4,7 +4,7 @@ import { TeamConnection, teamDatabaseConfig, type Parameter, type TeamSqlConfig 
 import Database from "better-sqlite3";
 import type { ProjectRecords, ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
 import type {
-  TeamAdminProject, TeamAdminQuery, TeamAuditData, TeamAuditEntry, TeamReportQuery,
+  TeamAdminProject, TeamAdminQuery, TeamArchiveEntry, TeamAuditData, TeamAuditEntry, TeamReportQuery,
   TeamAccess, TeamChange, TeamContextInput, TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemorySearchInput,
   TeamDeliveryRow, TeamDeliveryDetail, TeamHandoffRequestRow, TeamInvitation, TeamInvitationEvent, TeamInvitationState,
   TeamLibraryKind, TeamMessage, TeamStoredRecord, TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
@@ -1091,6 +1091,31 @@ export class TeamRepositories {
       (SELECT file_id FROM team_records WHERE project=? AND kind='spec'
         ORDER BY id DESC LIMIT 1) AS spec_id`).get(project, project) as { policy_id: string | null; spec_id: string | null };
     return [row.policy_id, row.spec_id];
+  }
+
+  // 索引始终取功能档案的最新修订。只传元数据，正文不会随团队快照发出。
+  archiveEntries(project: string, offset: number, limit: number, key?: string) {
+    const engine = this.storageKind();
+    const field = (name: "title" | "status") => {
+      const json = `json_extract(r.content,'$.${name}')`;
+      if (engine === "postgresql") return `(r.content::json->>'${name}')`;
+      return engine === "mysql" ? `json_unquote(${json})` : json;
+    };
+    return this.db.prepare(`SELECT r.key,r.revision,r.author,r.createdAt,
+      ${field("title")} AS title,${field("status")} AS status
+      FROM team_records r WHERE r.project=@project AND r.kind='archive'
+      ${key === undefined ? "" : "AND r.key=@key"}
+      AND NOT EXISTS (SELECT 1 FROM team_records n WHERE n.project=r.project
+        AND n.kind=r.kind AND n.key=r.key AND n.revision>r.revision)
+      ORDER BY r.key LIMIT @limit OFFSET @offset`)
+      .all({ project, offset, limit, ...(key !== undefined && { key }) }) as TeamArchiveEntry[];
+  }
+
+  archiveRecord(project: string, key: string, revision?: number) {
+    return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records
+      WHERE project=? AND kind='archive' AND key=? ${revision === undefined ? "" : "AND revision=?"}
+      ORDER BY revision DESC LIMIT 1`)
+      .get(project, key, ...(revision === undefined ? [] : [revision])) as TeamStoredRecord | undefined;
   }
 
   deliveryHistory(project: string, key: string, limit: number) {

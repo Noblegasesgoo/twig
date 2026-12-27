@@ -293,6 +293,26 @@ it.each(["missing", "wrong"])("按项目验证任务依赖，拒绝恢复后会�
   expect(existsSync(target)).toBe(false);
 });
 
+it("停服恢复后可读功能档案的六份文档及历史，并从原版本继续追加", () => {
+  const feature = { project, key: "采摘" };
+  const original = service.archiveWrite(token, { ...feature, title: "采摘记录", expectedRevision: 0 });
+  const latest = service.archiveWrite(token, { ...feature, documents: { sessions: "# 交接\n已核对 🍎" }, expectedRevision: 1 });
+  const index = service.archiveIndex(token, { project });
+  service.close();
+  const { sha256 } = backupTeam(home, backup);
+  restoreTeam(backup, target, { sha256 });
+  service = new TeamService(target);
+  expect(service.archiveIndex(token, { project })).toEqual(index);
+  expect(service.archiveRead(token, { ...feature, revision: 1 })).toEqual(original);
+  expect(service.archiveRead(token, feature)).toEqual(latest);
+  const checklist = "- [x] 核对采摘明细";
+  const continued = service.archiveWrite(token, { ...feature, documents: { checklist }, expectedRevision: 2 });
+  expect(continued).toMatchObject({ revision: 3, documents: { ...latest.documents, checklist } });
+  expect(service.archiveRead(token, { ...feature, revision: 2 })).toEqual(latest);
+  expect(readdirSync(join(target, "records"))).toHaveLength(4);
+  expect(verifyTeamBackup(backup, sha256).sha256).toBe(sha256);
+});
+
 it("恢复后保留交付决定和审计，成员仍无法读取管理员备注", () => {
   const admin = service.adminRotate();
   const task = { project, key: "deploy" };
