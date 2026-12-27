@@ -2,13 +2,15 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0, v2.7.0, v2.8.0, v2.9.0 or v3.0.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
+> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0, v2.7.0, v2.8.0, v2.9.0, v3.0.0 or v3.0.1 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
 
 **Replace every older server and host tool together.** Versions before v3.0.0 may miss delivery decisions. Versions before v2.9.0 can also ignore [operation restrictions](TEAM-PERMISSIONS.md#english). The examples assume unrestricted roles. Run `twig team my-permissions --project atlas` as a member to check current access. For host-side permission changes, read `twig team permissions atlas alice` first. Pass the returned `revision`, `grantVersion` and `role` as `--revision`, `--grant-version` and `--role`. Even a new grant of the same role changes the grant version.
 
-**Upgrading from v2.9.0 or v3.0.0 to v3.0.1** leaves the team schemas unchanged. Back up and test an isolated copy first. See the [deployment guide](DEPLOYMENT.md#en) for readiness, diagnostics, a four-machine pilot and cross-host recovery. Personal project backups exclude team data and require the exact creating version for previews and restores. [Back up team storage separately](TEAM-BACKUP.md#en).
+**Upgrading from v2.9.0, v3.0.0 or v3.0.1 to v3.1.0** leaves the team schemas unchanged. Back up and test an isolated copy first. See the [deployment guide](DEPLOYMENT.md#en) for readiness, diagnostics, a four-machine pilot and cross-host recovery. Personal project backups exclude team data and require the exact creating version for previews and restores. [Back up team storage separately](TEAM-BACKUP.md#en).
 
-This guide covers the stable release of [twig v3.0.1](https://github.com/Noblegasesgoo/twig/releases/tag/v3.0.1), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
+This guide covers the stable release of [twig v3.1.0](https://github.com/Noblegasesgoo/twig/releases/tag/v3.1.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
+
+**[Host team archives](TEAM-ARCHIVES.md#en).** Only twig needs to run on the server. Developers keep application repositories on their own machines and connect over remote MCP without running `twig init`. Upgrade clients running `team watch` or following subscriptions before the first archive write. Older clients may miss the content or stop before acknowledging an event page.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
 
@@ -19,10 +21,10 @@ This guide covers the stable release of [twig v3.0.1](https://github.com/Noblega
 <a id="deploy"></a>
 ## 1. Deploy the team server on Linux
 
-Download the [v3.0.1 source](https://github.com/Noblegasesgoo/twig/tree/v3.0.1) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
+Download the [v3.1.0 source](https://github.com/Noblegasesgoo/twig/tree/v3.1.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
 ```sh
-git clone --branch v3.0.1 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v3.1.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -202,7 +204,7 @@ For HTTP 401, check that the client started with a valid token. For HTTP 403, ch
 
 The service uses stateless Streamable HTTP. An authenticated `GET /mcp` returns 405 by design. Tools use `POST /mcp`. Check `GET /healthz` and `GET /readyz` on the host for liveness and readiness.
 
-Reconnect and refresh the tool list after upgrading. The team MCP server offers 37 tools. Members can check their own access with `team_permissions({"project":"atlas"})` and inspect [task or plan delivery](DELIVERY.md#en) with the read-only `team_delivery({"project":"atlas","key":"checkout"})`. Query it again when needed. Decisions stay out of `team_changes`.
+Reconnect and refresh the tool list after upgrading. The team MCP server offers 40 tools. Members can check their own access with `team_permissions({"project":"atlas"})` and inspect [task or plan delivery](DELIVERY.md#en) with the read-only `team_delivery({"project":"atlas","key":"checkout"})`. Query it again when needed. Decisions stay out of `team_changes`.
 
 ## 4. Try a handoff with two members
 
@@ -272,7 +274,7 @@ Writes return the new record with `revision`, `author` and `status` (`active`, `
 
 ## 6. Claim and hand off tasks across machines
 
-For related tasks, preview the split with `team_plan`. After approval, an editor can create the batch with `team_apply_plan`. Use `team_schedule` to inspect dependencies, parallel work and scope conflicts. Review changed specs or policy and check any leases without scopes before claiming. The holder must explicitly approve `team_auto_handoff`. The recipient then claims a fresh lease. See the [v3.0.1 two-editor example](AUTOMATION.md#demo).
+For related tasks, preview the split with `team_plan`. After approval, an editor can create the batch with `team_apply_plan`. Use `team_schedule` to inspect dependencies, parallel work and scope conflicts. Review changed specs or policy and check any leases without scopes before claiming. The holder must explicitly approve `team_auto_handoff`. The recipient then claims a fresh lease. See the [v3.1.0 two-editor example](AUTOMATION.md#demo).
 
 This example uses manual claims and direct handoffs. To pick from a shortlist or ask the current holder to hand off a task, see [ordered claims, pre-edit checks and handoff requests](WORK.md#en). Both editors check requests separately with `team_handoff_requests`. Only the resulting task handoff enters the project change feed after acceptance.
 
@@ -358,9 +360,9 @@ New assignments or updates can move tasks to the top while you page through the 
 | `cursor` (number) | `team_task_events` for task events only | `0` |
 | `changeCursor` (opaque string, `null` when empty) | `team_changes` for shared project changes | Omit or pass `null` as above to start with the first indexed change |
 
-`team_changes` returns `{items,nextCursor,hasMore}` in commit order. The default `limit` is 10 and the range is 1–20. Each item includes a `type`, `key`, revision, author and timestamp. A `record` identifies a spec, decision, progress or handoff note. A `memory` identifies a write or invalidation of a project or feature memory. A `task` identifies a task action, including releases after permission loss, and lists newly available tasks in `unblocked`. Since v2.0.0, the service has also indexed changes to `knowledge`, `policy`, `proposal` and `gate` records. The response excludes bodies, personal memories, governance records and natural expiry events. `team watch` includes lessons in the initial snapshot only. Polling and reconnecting do not report publication or withdrawal. Refresh with `team_start` or `team_experiences` before reuse.
+`team_changes` returns `{items,nextCursor,hasMore}` in commit order. The default `limit` is 10 and the range is 1–20. Each item includes a `type`, `key`, revision, author and timestamp. A `record` identifies a spec, decision, progress update, handoff note or feature archive. A `memory` identifies a write or invalidation of a project or feature memory. A `task` identifies a task action, including releases after permission loss, and lists newly available tasks in `unblocked`. Since v2.0.0, the service has also indexed changes to `knowledge`, `policy`, `proposal` and `gate` records. The response excludes bodies, personal memories, governance records and natural expiry events. `team watch` includes lessons in the initial snapshot only. Polling and reconnecting do not report publication or withdrawal. Refresh with `team_start` or `team_experiences` before reuse.
 
-Check current records and tasks with `team_context` and `team_task_list`. To check a memory by key, call `team_memory_history` with `project`, `scope`, `key` and, for feature memories, `feature`. For keyword searches, use `query` in `team_memory_search`. Add `includeInactive: true` to see the latest revision even if it expired or was invalidated.
+For `kind=archive`, call `team_archive_read` with `project` and `key` to get the latest content. Include `revision` to get the specific revision. Check other shared records and tasks with `team_context` and `team_task_list`. To check a memory by key, call `team_memory_history` with `project`, `scope`, `key` and, for feature memories, `feature`. For keyword searches, use `query` in `team_memory_search`. Add `includeInactive: true` to see the latest revision even if it expired or was invalidated.
 
 1. **First connection.** To follow changes from now on, take a `team_start` snapshot and finish paging through each section. Save that same snapshot’s `changeCursor` even when it is `null`. Pass the saved value unchanged as `after` in `team_changes`. The index has no entries for pre-upgrade writes.
 2. **Returning to work.** Store cursors on the client separately for each server, project, member and agent. Catch up using the saved value first. Replacing it with a fresh snapshot’s cursor would skip changes made while offline.
@@ -431,8 +433,8 @@ Auditing starts with v1.5.0 and covers successful administration and business wr
 Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants or the project change index. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
 
 1. **Back up.** Pause administrative work. Run `docker compose stop twig-team` or stop the Node server. Snapshot the entire volume or directory, including SQLite journals. Restrict access and encrypt backups because they contain plaintext records, grants and credential hashes. After a successful routine backup, run `docker compose start twig-team`. For upgrades, leave the server stopped.
-2. **Upgrade.** Rebuild from the v3.0.1 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
-   - v3.0.1 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
+2. **Upgrade.** Rebuild from the v3.1.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+   - v3.1.0 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
    - The project change index starts with new writes. Existing tools still retrieve older records and task events. Keep older versions away from the upgraded database.
 3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
 4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. Clients with `team_changes` should also discard pre-restore project change cursors and [rebuild the baseline](#changes).
