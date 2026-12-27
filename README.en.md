@@ -10,6 +10,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Noblegasesgoo/twig?style=flat-square" alt="license MIT"></a>
 </div>
 
+**[v3.0.1 user manual in Chinese](docs/USER-MANUAL.md)** · [Personal use](docs/USER-MANUAL-PERSONAL.md) · [Deploy the team server](docs/USER-MANUAL-SERVER.md) · [Connect a local agent](docs/USER-MANUAL-MEMBER.md)
+
 twig helps developers and AI agents pick up work from project records. Work offline to manage specs, track dependencies and check handoffs. Teams can share specs, decisions, progress and handoffs by project on their own server.
 
 **Local by default.** The CLI, stdio MCP server, dashboard and desktop app share a local SQLite database (`~/.twig/twig.db`). They work offline.
