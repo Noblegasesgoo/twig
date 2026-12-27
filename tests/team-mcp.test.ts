@@ -98,6 +98,27 @@ describe("团队 MCP 双客户端", () => {
     expect(await call(reader, "team_brief", args, true)).toMatchObject({ code: "forbidden" });
   });
 
+  it("同一计划在两个客户端预览、应用、领取和接手，定向任务排在新工作前", async () => {
+    const a = await connect(alice), b = await connect(bob);
+    const project = "demo", root = { project, key: "release" };
+    const args = { ...root, scope: ["app/src", "api/src"], title: "发布" };
+    const { planHash } = await call(b, "team_plan", args);
+    const apply = { ...args, planHash, optIn: true };
+    expect(await call(b, "team_apply_plan", apply, true)).toMatchObject({ code: "forbidden" });
+    expect(await call(a, "team_apply_plan", apply)).toMatchObject({ planHash });
+    service.grant(project, "bob", "editor");
+    const { candidates } = await call(a, "team_schedule", root);
+    const session = "s1";
+    const { lease, key } = await call(a, "team_auto_claim", { project, candidates: [candidates[1]], session, optIn: true });
+    await call(b, "team_handoff_request", { project, key, action: "request", expectedRevision: 2, reason: "私有" });
+    const result = await call(a, "team_auto_handoff", { project, key, session, lease, expectedRevision: 2,
+      recipients: ["bob"], progress: "已自测", optIn: true });
+    expect(result).toMatchObject({ status: "accepted", requester: "bob" });
+    expect(result).not.toHaveProperty("reason");
+    expect((await call(b, "team_schedule", root)).parallel).toEqual(["release-api", "release-app"]);
+    expect((await call(a, "team_schedule", root)).parallel).toEqual(["release-app"]);
+  });
+
   it("围绕同一任务从编辑检查、自动领取、私下申请到批准后重新领取", async () => {
     const owner = await connect(alice), peer = await connect(bob);
     const task = { project: "demo", key: "refund" };
@@ -232,6 +253,7 @@ describe("团队 MCP 双客户端", () => {
       team_memory_capture: false, team_experiences: true,
       team_inbox_status: true, team_message_send: false, team_messages: true, team_message_ack: false,
       team_subscriptions: true, team_subscription_write: false, team_subscription_events: true,
+      team_plan: true, team_apply_plan: false, team_schedule: true, team_auto_handoff: false,
       team_edit_check: true, team_auto_claim: false, team_handoff_requests: true, team_handoff_request: false,
       team_task_write: false, team_task_list: true, team_task_events: true, team_brief: true, team_start: true, team_changes: true,
     });

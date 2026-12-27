@@ -30,19 +30,24 @@ export function uncoveredPaths(scope: string[] | undefined, paths: string[]): st
   });
 }
 
+export function scopeMatcher(scope: string[]) {
+  const proposed = scope.map(comparablePath);
+  return (paths?: string[]) => paths?.find(value => {
+    const held = comparablePath(value);
+    return proposed.some(candidate => covers(held, candidate) || covers(candidate, held));
+  });
+}
+
 // 每个冲突任务返回一个命中的范围。写入只需首项，预检可多取一项以标记截断。
 export function scopeConflicts(repos: TeamRepositories, project: string, scope: string[] | undefined,
   now: string, limit: number, excludeKey?: string): TeamScopeConflict[] {
   if (!scope?.length) return [];
-  const proposed = scope.map(comparablePath);
+  const match = scopeMatcher(scope);
   const conflicts: TeamScopeConflict[] = [];
   for (const task of repos.activeLeases(project, now, true)) {
     const { key, owner, expiresAt } = task;
     if (key === excludeKey || !owner || !expiresAt) continue;
-    const path = task.scope?.find(value => {
-      const held = comparablePath(value);
-      return proposed.some(candidate => covers(held, candidate) || covers(candidate, held));
-    });
+    const path = match(task.scope);
     if (path) conflicts.push({ key, owner, expiresAt, path });
     if (conflicts.length === limit) break;
   }

@@ -1,12 +1,29 @@
 import { closeSync, fstatSync, fsyncSync, lstatSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Command } from "commander";
 import type { CallTeam } from "./services/teamGitClient.js";
-import type { TeamAutoClaimInput, TeamEditCheck, TeamTaskResult } from "./domain/types.js";
+import type { TeamAutoClaimInput, TeamEditCheck, TeamHandoffRequest, TeamTaskResult } from "./domain/types.js";
 import { integer, pageSize, project, readContent, rejectSecrets, remote } from "./teamRemoteCli.js";
 
 function sameScope(actual: unknown, expected: string[]) {
   return Array.isArray(actual) && actual.length === expected.length &&
     expected.every((path, index) => path.normalize() === actual[index]);
+}
+
+type Schedule = {
+  project: string; key: string; candidates: unknown; rulesChanged: boolean; hasUnscopedLeases: boolean;
+  tasks: { key: string; revision: number; advice: string; scope: string[]; blockedBy: string[]; conflicts: unknown[] }[];
+};
+
+// --claim 仅授权领取本计划内明确推荐的任务，候选须与调度快照一致。
+function matchesSchedule(tasks: Schedule["tasks"], input: TeamAutoClaimInput, root: string) {
+  if (!Array.isArray(tasks) || tasks.length > 20 || tasks.at(-1)?.key !== root ||
+    new Set(tasks.map(task => task?.key)).size !== tasks.length) return false;
+  return input.candidates.every(candidate => {
+    const task = tasks.find(item => item?.key === candidate.key);
+    return task?.advice === "claim" && task.revision === candidate.expectedRevision &&
+      sameScope(task.scope, candidate.scope) && Array.isArray(task.blockedBy) && !task.blockedBy.length &&
+      Array.isArray(task.conflicts) && !task.conflicts.length;
+  });
 }
 
 // 先独占创建，目标已存在时不向服务器申请。失败时不能删除被替换的文件。
@@ -55,6 +72,85 @@ async function claimToFile(path: string, input: TeamAutoClaimInput, call: CallTe
 }
 
 export function registerTeamWork(team: Command) {
+  project(team.command("plan").description("预览按仓库拆解或指定工作项的任务计划"))
+    .requiredOption("--key <key>", "计划及最终验收任务标识")
+    .requiredOption("--title <text>", "最终验收标题")
+    .option("--scope <paths...>", "按仓库别名拆解逻辑路径")
+    .option("--steps-stdin", "从标准输入读取 1 至 19 项 JSON 数组，与 --scope 二选一")
+    .option("--apply <planHash>", "核对预览后，使用原参数和摘要确认创建全部任务")
+    .action(async opts => {
+      const { planInputs } = await import("./services/teamPlan.js");
+      let steps: unknown;
+      if (opts.stepsStdin) {
+        const raw = await readContent(30000);
+        try { steps = JSON.parse(raw); }
+        catch { throw new Error("请提供有效的工作项 JSON 数组"); }
+      }
+      const apply = opts.apply !== undefined;
+      const input = (apply ? planInputs.apply : planInputs.preview).safeParse({
+        project: opts.project, key: opts.key, title: opts.title, scope: opts.scope, steps,
+        ...(apply && { planHash: opts.apply, optIn: true }),
+      });
+      if (!input.success) throw new Error("请核对计划和摘要，范围与工作项必须且只能提供一项");
+      rejectSecrets(JSON.stringify(input.data));
+      await remote(opts, call => call(apply ? "team_apply_plan" : "team_plan", input.data));
+    });
+
+  project(team.command("schedule").description("查看任务计划的依赖、冲突和并行建议"))
+    .requiredOption("--key <key>", "计划根键")
+    .option("--session <id>", "当前会话，已持有计划任务时不再推荐")
+    .option("--claim", "明确按建议领取一项，须指定会话与新租约文件")
+    .option("--lease-file <file>", "在仓库外私有目录新建租约文件")
+    .action(async opts => {
+      if (opts.claim ? !opts.session || !opts.leaseFile : opts.leaseFile !== undefined)
+        throw new Error("领取须同时提供 --claim、--session 和 --lease-file");
+      await remote(opts, async call => {
+        const schedule = await call<Schedule>("team_schedule",
+          { key: opts.key, session: opts.session });
+        if (!opts.claim) return schedule;
+        if (schedule?.rulesChanged === true || schedule?.hasUnscopedLeases === true) {
+          const warnings = [schedule.rulesChanged && "rulesChanged（规范或策略变更）",
+            schedule.hasUnscopedLeases && "hasUnscopedLeases（存在范围不明的租约）"].filter(Boolean);
+          throw new Error(warnings.join("、") + "，请先核对调度建议，再用 auto-claim 明确领取");
+        }
+        const { editInputs } = await import("./services/teamEdit.js");
+        const input = editInputs.autoClaim.safeParse({
+          project: opts.project, candidates: schedule?.candidates, session: opts.session, optIn: true,
+        });
+        if (!input.success || schedule.project !== opts.project || schedule.key !== opts.key ||
+          schedule.rulesChanged !== false || schedule.hasUnscopedLeases !== false ||
+          !matchesSchedule(schedule.tasks, input.data, opts.key))
+          throw new Error("暂无可领取项或计划响应异常，请查看调度建议");
+        rejectSecrets(JSON.stringify(input.data.candidates));
+        return claimToFile(opts.leaseFile, input.data, call);
+      });
+    });
+
+  project(team.command("auto-handoff").description("按优先顺序同意首个有效接手申请，仍须接手人另行领取"))
+    .requiredOption("--key <key>", "当前持有的任务")
+    .requiredOption("--session <id>", "持有会话，租约由 TWIG_TEAM_LEASE 注入")
+    .requiredOption("--revision <n>", "当前任务版本", integer)
+    .requiredOption("--recipients <members...>", "按顺序指定 1 至 20 位不同成员")
+    .requiredOption("--opt-in", "明确同意自动交接")
+    .option("--progress-stdin", "从标准输入读取项目可见进度，省略时沿用已有进度")
+    .action(async opts => {
+      const { credential } = await import("./services/teamGitClient.js");
+      const lease = credential("TWIG_TEAM_LEASE");
+      const progress = opts.progressStdin ? await readContent(4096) : undefined;
+      await remote(opts, async call => {
+        const result = await call<TeamHandoffRequest>("team_auto_handoff", {
+          key: opts.key, session: opts.session, expectedRevision: opts.revision, recipients: opts.recipients,
+          optIn: true, lease, progress,
+        });
+        if (result?.project !== opts.project || result.key !== opts.key || result.taskRevision !== opts.revision ||
+          result.status !== "accepted" || result.handoffRevision !== opts.revision + 1 ||
+          !opts.recipients.includes(result.requester))
+          throw new Error("交接响应异常，请核对任务和申请状态，勿重复交接");
+        const { project, id, key, taskRevision, requester, owner, createdAt, expiresAt, status, resolvedAt, handoffRevision } = result;
+        return { project, id, key, taskRevision, requester, owner, createdAt, expiresAt, status, resolvedAt, handoffRevision };
+      });
+    });
+
   project(team.command("edit-check").description("只读核对编辑范围，允许退出 0，未获准退出 2，错误退出 1"))
     .requiredOption("--key <key>", "任务标识")
     .requiredOption("--session <id>", "当前会话，租约由 TWIG_TEAM_LEASE 注入")

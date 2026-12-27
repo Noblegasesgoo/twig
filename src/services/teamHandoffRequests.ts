@@ -8,9 +8,10 @@ import type { StagedFiles } from "./stagedFiles.js";
 import { TeamError, digest, id, key, nonblank, parse, safe } from "./teamAdmin.js";
 import { checkPrivateText } from "./teamMessages.js";
 import { TeamSubscriptions } from "./teamSubscriptions.js";
-import { currentTask, writeTask } from "./teamTasks.js";
+import { currentTask, verifiedLease, writeTask } from "./teamTasks.js";
 
 const requestId = z.string().regex(/^[a-f0-9]{64}$/);
+const progressText = nonblank(4096).refine(value => value.length <= 4096);
 const write = z.strictObject({
   project: id,
   action: z.enum(["request", "cancel", "decline", "accept"])
@@ -20,7 +21,7 @@ const write = z.strictObject({
   reason: nonblank(1024).refine(value => value.length <= 1024).optional().describe("仅 request 可选，限双方可读，勿附凭证或对话"),
   id: requestId.optional().describe("除 request 外必填，传 team_handoff_requests 返回的请求 id"),
   lease: nonblank(128).optional().describe("仅 accept 必填，持有人的当前任务租约，勿写入共享字段"),
-  progress: nonblank(4096).refine(value => value.length <= 4096).optional().describe("仅 accept 必填，交接进度对整个项目可见"),
+  progress: progressText.optional().describe("仅 accept 必填，交接进度对整个项目可见"),
 }).refine(({ action, id, key, expectedRevision, reason, lease, progress }) => {
   if (action === "request") return id === undefined && key !== undefined && expectedRevision !== undefined &&
     lease === undefined && progress === undefined;
@@ -33,7 +34,20 @@ const list = z.strictObject({
   before: requestId.optional().describe("原样传上页 nextBefore，保持同一方向和任务筛选"),
   limit: z.int().min(1).max(20).optional().describe("每页条数，默认 10"),
 });
-export const handoffRequestInputs = { write, list };
+const auto = z.strictObject({
+  project: id, key, expectedRevision: z.int().positive(),
+  session: key.describe("必须与当前领取会话一致"),
+  lease: nonblank(128).describe("当前任务租约，勿写入共享字段"),
+  optIn: z.literal(true).describe("仅在持有人明确同意自动交接时传 true"),
+  recipients: z.array(id).min(1).max(20).refine(items => new Set(items).size === items.length)
+    .describe("按优先顺序列出 1–20 位不同成员，仅同意首个有效接手申请，仍需对方另行领取"),
+  progress: progressText.optional().describe("项目可见，省略时须已有可共享的任务进度"),
+});
+export const handoffRequestInputs = { write, list, auto };
+
+function requestKey(project: string, requester: string, key: string, revision: number) {
+  return digest(JSON.stringify([project, requester, key, revision]));
+}
 
 // 仅投影双方需要的字段，审计位置和重试签名始终留在存储层。
 function requestView(project: string, row: TeamHandoffRequestRow, now: string): TeamHandoffRequest {
@@ -67,7 +81,7 @@ export abstract class TeamHandoffRequests extends TeamSubscriptions {
       const { project, action, id, key, expectedRevision, reason, lease, progress } = parse(write, input);
       if (this.repos.role(project, actor) !== "editor") throw new TeamError("forbidden");
       checkPrivateText(token, key, reason, progress);
-      const request = id ?? digest(JSON.stringify([project, actor, key, expectedRevision]));
+      const request = id ?? requestKey(project, actor, key!, expectedRevision!);
       const box = action === "request" || action === "cancel" ? "sent" : "inbox";
       const read = () => this.repos.handoffRequestRows(project, actor, { box, id: request, limit: 1 })?.[0];
       const row = read();
@@ -88,23 +102,58 @@ export abstract class TeamHandoffRequests extends TeamSubscriptions {
         }, actor);
       } else {
         if (!row) throw new TeamError("forbidden");
-        const current = requestView(project, row, new Date().toISOString());
-        const status = action === "accept" ? "accepted" : action === "cancel" ? "cancelled" : "declined";
-        const signature = action === "accept" ? digest(JSON.stringify([request, lease, progress])) : undefined;
-        if (current.status === status && row.resolution && JSON.parse(row.resolution).signature === signature) return current;
-        if (current.status !== "pending") throw new TeamError("conflict");
-        if (action === "accept") {
-          this.acceptHandoff(staged, actor, {
-            project, action: "handoff", key: current.key, expectedRevision: current.taskRevision,
-            to: current.requester, lease, progress,
-          });
-        }
-        this.appendLibrary(staged, project, "handoff_request", request, 1, { status, signature }, actor);
+        return this.resolveRequest(staged, actor, project, row, action, lease, progress);
       }
       const saved = read();
       if (!saved) throw new TeamError("internal");
       return requestView(project, saved, new Date().toISOString());
     });
+  }
+
+  autoHandoff(token: string, input: unknown): TeamHandoffRequest {
+    return this.privateWrite(staged => {
+      const actor = this.member(token);
+      const { project, key, expectedRevision, session, lease, recipients, progress } = parse(auto, input);
+      if (this.repos.role(project, actor) !== "editor") throw new TeamError("forbidden");
+      const [head] = this.repos.taskHeads({ project, key }, 0, 1);
+      const now = new Date().toISOString();
+      const task = head && currentTask(head, now);
+      if (!task || task.revision !== expectedRevision || task.session !== session ||
+        !verifiedLease(this.repos, task, actor, lease)) throw new TeamError("conflict");
+      const shared = parse(progressText, progress ?? task.progress);
+      checkPrivateText([token, lease], key, session, shared);
+
+      // 按候选顺序精确查当前修订的申请，避免受收件箱分页和提交先后影响。
+      for (const recipient of recipients) {
+        const id = requestKey(project, recipient, key, expectedRevision);
+        const [row] = this.repos.handoffRequestRows(project, actor, { box: "inbox", id, key, limit: 1 }) ?? [];
+        if (!row || row.author !== recipient || requestView(project, row, now).status !== "pending" ||
+          this.repos.activeRole(project, recipient) !== "editor") continue;
+        const { reason, ...result } = this.resolveRequest(staged, actor, project, row, "accept", lease, shared);
+        return result;
+      }
+      throw new TeamError("conflict");
+    });
+  }
+
+  private resolveRequest(staged: StagedFiles, actor: string, project: string, row: TeamHandoffRequestRow,
+    action: "accept" | "cancel" | "decline", lease?: string, progress?: string): TeamHandoffRequest {
+    const current = requestView(project, row, new Date().toISOString());
+    const status = action === "accept" ? "accepted" : action === "cancel" ? "cancelled" : "declined";
+    const signature = action === "accept" ? digest(JSON.stringify([row.key, lease, progress])) : undefined;
+    if (current.status === status && row.resolution && JSON.parse(row.resolution).signature === signature) return current;
+    if (current.status !== "pending") throw new TeamError("conflict");
+    if (action === "accept") {
+      this.acceptHandoff(staged, actor, {
+        project, action: "handoff", key: current.key, expectedRevision: current.taskRevision,
+        to: current.requester, lease, progress,
+      });
+    }
+    this.appendLibrary(staged, project, "handoff_request", row.key, 1, { status, signature }, actor);
+    const box = action === "cancel" ? "sent" : "inbox";
+    const [saved] = this.repos.handoffRequestRows(project, actor, { box, id: row.key, limit: 1 }) ?? [];
+    if (!saved) throw new TeamError("internal");
+    return requestView(project, saved, new Date().toISOString());
   }
 
   // 与普通交接共用校验、任务事件和审计。私有请求的处理结果与交接同事务发布。

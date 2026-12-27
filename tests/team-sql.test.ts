@@ -236,6 +236,35 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
     } finally { service.close(); }
   }, 30000);
 
+  it.skipIf(skip)(kind + " 确认计划原子落库，跨连接领取和交接只投影公开任务事件", () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir), peer = new TeamService(dir);
+    const project = randomUUID(), owner = randomUUID(), recipient = randomUUID();
+    try {
+      service.addProject(project, "计划");
+      const a = service.addMember(owner), b = service.addMember(recipient);
+      service.grant(project, owner, "editor");
+      service.grant(project, recipient, "editor");
+      const root = { project, key: "联调 ?@key' 🌱" };
+      const input = { ...root, title: "验收", scope: ["app/页面", "api/src"] };
+      const { planHash } = peer.plan(b, input);
+      const apply = { ...input, planHash, optIn: true };
+      vi.spyOn(StagedFiles.prototype, "publish").mockImplementationOnce(() => { throw new Error("fail"); });
+      expect(() => service.applyPlan(a, apply)).toThrow(expect.objectContaining({ code: "internal" }));
+      expect(peer.taskList(b, { project }).items).toEqual([]);
+      service.applyPlan(a, apply);
+      const { candidates } = peer.schedule(b, root);
+      const session = "first";
+      const { key, lease } = peer.autoClaim(b, { project, candidates, session, optIn: true });
+      service.handoffRequest(a, { project, key, expectedRevision: 2, action: "request", reason: "私下协商" });
+      peer.autoHandoff(b, { project, key, expectedRevision: 2, session, lease, optIn: true,
+        recipients: [owner], progress: "已测试" });
+      expect(service.schedule(a, root).candidates[0]).toMatchObject({ key, expectedRevision: 3 });
+      expect(peer.schedule(b, root).candidates).toHaveLength(1);
+      expect(service.changes(a, { project }).items).toHaveLength(5);
+    } finally { peer.close(); service.close(); }
+  }, 30000);
+
   it.skipIf(skip)(`${kind} 跨连接接手审批与任务交接原子提交，文件失败可安全重试`, () => {
     if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
     const service = new TeamService(dir), peer = new TeamService(dir);

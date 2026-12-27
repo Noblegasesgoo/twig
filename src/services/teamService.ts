@@ -19,7 +19,7 @@ import { teamDatabaseConfig } from "../storage/teamConnection.js";
 import { TeamRepositories, TeamUpgradeRequired } from "../storage/repositories.js";
 import { checkedPath } from "./dataPaths.js";
 import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
-import { TeamHandoffRequests } from "./teamHandoffRequests.js";
+import { TeamPlanning } from "./teamPlan.js";
 
 export { TeamError };
 const kind = z.enum(["spec", "decision", "progress", "handoff"]);
@@ -97,7 +97,7 @@ function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): 
   return { ...event, status: invalidated ? "invalidated" : expired ? "expired" : "active" };
 }
 
-export class TeamService extends TeamHandoffRequests {
+export class TeamService extends TeamPlanning {
   protected readonly repos: TeamRepositories;
   protected readonly dir: string;
 
