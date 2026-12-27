@@ -10,6 +10,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Noblegasesgoo/twig?style=flat-square" alt="license MIT"></a>
 </div>
 
+**[v3.0.1 中文使用手册](docs/USER-MANUAL.md)**　[个人独立使用](docs/USER-MANUAL-PERSONAL.md) · [企业服务器部署](docs/USER-MANUAL-SERVER.md) · [团队成员接入](docs/USER-MANUAL-MEMBER.md)
+
 twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人可以离线维护规范、跟踪任务依赖并检查交接质量。团队可以在自己的服务器上按项目共享规范、决策、进度和交接。
 
 **默认在本机运行。** 本地状态存放在 `~/.twig/twig.db`，不需要连接服务器。CLI、stdio MCP、Web 看板和桌面应用共用本地工作流。
