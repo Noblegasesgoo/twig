@@ -5,22 +5,22 @@
 <a id="zh"></a>
 ## SQLite 团队库
 
-**先停止所有团队服务、后台作业和主机管理操作。** 保持停写直到同一批次的备份完成。用团队运行账号在受信任、仅本人可写的本地目录操作，确保内存和磁盘充足。以下团队命令自 v2.9.0 起在主机 CLI 提供，v3.0.0 沿用此流程，源码构建后可用 `node dist/cli.js` 代替 `twig`。Web 和 MCP 没有这些入口。个人版 `twig backup` 不含团队数据。
+**先停止所有团队服务、后台作业和主机管理操作。** 保持停写直到同一批次的备份完成。用团队运行账号在受信任、仅本人可写的本地目录操作，确保内存和磁盘充足。以下团队命令自 v2.9.0 起在主机 CLI 提供，v3.0.1 沿用此流程，源码构建后可用 `node dist/cli.js` 代替 `twig`。Web 和 MCP 没有这些入口。个人版 `twig backup` 不含团队数据。
 
 1. 核实部署使用默认 SQLite、团队目录以及对应版本。目录优先级为 `--data-dir`、`TWIG_TEAM_HOME`、`~/.twig-team`。若设置了 `TWIG_TEAM_DATABASE_URL` 或 `TWIG_TEAM_DATABASE_URL_FILE`，三个命令都会拒绝运行，按[外部库流程](#external)操作。不要通过取消配置来备份遗留的 SQLite 文件。
 2. 使用下方示例，在独立目录创建备份。将返回的 `sha256` 保存在受保护的独立记录中。备份含成员凭据摘要、邀请和租约摘要、权限、私有消息、个人记忆、审计、明文历史与集成密文。**整个备份需加密保存**。分别保管部署配置、数据库凭据和原集成主密钥。工具不读取主密钥，不复制无关文件，不校验解密能力。
 3. 恢复演练时，在隔离环境先核对独立保存的摘要，执行预演，最后恢复到全新目录。目标父目录须已存在，目标自身即使为空也不能存在，不能嵌套在源内。请使用绝对路径，避开链接和 `..`。不要把服务指向备份目录。
-4. 使用与快照匹配的服务和主机工具打开恢复库。v3.0.0 沿用团队 SQLite 7、外部库 2 及现有备份格式，但旧程序可能不认识新增记录或权限。切勿用旧版打开新版快照。参见[跨主机演练](DEPLOYMENT.md#recovery)。检查下方清单，保留原库和原备份，确认无误后才切换一个实例。回退时先另存新写入，再恢复升级前整套快照和对应程序，切勿混用不同时间点的库与档案。
+4. 使用与快照匹配的服务和主机工具打开恢复库。v3.0.1 沿用团队 SQLite 7、外部库 2 及现有备份格式，但旧程序可能不认识新增记录或权限。切勿用旧版打开新版快照。参见[跨主机演练](DEPLOYMENT.md#recovery)。检查下方清单，保留原库和原备份，确认无误后才切换一个实例。回退时先另存新写入，再恢复升级前整套快照和对应程序，切勿混用不同时间点的库与档案。
 
 <a id="en"></a>
 ## SQLite team database
 
-**Stop all team servers, jobs and host admin writes** for the entire backup window. Run as the service account in trusted local directories writable only by that account. Check free RAM and disk space. These host-only team commands are available in v2.9.0 and v3.0.0. A source build can use `node dist/cli.js` in place of `twig`. Web and MCP do not expose them. Personal `twig backup` excludes team data.
+**Stop all team servers, jobs and host admin writes** for the entire backup window. Run as the service account in trusted local directories writable only by that account. Check free RAM and disk space. These host-only team commands are available in v2.9.0, v3.0.0 and v3.0.1. A source build can use `node dist/cli.js` in place of `twig`. Web and MCP do not expose them. Personal `twig backup` excludes team data.
 
 1. Confirm the actual backend, version and home directory. `--data-dir` takes precedence over `TWIG_TEAM_HOME`, then `~/.twig-team`. All three commands reject either database URL variable, including `TWIG_TEAM_DATABASE_URL_FILE`. Follow the [external database procedure](#external). Removing the configuration could select a stale SQLite file.
 2. Create a separate backup using the example below. Store the returned `sha256` in an independent protected record. **Encrypt the entire backup at rest.** It contains credential, invitation and lease hashes, access rules, private messages, personal memories, audit events, plaintext history and encrypted integrations. Keep deployment settings, database credentials and the original integration master key separately. The commands never load that key, copy unrelated files or test decryption.
 3. Rehearse recovery in isolation. Check against the independent digest, run the dry run, then restore to a fresh path. The parent must exist. Even an empty destination or a child of the source is rejected. Use absolute paths without links or `..`. Never start the service on the backup directory.
-4. Open the recovered database with server and host tools matching the snapshot. v3.0.0 keeps SQLite schema 7, external schema 2 and the existing backup format. Older binaries may miss new records or access rules. Never open a newer snapshot with an older binary. See the [cross-host drill](DEPLOYMENT.md#recovery). Complete the checks below and keep both original copies before switching a single instance. Before rollback, preserve newer writes separately. Restore the pre-upgrade set and matching binaries together.
+4. Open the recovered database with server and host tools matching the snapshot. v3.0.1 keeps SQLite schema 7, external schema 2 and the existing backup format. Older binaries may miss new records or access rules. Never open a newer snapshot with an older binary. See the [cross-host drill](DEPLOYMENT.md#recovery). Complete the checks below and keep both original copies before switching a single instance. Before rollback, preserve newer writes separately. Restore the pre-upgrade set and matching binaries together.
 
 ### 命令示例 · Commands
 

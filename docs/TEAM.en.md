@@ -2,13 +2,13 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0, v2.7.0, v2.8.0 or v2.9.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
+> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0, v2.7.0, v2.8.0, v2.9.0 or v3.0.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
 
-**Replace every older server and host tool together.** Older versions may miss delivery decisions. Versions before v2.9.0 can also ignore [operation restrictions](TEAM-PERMISSIONS.md#english). The examples assume unrestricted roles. Run `twig team my-permissions --project atlas` as a member to check current access. For host-side permission changes, read `twig team permissions atlas alice` first. Pass the returned `revision`, `grantVersion` and `role` as `--revision`, `--grant-version` and `--role`. Even a new grant of the same role changes the grant version.
+**Replace every older server and host tool together.** Versions before v3.0.0 may miss delivery decisions. Versions before v2.9.0 can also ignore [operation restrictions](TEAM-PERMISSIONS.md#english). The examples assume unrestricted roles. Run `twig team my-permissions --project atlas` as a member to check current access. For host-side permission changes, read `twig team permissions atlas alice` first. Pass the returned `revision`, `grantVersion` and `role` as `--revision`, `--grant-version` and `--role`. Even a new grant of the same role changes the grant version.
 
-**Upgrading from v2.9.0 to v3.0.0** leaves the team schemas unchanged. Back up and test an isolated copy first. See the [deployment guide](DEPLOYMENT.md#en) for readiness, diagnostics, a four-machine pilot and cross-host recovery. Personal project backups exclude team data and require the exact creating version for previews and restores. [Back up team storage separately](TEAM-BACKUP.md#en).
+**Upgrading from v2.9.0 or v3.0.0 to v3.0.1** leaves the team schemas unchanged. Back up and test an isolated copy first. See the [deployment guide](DEPLOYMENT.md#en) for readiness, diagnostics, a four-machine pilot and cross-host recovery. Personal project backups exclude team data and require the exact creating version for previews and restores. [Back up team storage separately](TEAM-BACKUP.md#en).
 
-This guide covers the stable release of [twig v3.0.0](https://github.com/Noblegasesgoo/twig/releases/tag/v3.0.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
+This guide covers the stable release of [twig v3.0.1](https://github.com/Noblegasesgoo/twig/releases/tag/v3.0.1), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
 
@@ -19,10 +19,10 @@ This guide covers the stable release of [twig v3.0.0](https://github.com/Noblega
 <a id="deploy"></a>
 ## 1. Deploy the team server on Linux
 
-Download the [v3.0.0 source](https://github.com/Noblegasesgoo/twig/tree/v3.0.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
+Download the [v3.0.1 source](https://github.com/Noblegasesgoo/twig/tree/v3.0.1) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
 ```sh
-git clone --branch v3.0.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v3.0.1 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -55,7 +55,7 @@ The server runs in the foreground. Set the listener with `--host` and `--port` o
 
 ### Check the service and configure HTTPS
 
-Run this on the host. Use a second terminal for Node.js. Expect `{"ok":true}`. The unauthenticated `/healthz` endpoint checks HTTP liveness only. v3.0.0 adds `GET /readyz` and `twig team doctor` to check the team database and storage.
+Run this on the host. Use a second terminal for Node.js. Expect `{"ok":true}`. The unauthenticated `/healthz` endpoint checks HTTP liveness only. Since v3.0.0, twig has provided `GET /readyz` and `twig team doctor` to check the team database and storage.
 
 ```sh
 curl -fsS http://127.0.0.1:8578/healthz
@@ -272,7 +272,7 @@ Writes return the new record with `revision`, `author` and `status` (`active`, `
 
 ## 6. Claim and hand off tasks across machines
 
-For related tasks, preview the split with `team_plan`. After approval, an editor can create the batch with `team_apply_plan`. Use `team_schedule` to inspect dependencies, parallel work and scope conflicts. Review changed specs or policy and check any leases without scopes before claiming. The holder must explicitly approve `team_auto_handoff`. The recipient then claims a fresh lease. See the [v3.0.0 two-editor example](AUTOMATION.md#demo).
+For related tasks, preview the split with `team_plan`. After approval, an editor can create the batch with `team_apply_plan`. Use `team_schedule` to inspect dependencies, parallel work and scope conflicts. Review changed specs or policy and check any leases without scopes before claiming. The holder must explicitly approve `team_auto_handoff`. The recipient then claims a fresh lease. See the [v3.0.1 two-editor example](AUTOMATION.md#demo).
 
 This example uses manual claims and direct handoffs. To pick from a shortlist or ask the current holder to hand off a task, see [ordered claims, pre-edit checks and handoff requests](WORK.md#en). Both editors check requests separately with `team_handoff_requests`. Only the resulting task handoff enters the project change feed after acceptance.
 
@@ -431,8 +431,8 @@ Auditing starts with v1.5.0 and covers successful administration and business wr
 Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants or the project change index. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
 
 1. **Back up.** Pause administrative work. Run `docker compose stop twig-team` or stop the Node server. Snapshot the entire volume or directory, including SQLite journals. Restrict access and encrypt backups because they contain plaintext records, grants and credential hashes. After a successful routine backup, run `docker compose start twig-team`. For upgrades, leave the server stopped.
-2. **Upgrade.** Rebuild from the v3.0.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
-   - v3.0.0 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
+2. **Upgrade.** Rebuild from the v3.0.1 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+   - v3.0.1 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
    - The project change index starts with new writes. Existing tools still retrieve older records and task events. Keep older versions away from the upgraded database.
 3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
 4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. Clients with `team_changes` should also discard pre-restore project change cursors and [rebuild the baseline](#changes).

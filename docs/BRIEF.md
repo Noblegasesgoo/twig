@@ -3,9 +3,9 @@
 [中文](#zh) · [English](#en) · [本机示例 / Local demo](#demo) · [CLI & MCP](#examples)
 
 <a id="zh"></a>
-## 中文 · v3.0.0
+## 中文 · v3.0.1
 
-接手计价接口前，先找出上次会话留下的待办、适用规范和可能受影响的调用者。简报只读，不领取任务、不授予编辑权限。使用 [v3.0.0 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)内置的 `/Applications/twig.app/Contents/Resources/twig-cli`。团队查询还需[部署 v3.0.0 团队服务](TEAM.md#deploy)。升级前请[停服并完整备份](TEAM.md#upgrade)。
+接手计价接口前，先找出上次会话留下的待办、适用规范和可能受影响的调用者。简报只读，不领取任务、不授予编辑权限。使用 [v3.0.1 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)内置的 `/Applications/twig.app/Contents/Resources/twig-cli`。团队查询还需[部署 v3.0.1 团队服务](TEAM.md#deploy)。升级前请[停服并完整备份](TEAM.md#upgrade)。
 
 ### 选择资料来源
 
@@ -24,9 +24,9 @@
 3. 查看 `items` 中的类别 `kind`、标识 `key`、来源 `source` 和内容 `text`。有版本时核对 `revision`，留意 `required`、`excerpt` 和 `reason` 提示。若预算不足以重复完整的长任务键，首项会用 `key: "$.task"` 并在 `reason` 中提示。后续查询请用顶层 `task` 的原值。按代码项的文件和行号核对调用关系。
 
 <a id="en"></a>
-## English · v3.0.0
+## English · v3.0.1
 
-Before taking over a pricing API, check the last session’s follow-up, applicable rules and possible callers. A brief is read-only. It neither claims a task nor grants editing rights. Use the [v3.0.0 CLI](../README.en.md#install) or `/Applications/twig.app/Contents/Resources/twig-cli` from the [macOS app](../README.en.md#macos). Team queries also require a [v3.0.0 team server](TEAM.en.md#deploy). [Stop and back up](TEAM.en.md#upgrade) before upgrading.
+Before taking over a pricing API, check the last session’s follow-up, applicable rules and possible callers. A brief is read-only. It neither claims a task nor grants editing rights. Use the [v3.0.1 CLI](../README.en.md#install) or `/Applications/twig.app/Contents/Resources/twig-cli` from the [macOS app](../README.en.md#macos). Team queries also require a [v3.0.1 team server](TEAM.en.md#deploy). [Stop and back up](TEAM.en.md#upgrade) before upgrading.
 
 ### Choose your sources
 
@@ -47,9 +47,9 @@ On success the CLI prints one line of compact JSON. Check `project` and `task` t
 <a id="demo"></a>
 ## 本机示例 · Local demo
 
-按[安装说明](../README.md#install)检出 v3.0.0，用 Node.js 22 在源码根目录运行 `npm ci && npm run build`，再用 Bash 执行示例。前两条 twig 命令在独立临时目录中写入示例档案，后续查询只读。无需团队服务。比较两次结果的省略条数，并查找 `checkout` 对 `quote` 的调用。
+按[安装说明](../README.md#install)检出 v3.0.1，用 Node.js 22 在源码根目录运行 `npm ci && npm run build`，再用 Bash 执行示例。前两条 twig 命令在独立临时目录中写入示例档案，后续查询只读。无需团队服务。比较两次结果的省略条数，并查找 `checkout` 对 `quote` 的调用。
 
-[Check out v3.0.0](../README.en.md#install), run `npm ci && npm run build` with Node.js 22, then run this example in Bash from the twig source root. The first two twig commands write sample records in a temporary directory. The two brief queries are read-only. No team server is needed. Compare omission counts and look for the call from `checkout` to `quote`.
+[Check out v3.0.1](../README.en.md#install), run `npm ci && npm run build` with Node.js 22, then run this example in Bash from the twig source root. The first two twig commands write sample records in a temporary directory. The two brief queries are read-only. No team server is needed. Compare omission counts and look for the call from `checkout` to `quote`.
 
 ```bash
 (
@@ -86,9 +86,9 @@ At 32768 bytes, `web/cart.ts:2` should point to `web/cart.ts:1#quote`. Even when
 <a id="examples"></a>
 ## CLI & MCP
 
-将路径、项目、功能和任务替换为实际值。以下两条 CLI 示例在 v3.0.0 源码根目录执行，第二条要求先设置团队地址和令牌。使用 macOS 应用时，将 `node dist/cli.js` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`。使用本机 stdio MCP 时，在 v3.0.0 源码根目录启动 `node dist/cli.js serve`，刷新工具列表后调用 `task_context`。远程 `team_brief` 不能传本机目录或图谱参数。
+将路径、项目、功能和任务替换为实际值。以下两条 CLI 示例在 v3.0.1 源码根目录执行，第二条要求先设置团队地址和令牌。使用 macOS 应用时，将 `node dist/cli.js` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`。使用本机 stdio MCP 时，在 v3.0.1 源码根目录启动 `node dist/cli.js serve`，刷新工具列表后调用 `task_context`。远程 `team_brief` 不能传本机目录或图谱参数。
 
-Replace paths, project, feature and task with your own values. Run the CLI commands from the v3.0.0 checkout. Set the team endpoint and token before the second command. With the macOS app, replace `node dist/cli.js` with `/Applications/twig.app/Contents/Resources/twig-cli`. For local stdio MCP, launch `node dist/cli.js serve` in the v3.0.0 checkout, refresh the tool list and call `task_context`. Remote `team_brief` does not accept local directories or graph options.
+Replace paths, project, feature and task with your own values. Run the CLI commands from the v3.0.1 checkout. Set the team endpoint and token before the second command. With the macOS app, replace `node dist/cli.js` with `/Applications/twig.app/Contents/Resources/twig-cli`. For local stdio MCP, launch `node dist/cli.js serve` in the v3.0.1 checkout, refresh the tool list and call `task_context`. Remote `team_brief` does not accept local directories or graph options.
 
 ```bash
 node dist/cli.js brief --root ../work --key api --query checkout --budget 16384
