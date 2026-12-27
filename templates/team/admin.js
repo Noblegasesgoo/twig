@@ -18,6 +18,7 @@
     "admin.rotate": "签发管理员令牌", "admin.revoke": "吊销管理员令牌", "project.add": "新建项目",
     "permissions.update": "调整操作权限", "permissions.reset": "恢复角色默认权限",
     "permissions.tasks_revoked": "收回任务权限",
+    "delivery.confirm": "确认交付", "delivery.revoke": "撤销交付",
     permissions: "操作权限",
     "member.add": "创建成员", "member.rotate": "换发成员令牌", "member.revoke": "吊销成员令牌",
     grant: "设置权限", ungrant: "移除权限", "invite.create": "邀请成员", "invite.revoke": "撤销邀请",
@@ -29,13 +30,17 @@
     "source.create": "接入业务库", "source.rotate": "轮换业务库密码", "source.revoke": "撤销业务库",
     "source.authorize": "调整只读授权", "source.catalog": "测试业务库连接", "source.read": "预览业务数据",
   };
-  const settings = { storage: "团队存储", sources: "业务库", secrets: "平台密钥" };
+  const settings = { readiness: "部署健康", storage: "团队存储", sources: "业务库", secrets: "平台密钥" };
+  const stages = {
+    todo: "待领取", blocked: "依赖受阻", active: "进行中", handoff: "待接手",
+    review: "待验收", ready: "待确认交付", confirmed: "已确认交付", revoked: "已撤销交付",
+  };
   const engines = { postgresql: "PostgreSQL", mysql: "MySQL" };
   const secretTypes = { secret_key: "Secret Key", token: "Token" };
   const firstPage = { project: "", tab: "overview", actor: "", history: [], offset: 0 };
   let page = firstPage;
   let data;
-  let integrations, library, governance, report;
+  let integrations, library, governance, report, workbench, delivery, health;
   let token = "";
   let inviteUrl = "";
   let request;
@@ -64,6 +69,7 @@
   function signOut(message = "") {
     request?.abort();
     request = data = library = governance = integrations = report = pending = undefined;
+    workbench = delivery = health = undefined;
     token = inviteUrl = "";
     page = firstPage;
     closeEditor();
@@ -102,11 +108,14 @@
         if (!response.ok || result.code) throw new Error(integrationError(result.code, body.action));
         return result;
       }
-      if (["permissions", "reports", "governance"].includes(path) && !response.ok) {
+      if (["permissions", "reports", "governance", "delivery", "workbench", "readiness"].includes(path) && !response.ok) {
         if (response.status === 409) throw new Error("版本或状态已变动，请刷新后重新核对。");
         if (response.status === 403) throw new Error("当前操作无权限，请核对项目与成员授权。");
         if (response.status === 400 && path === "reports") throw new Error("请核对项目、操作人、操作类型和日期范围。");
         if (response.status === 400 && path === "permissions") throw new Error("请刷新后核对成员的项目角色和可用权限。");
+        if (response.status === 400 && path === "delivery") throw new Error(body.action
+          ? "请取消后核对任务与交付说明，勿填写凭据。" : "找不到该任务，请刷新工作台。");
+        if (response.status === 400 && path === "workbench") throw new Error("请核对项目、任务阶段和搜索内容。");
         if (response.status === 400) throw new Error("请核对有效期、审核理由和所选版本，避免填写敏感信息。");
         throw new TypeError();
       }
@@ -127,7 +136,7 @@
     } catch (error) {
       if (request !== controller) return;
       if (error.constructor === Error) throw error;
-      const writing = (path === "permissions" && body.action) || (path === "governance" && ["policy", "review"].includes(body.action)) ||
+      const writing = (["permissions", "delivery"].includes(path) && body.action) || (path === "governance" && ["policy", "review"].includes(body.action)) ||
         (path === "library" && !["list", "compare"].includes(body.action)) || path === "action" || (path === "integrations" && !["list", "catalog"].includes(body.action));
       throw new Error(writing
         ? "未确认操作结果。请取消并刷新，核对状态后再决定是否重试。"
@@ -138,7 +147,7 @@
     }
   }
 
-  async function load(next = page, notice = "") {
+  async function load(next = page, notice = "", refresh = false) {
     if (request || !token) return;
     const loggingIn = !data;
     $("login").disabled = $("refresh").disabled = $("workspace").inert = true;
@@ -149,10 +158,29 @@
     const input = { project: next.project || undefined, taskOffset: next.offset || undefined };
     if (!reporting) Object.assign(input, audit);
     try {
-      const result = await post("data", input);
+      const checking = next.tab === "readiness";
+      const result = checking ? data : await post("data", input);
       if (!result) return;
-      const config = settings[next.tab] ? await post("integrations", { action: "list" }) : undefined;
-      if (settings[next.tab] && !config) return;
+      const configuring = settings[next.tab] && !checking;
+      const config = configuring ? await post("integrations", { action: "list" }) : undefined;
+      if (configuring && !config) return;
+      const changed = page.project !== next.project || page.tab !== next.tab || page.detail !== next.detail;
+      const overview = next.project && next.tab === "overview" && !next.detail;
+      const board = overview ? await post("workbench", { project: next.project,
+        stage: next.stage || undefined, key: next.exactKey, q: next.q || undefined, offset: next.workOffset || 0 }) : undefined;
+      if (overview && !board) return;
+      const snapshot = next.detail ? await post("delivery", { project: next.project, key: next.detail }) : undefined;
+      if (next.detail && !snapshot) return;
+      if ((board && board.project !== next.project) ||
+          (snapshot && (snapshot.project !== next.project || snapshot.key !== next.detail))) {
+        throw new Error("返回的项目或任务不匹配，请刷新后重试。");
+      }
+      // 部署检查独立于项目查询，检查失败时仍可处理项目任务。
+      let checks = health;
+      if (checking || (overview && (changed || refresh))) {
+        checks = await post("readiness", {}).catch(() => null);
+        if (checks === undefined) return;
+      }
       const shared = next.project && ["library", "govern"].includes(next.tab);
       const details = shared ? await post("library", { action: "list", project: next.project,
         query: next.search || undefined, kind: next.kind || undefined, offset: next.bookOffset || 0,
@@ -168,7 +196,9 @@
       report = summary;
       governance = memories;
       library = details;
-      const changed = page.project !== next.project || page.tab !== next.tab;
+      workbench = board;
+      delivery = snapshot;
+      health = checks;
       const rangeChanged = reporting && (next.from !== page.from || next.through !== page.through);
       data = result;
       integrations = config;
@@ -178,10 +208,10 @@
       $("message").textContent = notice;
       render();
       const refocus = !changed && (next.tab === "audit" || (notice && next.tab === "members"));
-      if (changed || loggingIn || reviewing || refocus) {
+      if (changed || loggingIn || reviewing || refocus || board || snapshot) {
         $("workspace").inert = false;
-        if (reviewing || refocus) {
-          const focus = notice ? $("message") : reviewing ? $("memory-heading")
+        if (reviewing || refocus || ((board || snapshot) && (notice || !changed))) {
+          const focus = notice ? $("message") : board ? $("result-title") : snapshot ? $("delivery-title") : reviewing ? $("memory-heading")
             : rangeChanged ? $("report-title") : $("audit-title");
           focus.tabIndex = -1;
           focus.focus({ preventScroll: true });
@@ -195,7 +225,7 @@
       if (loggingIn) {
         signOut(error.message);
       } else {
-        $("project-select").value = integrations ? "@settings" : page.project;
+        $("project-select").value = settings[page.tab] ? "@settings" : page.project;
         if ($("memory-status")) $("memory-status").value = page.memoryStatus || "";
         $("message").replaceChildren(notice + " " + error.message + " 仍显示上次同步的数据。",
           button("重试", () => load(next, notice)));
@@ -209,7 +239,7 @@
   function projectButton(project, label, className) {
     const item = button(label, () => load({ ...firstPage, project }), className);
     item.dataset.project = project;
-    if (!integrations && page.project === project) item.setAttribute("aria-current", "page");
+    if (!settings[page.tab] && page.project === project) item.setAttribute("aria-current", "page");
     return item;
   }
 
@@ -220,12 +250,14 @@
       else tab.removeAttribute("aria-current");
     }
     $("library").hidden = $("govern").hidden = $("governance").hidden = !current;
+    $("overview").textContent = current ? "工作台" : "概览";
     $("audit").textContent = current ? "审计与统计" : "审计记录";
-    $("tabs").hidden = $("invite").hidden = !!integrations;
+    $("tabs").hidden = $("invite").hidden = !!settings[page.tab];
     $("add-integration").hidden = !integrations || page.tab === "storage";
     $("title").textContent = settings[page.tab] || current?.name || "全部项目";
     $("project-id").textContent = current?.project || "";
-    $("as-of").textContent = "同步于 " + date(report?.asOf || data.asOf);
+    const asOf = page.tab === "readiness" ? health?.checkedAt : workbench?.asOf || delivery?.asOf || report?.asOf || data.asOf;
+    $("as-of").textContent = asOf ? "同步于 " + date(asOf) : "未能同步";
     $("invite").disabled = !data.projects.length;
     $("projects").replaceChildren(projectButton("", "全部项目", "root"));
     $("project-select").replaceChildren(new Option("全部项目", ""));
@@ -235,21 +267,24 @@
       $("projects").append(item);
       $("project-select").append(new Option(p.name + " · " + p.project, p.project));
     }
-    if (integrations) {
+    if (settings[page.tab]) {
       const placeholder = new Option("选择团队项目", "@settings");
       placeholder.disabled = true;
       $("project-select").prepend(placeholder);
     }
-    $("project-select").value = integrations ? "@settings" : page.project;
+    $("project-select").value = settings[page.tab] ? "@settings" : page.project;
     for (const tab of $("tabs").children) tab.setAttribute("aria-pressed", String(page.tab === tab.id));
     $("content").replaceChildren();
-    if (page.tab === "library") renderLibrary();
+    if (page.tab === "readiness") renderHealth();
+    else if (delivery) renderDelivery();
+    else if (workbench) renderWorkbench(current);
+    else if (page.tab === "library") renderLibrary();
     else if (page.tab === "governance") renderMemories();
     else if (page.tab === "govern") renderGovernance();
     else if (integrations) renderSettings();
     else if (page.tab === "audit") renderAudit();
     else if (page.tab === "members") renderMembers();
-    else renderOverview(current);
+    else renderOverview();
   }
 
   function empty(text, action) {
@@ -262,7 +297,7 @@
     return Object.values(tasks).reduce((sum, count) => sum + count, 0);
   }
 
-  function progress(tasks) {
+  function progress(tasks, labels = status) {
     const wrap = node("div", undefined, "progress");
     const count = total(tasks);
     if (!count) {
@@ -274,9 +309,9 @@
     bar.setAttribute("viewBox", "0 0 " + count + " 1");
     bar.setAttribute("preserveAspectRatio", "none");
     bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", Object.keys(status).map(key => status[key] + tasks[key]).join("，"));
+    bar.setAttribute("aria-label", Object.keys(labels).map(key => labels[key] + tasks[key]).join("，"));
     let x = 0;
-    for (const key of Object.keys(status)) {
+    for (const key of Object.keys(labels)) {
       if (!tasks[key]) continue;
       const segment = document.createElementNS(ns, "rect");
       segment.setAttribute("x", x);
@@ -297,7 +332,7 @@
     return counts;
   }
 
-  function renderOverview(current) {
+  function renderOverview() {
     if (!data.projects.length) {
       empty("先创建一个项目，再邀请成员或为已有成员授权。", button("新建项目", () => edit("project.add")));
       return;
@@ -305,54 +340,201 @@
     const content = $("content");
     const totals = {};
     for (const key of Object.keys(status)) {
-      totals[key] = current ? current.tasks[key] : data.projects.reduce((n, p) => n + p.tasks[key], 0);
+      totals[key] = data.projects.reduce((n, p) => n + p.tasks[key], 0);
     }
     const summary = node("section", undefined, "summary");
     const legend = node("div", undefined, "legend");
     for (const key of Object.keys(status)) legend.append(node("span", status[key] + " " + totals[key], key));
     summary.append(node("h2", "任务进展"), legend);
-    if (current) summary.append(progress(totals), resources(current));
     content.append(summary);
-    if (!current) {
-      for (const p of data.projects) {
-        const row = projectButton(p.project, "", "project-row");
-        const name = node("span", p.name, "project-name");
-        name.append(node("small", p.project));
-        const track = progress(p.tasks);
-        if (total(p.tasks)) {
-          const line = node("div", "完成 " + p.tasks.done + " / " + total(p.tasks));
-          if (p.tasks.blocked) line.append(node("strong", p.tasks.blocked + " 项受阻", "blocked"));
-          track.prepend(line);
-        }
-        row.append(name, track, resources(p));
-        content.append(row);
+    for (const p of data.projects) {
+      const row = projectButton(p.project, "", "project-row");
+      const name = node("span", p.name, "project-name");
+      name.append(node("small", p.project));
+      const track = progress(p.tasks);
+      if (total(p.tasks)) {
+        const line = node("div", "完成 " + p.tasks.done + " / " + total(p.tasks));
+        if (p.tasks.blocked) line.append(node("strong", p.tasks.blocked + " 项受阻", "blocked"));
+        track.prepend(line);
       }
-      return;
-    }
-    content.append(node("h2", "近期任务"));
-    if (!data.tasks.items.length) empty("成员可通过 team_task_write 创建任务。已有任务将在这里显示最近进展。");
-    for (const task of data.tasks.items) {
-      const row = node("article", undefined, "task-row");
-      const info = node("div");
-      info.append(node("h3", task.title), node("small", task.key + " · v" + task.revision));
-      if (task.blockedBy.length) info.append(node("p", "等待 " + task.blockedBy.join("、"), "blocked"));
-      if (task.scope) info.append(node("p", task.scope.join("、"), "muted"));
-      if (task.expiresAt) {
-        const soon = Date.parse(task.expiresAt) - Date.parse(data.asOf) <= 300000;
-        info.append(node("p", (soon ? "即将到期 " : "租约到期 ") + date(task.expiresAt), soon ? "blocked" : "muted"));
-      }
-      if (task.progress) {
-        const detail = node("details");
-        detail.append(node("summary", "查看进度"), node("p", task.progress));
-        info.append(detail);
-      }
-      const who = task.to ? "交给 " + task.to : task.owner || (task.state === "done" ? task.author : "未分配");
-      row.append(node("span", status[task.state], "state " + task.state), info, node("span", who));
+      row.append(name, track, resources(p));
       content.append(row);
     }
-    pager("tasks", page.offset / 20, data.tasks.nextOffset, forward => {
-      load({ ...page, offset: forward ? data.tasks.nextOffset : page.offset - 20 });
-    });
+  }
+
+  function healthLabel() {
+    return !health ? "未能检查" : health.ready ? "正常" : "需处理";
+  }
+
+  function renderHealth() {
+    const content = $("content");
+    const summary = node("div", undefined, "storage-backend");
+    summary.append(node("strong", health ? "部署检查" + healthLabel() : "无法读取检查结果", health?.ready ? "enabled" : "blocked"));
+    if (health) {
+      const backend = health.backend === "sqlite" ? "SQLite" : engines[health.backend] || "未知数据库";
+      summary.append(node("span", backend + " · " + date(health.checkedAt)));
+    }
+    content.append(summary);
+    for (const item of health?.checks || []) {
+      const row = node("article", undefined, "health-check");
+      const info = node("div");
+      info.append(node("h3", item.label), node("p", item.advice));
+      const passed = item.status === "pass";
+      row.append(node("span", passed ? "通过" : "异常", "state " + (passed ? "done" : "blocked")), info);
+      content.append(row);
+    }
+    const hint = node("p", "需要进一步排查时，在服务主机运行 ", "settings-intro");
+    hint.append(node("code", "twig team doctor"), "。备份与恢复也仅可在主机执行。");
+    content.append(hint, button("重新检查", () => load(page), "secondary"),
+      button("查看团队存储", () => $("storage").click()));
+  }
+
+  function renderWorkbench(current) {
+    const content = $("content");
+    const { counts, pending: reviews, total: matches, items, nextOffset, requireReview } = workbench;
+    const { project, stage, workOffset = 0, q = page.exactKey || "" } = page;
+    content.append($("project-workbench").content.cloneNode(true));
+    const completed = counts.ready + counts.confirmed + counts.revoked;
+    $("work-summary").textContent = "已完成 " + completed + " / " + total(counts) + (requireReview ? "，完成前须验收" : "");
+    if (total(counts)) $("work-stages").before(progress(counts, stages));
+    const healthButton = $("health-status");
+    healthButton.textContent = "部署健康 · " + healthLabel();
+    if (!health?.ready) healthButton.classList.add("blocked");
+    healthButton.onclick = () => $("readiness").click();
+    const search = $("task-search");
+    search.value = q;
+    const pick = (stage, q) => load({ ...page, stage, q, exactKey: undefined, workOffset: 0 });
+    for (const [name, keys] of [["任务协作", ["todo", "blocked", "active", "handoff"]],
+      ["验收交付", ["review", "ready", "confirmed", "revoked"]]]) {
+      const group = node("div", undefined, "work-branch");
+      group.append(node("strong", name));
+      for (const key of keys) {
+        const selected = stage === key;
+        const filter = button("", () => pick(selected ? undefined : key, search.value.trim()), "stage " + key);
+        filter.dataset.stage = key;
+        filter.setAttribute("aria-pressed", String(selected));
+        filter.append(node("span", stages[key], "state"), node("b", counts[key]));
+        group.append(filter);
+      }
+      $("work-stages").append(group);
+    }
+    $("review-specs").textContent = "待审规范 " + reviews.proposals;
+    $("review-specs").onclick = () => load({ ...firstPage, project, tab: "govern" });
+    $("review-memories").textContent = "待审经验 " + reviews.experiences;
+    $("review-memories").onclick = () => load({ ...firstPage, project, tab: "governance", memoryStatus: "pending" });
+    $("work-inbox").append(resources(current));
+    $("result-title").textContent = (page.exactKey ? "指定任务" : stage ? stages[stage] : "全部任务") + " (" + matches + ")";
+    search.form.onsubmit = event => {
+      event.preventDefault();
+      pick(stage, search.value.trim());
+    };
+    const reset = $("clear-search");
+    reset.disabled = !q && !stage && !workOffset;
+    search.oninput = () => { reset.disabled = !search.value && !q && !stage && !workOffset; };
+    reset.onclick = () => pick();
+    if (!items.length) empty(!total(counts) ? "成员可通过 team_task_write 创建任务。"
+      : workOffset ? "当前页已无任务，请返回上一页。" : "没有匹配的任务，请切换阶段或重置筛选。");
+    for (const task of items) renderWorkTask(task);
+    pager("tasks", workOffset / 20, nextOffset, forward =>
+      load({ ...page, workOffset: forward ? nextOffset : workOffset - 20 }));
+  }
+
+  function renderWorkTask(task) {
+    const row = node("article", undefined, "task-row");
+    const info = node("div");
+    const who = task.to ? "交给 " + task.to : task.owner || (task.state === "done" ? task.author : "未分配");
+    info.append(node("h3", task.title), node("small", (task.kind === "plan" ? "计划 " : "") +
+      task.key + " · v" + task.revision + " · " + who));
+    if (task.blockedBy.length) {
+      const waiting = node("div", "等待", "depends");
+      for (const key of task.blockedBy) waiting.append(button(key, () => load({ ...page, detail: key })));
+      info.append(waiting);
+    }
+    if (task.scope) info.append(node("p", task.scope.join("、"), "muted"));
+    if (task.expiresAt) {
+      const soon = Date.parse(task.expiresAt) - Date.parse(workbench.asOf) <= 300000;
+      info.append(node("p", (soon ? "即将到期 " : "租约到期 ") + date(task.expiresAt), soon ? "blocked" : "muted"));
+    }
+    if (task.gate || task.progress) {
+      const detail = node("details");
+      detail.open = page.stage === "review" || page.exactKey === task.key || page.q === task.key;
+      detail.append(node("summary", task.gate ? "进度与验收" : "查看进度"), node("p", task.progress || "尚未提交进度"));
+      if (task.gate) appendGate(detail, task, workbench.policyRevision, workbench.specStamp);
+      info.append(detail);
+    }
+    const inspect = button(task.state === "done" ? "核对交付" : "查看详情",
+      () => load({ ...page, detail: task.key }), task.stage === "ready" ? "secondary" : "quiet");
+    inspect.setAttribute("aria-label", inspect.textContent + " " + task.title);
+    row.append(node("span", stages[task.stage], "state " + task.stage), info, inspect);
+    $("content").append(row);
+  }
+
+  function renderDelivery() {
+    const content = $("content");
+    const { key, title, kind, tasks, dependencies, history, status: state } = delivery;
+    const plan = kind === "plan";
+    const bar = node("div", undefined, "section-title");
+    const back = button("返回工作台", () => load({ ...page, detail: undefined }), "secondary", "back-workbench");
+    bar.append(back, node("span", stages[state] || "尚未完成", "state " + (stages[state] ? state : "active")));
+    const heading = node("h2", title);
+    heading.id = "delivery-title";
+    const meta = (plan ? "计划 " : "任务 ") + key + " · 规范 v" + delivery.policyRevision +
+      (delivery.requireReview ? "，当前要求验收" : "，当前可自由提交");
+    const intro = node("div", undefined, "delivery-head");
+    intro.append(heading, node("p", meta, "muted"));
+    if (delivery.rulesChanged) intro.append(node("p", "创建计划后规范已变化，请核对历史依据。", "blocked"));
+    if (state === "confirmed" && history[0]?.snapshot !== delivery.snapshot) {
+      intro.append(node("p", "确认后资料已变化，请复核交付记录。", "blocked"));
+    }
+    content.append(bar, intro);
+    if (dependencies.length) {
+      const outside = node("div", plan ? "计划外依赖" : "前置依赖", "depends");
+      for (const dep of dependencies) {
+        outside.append(node("span", dep.key + " v" + dep.revision + (dep.done ? " 已完成" : " 未完成"),
+          dep.done ? "enabled" : "blocked"));
+      }
+      content.append(outside);
+    }
+    if (plan) content.append(node("h2", "计划任务 · 已完成 " + tasks.filter(t => t.state === "done").length + " / " + tasks.length));
+    const review = { none: "无验收记录", approved: "已通过验收", rejected: "验收已退回", stale: "验收已过期" };
+    for (const task of tasks) {
+      const row = node("div", undefined, "leaf delivery-task");
+      const who = task.to ? "交给 " + task.to : task.owner || task.author;
+      row.append(node("small", [status[task.state], who, task.key, "v" + task.revision, date(task.createdAt)].join(" · ")));
+      if (plan) row.append(node("h3", task.title));
+      if (plan && task.dependsOn.length) row.append(node("p", "依赖 " + task.dependsOn.join("、"), "muted"));
+      if (task.blockedBy.length) row.append(node("p", "等待 " + task.blockedBy.join("、"), "blocked"));
+      if (task.scope.length) row.append(node("p", "范围 " + task.scope.join("、"), "muted"));
+      row.append(node("p", "任务进度　" + (task.progress || "暂无")));
+      const record = task.progressRecord;
+      if (record) row.append(node("small", "共享进度 v" + record.revision + " · " + record.author + " · " + date(record.createdAt)),
+        memoryText(record.content));
+      row.append(node("p", review[task.review] + (task.reviewRevision ? " v" + task.reviewRevision : ""),
+        ["stale", "rejected"].includes(task.review) ? "blocked" : "muted"));
+      if (task.evidence) row.append(memoryText(task.evidence));
+      if (task.state === "active") {
+        row.append(button("查看进度与验收", () => load({ ...firstPage, project: page.project, exactKey: task.key })));
+      }
+      content.append(row);
+    }
+    content.append(node("h2", "交付记录"));
+    if (!history.length) content.append(node("p", "尚无交付记录。", "muted"));
+    for (const event of history) {
+      const row = node("div", undefined, "leaf");
+      row.append(node("strong", actions["delivery." + event.action]), node("small", "　v" + event.revision + " · " + date(event.createdAt)));
+      if (event.note) row.append(memoryText(event.note));
+      content.append(row);
+    }
+    if (delivery.hasMoreHistory) content.append(node("p", "仅显示最近 20 次记录。", "muted"));
+    const footer = node("div", undefined, "delivery-decision");
+    if (!delivery.canConfirm && !delivery.canRevoke) footer.append(node("p", "所有任务与前置依赖完成后，才可确认交付。"));
+    else {
+      const action = delivery.canConfirm ? "delivery.confirm" : "delivery.revoke";
+      const command = button(actions[action], () => edit(action, delivery), delivery.canConfirm ? "primary" : "secondary danger");
+      command.dataset.action = action;
+      footer.append(node("p", "只记录本次" + (plan ? "计划" : "任务") + "的交付决定，不会更改任务状态或触发部署。"), command);
+    }
+    content.append(footer);
   }
 
   function actionButton(label, action, item, danger = false) {
@@ -829,29 +1011,35 @@
         node("h3", task.title), node("p", task.progress || "尚未提交进度"));
       if (task.blockedBy.length) row.append(node("p", "等待 " + task.blockedBy.join("、"), "blocked"));
       if (task.gate) {
-        const g = task.gate;
-        const current = !g.stale && g.taskRevision === task.revision && g.policyRevision === p.revision;
         row.append(node("p", task.scope?.join("、") || "未声明范围", "muted"),
           node("small", "租约到期 " + date(task.expiresAt)));
-        if (g.revision) row.append(node("p", (current ? g.approve ? "已通过" : "已退回" : "验收已过期") + " · " + g.evidence));
-        const evidence = node("input");
-        evidence.placeholder = "核验依据或退回原因";
-        evidence.setAttribute("aria-label", task.title + " 的核验依据");
-        const decide = approve => {
-          if (!evidence.value.trim()) return evidence.focus();
-          libraryAction({ action: "gate", key: task.key, expectedRevision: g.revision, approve,
-            taskRevision: task.revision, policyRevision: p.revision, specStamp: library.specStamp, evidence: evidence.value.trim() }, "已记录本次核验。");
-        };
-        const ok = button("通过验收", () => decide(true), "secondary");
-        ok.disabled = !task.progressRevision || !task.scopeAllowed;
-        if (task.progress && !task.progressRevision) row.append(node("p", "以上为历史进度，请当前负责人提交新的进度。", "blocked"));
-        if (!task.scopeAllowed) row.append(node("p", "范围不符合当前规范，请释放后重新领取。", "blocked"));
-        row.append(evidence, ok, button("退回", () => decide(false), "quiet danger"));
+        appendGate(row, task, p.revision, library.specStamp);
       }
       content.append(row);
     }
     pager("checks", page.offset / 20, library.nextTaskOffset, forward =>
       load({ ...page, offset: page.offset + (forward ? 20 : -20) }));
+  }
+
+  function appendGate(row, task, policyRevision, specStamp) {
+    const g = task.gate;
+    const current = !g.stale && g.taskRevision === task.revision && g.policyRevision === policyRevision;
+    if (g.revision) row.append(node("p", (current ? g.approve ? "已通过" : "已退回" : "验收已过期") + " · " + g.evidence));
+    const evidence = node("input");
+    evidence.maxLength = 1024;
+    evidence.autocomplete = "off";
+    evidence.placeholder = "核验依据或退回原因，勿填凭据";
+    evidence.setAttribute("aria-label", task.title + " 的核验依据");
+    const decide = approve => {
+      if (!evidence.value.trim()) return evidence.focus();
+      libraryAction({ action: "gate", key: task.key, expectedRevision: g.revision, approve,
+        taskRevision: task.revision, policyRevision, specStamp, evidence: evidence.value.trim() }, "已记录本次核验。");
+    };
+    const ok = button("通过验收", () => decide(true), "secondary");
+    ok.disabled = !task.progressRevision || !task.scopeAllowed;
+    if (task.progress && !task.progressRevision) row.append(node("p", "以上为历史进度，请当前负责人提交新的进度。", "blocked"));
+    if (!task.scopeAllowed) row.append(node("p", "范围不符合当前规范，请释放后重新领取。", "blocked"));
+    row.append(evidence, ok, button("退回", () => decide(false), "quiet danger"));
   }
 
   // 日期按本地日历取边界，结束日期含当天。夏令时切换时一天不一定是 24 小时。
@@ -1319,7 +1507,7 @@
   function edit(action, item = {}) {
     if (request) return;
     const danger = ["reject", "retire"].includes(item.decision) ||
-      ["ungrant", "member.revoke", "invite.revoke", "revoke", "authorize"].includes(action);
+      ["ungrant", "member.revoke", "invite.revoke", "revoke", "authorize", "delivery.revoke"].includes(action);
     $("editor").className = "";
     $("submit").hidden = $("submit").disabled = false;
     pending = { action };
@@ -1330,6 +1518,20 @@
     $("submit").textContent = danger ? "确认" + actions[action] : actions[action];
     let hint;
     switch (action) {
+      case "delivery.confirm":
+      case "delivery.revoke": {
+        pending = { action, project: item.project, key: item.key, expectedRevision: item.revision, snapshot: item.snapshot };
+        hint = item.title + "（" + item.key + "）。说明会写入管理员可见的交付记录，请勿填写凭据。";
+        const label = node("label", action === "delivery.confirm" ? "交付依据" : "撤销原因");
+        const note = node("textarea");
+        note.required = true;
+        note.maxLength = 1024;
+        note.name = "note";
+        note.rows = 4;
+        label.append(note);
+        $("fields").append(label);
+        break;
+      }
       case "permissions":
         hint = "正在读取项目权限…";
         loadPermissions(item);
@@ -1396,6 +1598,21 @@
     $("submit").disabled = $("cancel").disabled = true;
     $("action-error").textContent = "";
     try {
+      if (input.action === "delivery.confirm" || input.action === "delivery.revoke") {
+        input.note = input.note.trim();
+        if (!input.note) {
+          $("action-error").textContent = "请填写交付依据或撤销原因。";
+          return;
+        }
+        const label = actions[input.action];
+        input.action = input.action === "delivery.confirm" ? "confirm" : "revoke";
+        const result = await post("delivery", input);
+        if (!result) return;
+        if (result.project !== input.project || result.key !== input.key) throw new Error("返回的交付记录不匹配，请取消并刷新。");
+        closeEditor();
+        await load(page, label + "成功。");
+        return;
+      }
       if (input.action === "permissions") {
         $("fields").querySelector("fieldset").disabled = true;
         input.action = input.denied ? "update" : "reset";
@@ -1438,7 +1655,7 @@
         : { ...firstPage, project: page.project ? (input.project ?? page.project) : "", tab: "members" };
       await load(next, actions[input.action] + "成功。");
     } catch (error) {
-      if (pending?.action === "permissions") $("submit").hidden = true;
+      if (pending?.action === "permissions" || pending?.action.startsWith("delivery.")) $("submit").hidden = true;
       $("action-error").textContent = error.message;
     } finally {
       $("submit").disabled = $("cancel").disabled = false;
@@ -1509,7 +1726,7 @@
     load();
   });
   $("logout").onclick = () => signOut();
-  $("refresh").onclick = () => load({ ...page, history: [], offset: 0, context: undefined, memoryOffset: 0 });
+  $("refresh").onclick = () => load({ ...page, history: [], offset: 0, context: undefined, memoryOffset: 0 }, "", true);
   $("new-project").onclick = () => edit("project.add");
   $("invite").onclick = () => edit("invite.create");
   $("project-select").onchange = event => load({ ...firstPage, project: event.target.value });

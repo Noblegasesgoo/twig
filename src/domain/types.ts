@@ -381,7 +381,7 @@ export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
 
 /** Reserved record types. Only reviewed knowledge and effective policy reach readers. */
 export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate" | "experience" | "governance" | "capture"
-  | "message" | "receipt" | "unread" | "subscription" | "handoff_request" | "plan" | "permissions";
+  | "message" | "receipt" | "unread" | "subscription" | "handoff_request" | "plan" | "permissions" | "delivery";
 export type TeamStoredRecord = Omit<TeamRecord, "kind"> & { kind: TeamKind | TeamLibraryKind };
 export interface TeamKnowledge {
   kind: "stack" | "rule" | "archive" | "api" | "table" | "impact";
@@ -735,7 +735,8 @@ export interface TeamStart extends TeamProject {
   cursor: number;
 }
 
-export type TeamAuditAction = "permissions.update" | "permissions.reset" | "permissions.tasks_revoked"
+export type TeamAuditAction = "delivery.confirm" | "delivery.revoke"
+  | "permissions.update" | "permissions.reset" | "permissions.tasks_revoked"
   | "admin.rotate" | "admin.revoke" | "project.add" | "member.add" | "member.rotate"
   | "member.revoke" | "grant" | "ungrant" | "invite.create" | "invite.revoke" | "invite.redeem"
   | "knowledge.import" | "knowledge.retire" | "policy.update" | "spec.propose" | "spec.approve" | "spec.reject" | "gate.review"
@@ -807,4 +808,69 @@ export interface TeamReport {
   members: (TeamReportFlow & { member: string; active: number; pendingHandoffs: number })[];
   audit: TeamAdminOverview["audit"];
   actions: TeamAuditAction[];
+}
+
+export interface TeamDeliveryTask extends Pick<TeamTask,
+  "key" | "title" | "state" | "revision" | "dependsOn" | "blockedBy" | "owner" | "to" | "author" | "createdAt" | "progress"> {
+  scope: string[];
+  review: "none" | "approved" | "rejected" | "stale";
+  reviewRevision: number;
+  evidence?: string;
+  progressRecord?: Pick<TeamRecord, "revision" | "author" | "createdAt" | "content">;
+}
+
+export interface TeamDeliveryEvent {
+  revision: number;
+  action: "confirm" | "revoke";
+  createdAt: string;
+  snapshot: string;
+  note?: string;
+}
+
+export interface TeamDeliveryDetail {
+  project: string;
+  key: string;
+  title: string;
+  kind: "plan" | "task";
+  asOf: string;
+  status: "in_progress" | "ready" | "confirmed" | "revoked";
+  revision: number;
+  snapshot: string;
+  canConfirm: boolean;
+  canRevoke: boolean;
+  policyRevision: number;
+  requireReview: boolean;
+  rulesChanged: boolean;
+  tasks: TeamDeliveryTask[];
+  dependencies: { key: string; revision: number; done: boolean }[];
+  history: TeamDeliveryEvent[];
+  hasMoreHistory: boolean;
+}
+
+export interface TeamDeliveryRow {
+  event: TeamTaskEvent;
+  assigned: boolean;
+  previous?: TeamTaskEvent;
+  reviewRevision: number;
+  reviewContent: string | null;
+  progressRecord?: TeamDeliveryTask["progressRecord"];
+}
+
+export type TeamWorkbenchStage = Exclude<TeamTask["state"], "done"> | "review" | "ready" | "confirmed" | "revoked";
+export interface TeamWorkbenchPage {
+  project: string;
+  asOf: string;
+  policyRevision: number;
+  requireReview: boolean;
+  specStamp: string | null;
+  counts: Record<TeamWorkbenchStage, number>;
+  pending: { proposals: number; experiences: number };
+  items: (TeamAdminTask & {
+    stage: TeamWorkbenchStage;
+    kind: "plan" | "task";
+    scopeAllowed: boolean;
+    gate?: { revision: number; approve: boolean; stale: boolean; taskRevision: number; policyRevision: number; evidence: string };
+  })[];
+  nextOffset: number | null;
+  total: number;
 }

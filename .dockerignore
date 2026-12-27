@@ -12,3 +12,7 @@
 !templates/team/admin.html
 !templates/team/admin.js
 !templates/team/admin.css
+!templates/team/messages.html
+!templates/team/messages.js
+!templates/team/messages.css
+!scripts/verify-deployment.mjs

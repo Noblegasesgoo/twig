@@ -6,6 +6,7 @@ import { id, parse, TeamError } from "./teamAdmin.js";
 // Only actions scoped to a project. Instance credentials and member administration are host-wide.
 const actions = [
   "project.add", "grant", "ungrant", "invite.create", "invite.revoke", "invite.redeem",
+  "delivery.confirm", "delivery.revoke",
   "permissions.update", "permissions.reset", "permissions.tasks_revoked",
   "knowledge.import", "knowledge.retire", "policy.update", "spec.propose", "spec.approve", "spec.reject", "gate.review",
   "record.publish", "memory.write", "memory.invalidate",

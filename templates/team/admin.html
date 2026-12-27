@@ -50,6 +50,13 @@
     <div id="workspace" hidden>
       <aside>
         <nav id="settings" aria-label="团队设置">
+          <button id="readiness">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="3"/>
+              <path d="M5 12h4l2-5 3 10 2-5h3"/>
+            </svg>
+            部署健康
+          </button>
           <button id="storage">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <ellipse cx="12" cy="5.5" rx="8" ry="3.5"/>
@@ -101,6 +108,27 @@
       </section>
     </div>
   </main>
+
+  <template id="project-workbench">
+    <section aria-labelledby="work-title">
+      <div class="work-head">
+        <h2 id="work-title">任务进展</h2>
+        <span id="work-summary" class="muted"></span>
+        <button id="health-status" class="quiet"></button>
+      </div>
+      <div id="work-stages" role="group" aria-label="按任务阶段筛选"></div>
+      <div id="work-inbox">
+        <button id="review-specs"></button>
+        <button id="review-memories"></button>
+      </div>
+    </section>
+    <form class="work-tools" role="search" autocomplete="off">
+      <h2 id="result-title" tabindex="-1"></h2>
+      <input type="search" id="task-search" maxlength="128" placeholder="任务标题或编号" aria-label="搜索任务标题或编号" spellcheck="false">
+      <button class="secondary" type="submit">搜索</button>
+      <button id="clear-search" class="quiet" type="button">重置</button>
+    </form>
+  </template>
 
   <template id="project-report">
     <section aria-labelledby="report-title">

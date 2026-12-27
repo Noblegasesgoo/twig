@@ -6,6 +6,8 @@
 
 **Replace every older server and host tool together.** Older versions can open the same schema and ignore [operation restrictions](TEAM-PERMISSIONS.md#english). The examples assume unrestricted roles. Run `twig team my-permissions --project atlas` as a member to check current access. For host-side permission changes, read `twig team permissions atlas alice` first. Pass the returned `revision`, `grantVersion` and `role` as `--revision`, `--grant-version` and `--role`. Even a new grant of the same role changes the grant version.
 
+**The v3.0.0 development tree** keeps the team schema versions used by v2.9.0. Back up and test an isolated copy first. See the [deployment guide](DEPLOYMENT.md#en) for readiness, diagnostics, a four-machine pilot and cross-host recovery. Downloads and installation examples below still target the published release.
+
 This guide covers the stable release of [twig v2.9.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.9.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
@@ -53,7 +55,7 @@ The server runs in the foreground. Set the listener with `--host` and `--port` o
 
 ### Check the service and configure HTTPS
 
-Run this on the host. Use a second terminal for Node.js. Expect `{"ok":true}`. The unauthenticated `/healthz` endpoint checks service availability only.
+Run this on the host. Use a second terminal for Node.js. Expect `{"ok":true}`. The unauthenticated `/healthz` endpoint checks HTTP liveness only. The v3.0.0 development tree adds `GET /readyz` and `twig team doctor` to check the team database and storage.
 
 ```sh
 curl -fsS http://127.0.0.1:8578/healthz
@@ -67,6 +69,8 @@ twig.example.com {
     reverse_proxy @twig 127.0.0.1:8578
 }
 ```
+
+For remote `team doctor` on the development version, allow only trusted clients to reach the exact paths `/healthz` and `/readyz` on the same origin. Preserve request headers and bypass caching. Host-only checks need no proxy changes.
 
 To enable the [member message center](MESSAGES.md#en) on an existing proxy, add `/messages` to the `@twig path` line. Keep `/team-assets/*` and `/mcp` on the same origin.
 

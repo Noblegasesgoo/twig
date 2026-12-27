@@ -1,0 +1,6 @@
+# SQLite standby only. Restore before "up", keep this overlay for every subsequent command.
+services:
+  twig-team:
+    environment:
+      TWIG_TEAM_HOME: /data/restored
+    command: ["/bin/sh", "-ec", "test -s /data/restored/team.db && exec node dist/cli.js team serve"]

@@ -292,3 +292,22 @@ it.each(["missing", "wrong"])("按项目验证任务依赖，拒绝恢复后会�
   expect(() => backupTeam(home, target)).toThrow();
   expect(existsSync(target)).toBe(false);
 });
+
+it("恢复后保留交付决定和审计，成员仍无法读取管理员备注", () => {
+  const admin = service.adminRotate();
+  const task = { project, key: "deploy" };
+  service.taskWrite(token, { ...task, title: "交付演练", action: "create", expectedRevision: 0 });
+  const { lease } = service.taskWrite(token, { ...task, session: "agent", action: "claim", expectedRevision: 1 });
+  service.taskWrite(token, { ...task, action: "complete", progress: "通过", lease, expectedRevision: 2 });
+  const { snapshot } = service.adminDelivery(admin, task);
+  const note = "内部交付说明";
+  service.adminDelivery(admin, { ...task, action: "confirm", snapshot, expectedRevision: 0, note });
+  service.close();
+  const { sha256 } = backupTeam(home, backup);
+  restoreTeam(backup, target, { sha256 });
+  service = new TeamService(target);
+  expect(service.adminWorkbench(admin, { project }).counts.confirmed).toBe(1);
+  expect(service.adminDelivery(admin, task)).toMatchObject({ revision: 1, snapshot, history: [{ note }] });
+  expect(JSON.stringify(service.delivery(token, task))).not.toContain(note);
+  expect(JSON.stringify(service.adminReports(admin, { project }))).toContain("delivery.confirm");
+});
