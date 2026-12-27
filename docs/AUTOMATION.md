@@ -3,9 +3,9 @@
 [中文](#zh) · [English](#en) · [临时项目示例 / Disposable project](#demo) · [MCP](#mcp)
 
 <a id="zh"></a>
-## 中文 · v2.8.0 本地开发中
+## 中文 · v2.8.0
 
-使用同一份开发源码的 CLI 和团队服务。稳定版 [v2.7.0](../README.md#install) 不含这些入口。团队 MCP 客户端请连接获授权的 `/mcp`，刷新工具列表，用 `team_start` 核对身份、项目和策略。这些命令按次执行，不会在后台轮询任务、启动 Agent、修改代码或替接收人领取。
+先[部署 v2.8.0 团队服务](TEAM.md#deploy)，升级前请[停服并完整备份](TEAM.md#upgrade)。命令行用户可用 [v2.8.0 CLI](../README.md#install) 或 [macOS 应用](../README.md#macos)内置的 `/Applications/twig.app/Contents/Resources/twig-cli`。团队 MCP 客户端请连接获授权的 `/mcp`，刷新工具列表，用 `team_start` 核对身份、项目和策略。这些命令按次执行，不会在后台轮询任务、启动 Agent、修改代码或替接收人领取。
 
 | 目的 | 远程 MCP | CLI（接在 `twig team` 后） |
 | --- | --- | --- |
@@ -35,9 +35,9 @@
 **失败后先核实状态。** 超时或断连时，先用 `team_task_list`、`team_schedule` 或 `team_handoff_requests` 确认是否已生效，再决定是否重试。续租或更新进度会改变版本，旧申请会失效。没有合格申请人时，请核对名单和当前版本。租约丢失或文件不可信时停止编辑，按[租约恢复步骤](WORK.md#zh)处理。
 
 <a id="en"></a>
-## English · v2.8.0 in local development
+## English · v2.8.0
 
-Run the CLI and team server from the same development checkout. These commands are unavailable in [stable v2.7.0](../README.en.md#install). For remote MCP, connect to your authorized `/mcp` endpoint, refresh the tool list and check identity, project and policy with `team_start`. These commands run once. They do not poll in the background, launch agents, edit code or claim work for the recipient.
+[Deploy the v2.8.0 team server](TEAM.en.md#deploy). [Stop and back up](TEAM.en.md#upgrade) before upgrading. For command-line use, choose the [v2.8.0 CLI](../README.en.md#install) or `/Applications/twig.app/Contents/Resources/twig-cli` from the [macOS app](../README.en.md#macos). For remote MCP, connect to your authorized `/mcp` endpoint, refresh the tool list and check identity, project and policy with `team_start`. These commands run once. They do not poll in the background, launch agents, edit code or claim work for the recipient.
 
 | Goal | Remote MCP | CLI after `twig team` |
 | --- | --- | --- |
@@ -69,9 +69,9 @@ The preview lists external revisions and completion in `dependencies`. Compare t
 <a id="demo"></a>
 ## 临时项目示例 · Disposable project
 
-在已安装开发依赖的源码根目录使用 Node.js 22 和 Bash。启动一个干净的子 shell，逐段运行，遇错即停。仅在本机临时库模拟两位编辑者，实际团队中每人用自己的终端和令牌，通过 HTTPS 连接服务。关闭命令跟踪，不要打印令牌或租约。
+按[安装说明](../README.md#install)检出 v2.8.0，在源码根目录用 Node.js 22 执行 `npm ci && npm run build`，再用 Bash 运行下列示例。启动一个干净的子 shell，逐段运行，遇错即停。仅在本机临时库模拟两位编辑者，实际团队中每人用自己的终端和令牌，通过 HTTPS 连接服务。关闭命令跟踪，不要打印令牌或租约。
 
-Start at the development checkout root with Node.js 22, Bash and development dependencies installed. Open a clean subshell and run one block at a time. Stop on errors. This simulates two editors in a disposable local database. On a real team use separate terminals, personal tokens and HTTPS. Keep tracing off and never print tokens or leases.
+[Check out v2.8.0](../README.en.md#install) and run `npm ci && npm run build` with Node.js 22 in the source root. Use Bash for the example below. Open a clean subshell and run one block at a time. Stop on errors. This simulates two editors in a disposable local database. On a real team use separate terminals, personal tokens and HTTPS. Keep tracing off and never print tokens or leases.
 
 ```bash
 env -i PATH="$PATH" HOME="$HOME" /bin/bash --noprofile --norc
@@ -84,13 +84,13 @@ set +x
 umask 077
 demo=$(mktemp -d "$HOME/.twig-atlas.XXXXXXXX") || exit 1
 export TWIG_TEAM_HOME="$demo/team" TWIG_HOME="$demo/client"
-atlas_team() { node --import tsx src/cli.ts team "$@"; }
+atlas_team() { node dist/cli.js team "$@"; }
 atlas_team project add atlas &&
 alice=$(atlas_team member add alice) &&
 bob=$(atlas_team member add bob) &&
 atlas_team grant atlas alice editor &&
 atlas_team grant atlas bob editor || exit 1
-node --import tsx src/cli.ts team serve --host 127.0.0.1 --port 0 2>"$demo/server.log" &
+node dist/cli.js team serve --host 127.0.0.1 --port 0 2>"$demo/server.log" &
 server=$!
 ```
 
