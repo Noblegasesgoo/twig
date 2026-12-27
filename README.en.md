@@ -407,9 +407,11 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Version | Status | Focus |
 | --- | --- | --- |
-| v2.8.0 | Planned | Automated agent collaboration · Break down tasks, schedule by dependency, suggest ways to collaborate and automate handoffs |
+| v2.8.0 | In local development | [Agent collaboration](docs/AUTOMATION.md#en) · Split tasks, schedule by dependency, flag scope conflicts and select a handoff recipient |
 | v2.9.0 | Planned | Team governance · Fine-grained permissions, auditing, backup and recovery, and collaboration metrics |
 | v3.0.0 | Planned | AI development platform for teams · Unify administration, cover the full development workflow, standardize deployment and improve reliability |
+
+[Try v2.8.0 with a disposable team database](docs/AUTOMATION.md#demo). Preview the plan before creating tasks. Scheduling is read-only by default. With explicit permission, claim one task or hand off to an eligible editor on your list who has requested it. The demo requires the development CLI and team server.
 
 ### Released in v2.7.0 · Smart context
 

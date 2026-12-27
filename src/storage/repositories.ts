@@ -929,7 +929,7 @@ export class TeamRepositories {
     // 必须一并撤回，连草稿的键、作者和游标也不能对成员公开。
     if (record.kind === "capture" || record.kind === "experience" || record.kind === "governance" ||
       record.kind === "message" || record.kind === "receipt" || record.kind === "unread" ||
-      record.kind === "subscription" || record.kind === "handoff_request") {
+      record.kind === "subscription" || record.kind === "handoff_request" || record.kind === "plan") {
       if (this.storageKind() === "sqlite") {
         const removed = this.db.prepare(`DELETE FROM team_changes WHERE id=(SELECT MAX(id) FROM team_changes)
           AND project=? AND record_id=?`).run(record.project, row.lastInsertRowid);

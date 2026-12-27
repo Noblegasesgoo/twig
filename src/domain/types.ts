@@ -371,7 +371,7 @@ export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
 
 /** Reserved record types. Only reviewed knowledge and effective policy reach readers. */
 export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate" | "experience" | "governance" | "capture"
-  | "message" | "receipt" | "unread" | "subscription" | "handoff_request";
+  | "message" | "receipt" | "unread" | "subscription" | "handoff_request" | "plan";
 export type TeamStoredRecord = Omit<TeamRecord, "kind"> & { kind: TeamKind | TeamLibraryKind };
 export interface TeamKnowledge {
   kind: "stack" | "rule" | "archive" | "api" | "table" | "impact";
