@@ -1111,6 +1111,14 @@ export class TeamRepositories {
       .all({ project, offset, limit, ...(key !== undefined && { key }) }) as TeamArchiveEntry[];
   }
 
+  // A revision cursor stays stable when another member appends during pagination.
+  archiveRevisions(project: string, key: string, before: number | undefined, limit: number) {
+    return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records
+      WHERE project=? AND kind='archive' AND key=? ${before === undefined ? "" : "AND revision<?"}
+      ORDER BY revision DESC LIMIT ?`)
+      .all(project, key, ...(before === undefined ? [] : [before]), limit) as TeamStoredRecord[];
+  }
+
   archiveRecord(project: string, key: string, revision?: number) {
     return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records
       WHERE project=? AND kind='archive' AND key=? ${revision === undefined ? "" : "AND revision=?"}

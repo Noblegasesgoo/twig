@@ -5,9 +5,9 @@ import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { archiveInputs, archivePage, readSnapshot, saveArchive } from "./teamArchive.js";
+import { archiveInputs, archivePage, archiveWriteMode, readSnapshot, revisionPage, saveArchive } from "./teamArchive.js";
 import type {
-  TeamArchive, TeamArchiveIndex, TeamStoredRecord,
+  TeamArchive, TeamArchiveIndex, TeamArchiveHistory, TeamFeatureContext, TeamStoredRecord,
   TeamAutoClaimInput, TeamEditCheck, TeamEditCheckInput,
   TeamContextInput, TeamHistoryInput, TeamPage, TeamPublishInput, TeamRecord, TeamTaskEvent,
   TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemoryPage, TeamMemoryRecord, TeamMemorySearchInput,
@@ -252,9 +252,7 @@ export class TeamService extends TeamWorkbench {
       const page = <T>(rows: T[]) => ({ items: rows.slice(0, limit), nextOffset: rows.length > limit ? limit : null });
       const records = (kind: TeamRecord["kind"], key?: string) =>
         page(this.repos.records({ project, kind, key }, true, 0, limit + 1));
-      const memories = (key?: string) => page(this.repos.memories({
-        project, scope: key ? "feature" : "project", feature: key,
-      }, member, asOf, 0, limit + 1).map(row => memoryRecord(row, asOf)));
+      const memories = (key?: string) => this.sharedMemoryPage(project, member, asOf, limit, key);
       const access = permissionView(this.repos, project, member, role);
       const unread = this.unreadMessages(project, member);
       const subscriptions = this.subscriptionCount(project, member);
@@ -274,6 +272,54 @@ export class TeamService extends TeamWorkbench {
         changeCursor: this.repos.changeCursor(project),
       };
     }));
+  }
+
+  private sharedMemoryPage(project: string, member: string, asOf: string, limit: number, feature?: string): TeamMemoryPage {
+    const rows = this.repos.memories({
+      project, scope: feature ? "feature" : "project", feature,
+    }, member, asOf, 0, limit + 1);
+    return { items: rows.slice(0, limit).map(row => memoryRecord(row, asOf)), nextOffset: rows.length > limit ? limit : null };
+  }
+
+  featureContext(token: string, input: z.infer<typeof archiveInputs.feature>): TeamFeatureContext {
+    // 同一个读取快照取指定功能、项目规范、任务与事件游标，避免把跨次更新拼成一次交接。
+    return safe(() => this.repos.read(() => {
+      const member = this.member(token);
+      const { project, key } = parse(archiveInputs.feature, input);
+      const role = this.repos.role(project, member);
+      if (!role) throw new TeamError("forbidden");
+      const asOf = new Date().toISOString();
+      const permissions = permissionView(this.repos, project, member, role);
+      const record = (kind: TeamRecord["kind"], name = key) =>
+        this.repos.records({ project, kind, key: name }, true, 0, 1)[0] ?? null;
+      const row = this.repos.archiveRecord(project, key);
+      const archive = row ? readSnapshot(row) : null;
+      const [head] = this.repos.taskHeads({ project, key }, 0, 1);
+      const task = head ? currentTask(head, asOf) : null;
+      return {
+        project, key, member, role, asOf, permissions, policy: this.policy(project),
+        spec: record("spec", "workflow"), archive, task, progress: record("progress"), handoff: record("handoff"),
+        memories: this.sharedMemoryPage(project, member, asOf, 5),
+        featureMemories: this.sharedMemoryPage(project, member, asOf, 5, key),
+        changeCursor: this.repos.changeCursor(project),
+        write: { mode: archiveWriteMode(permissions, task, !!archive), expectedRevision: archive?.revision ?? 0 },
+      };
+    }));
+  }
+
+  archiveHistory(token: string, input: z.infer<typeof archiveInputs.history>): TeamArchiveHistory {
+    return safe(() => this.repos.read(() => {
+      const member = this.member(token);
+      const query = parse(archiveInputs.history, input);
+      if (!this.repos.role(query.project, member)) throw new TeamError("forbidden");
+      return revisionPage(this.repos, query);
+    }));
+  }
+
+  archivePatch(token: string, input: z.infer<typeof archiveInputs.patch>): TeamArchive {
+    const row = this.appendFile(token, "records", (author, fileId) =>
+      saveArchive(this.repos, author, token, fileId, parse(archiveInputs.patch, input)));
+    return readSnapshot(row);
   }
 
   archiveIndex(token: string, input: z.infer<typeof archiveInputs.index>): TeamArchiveIndex {

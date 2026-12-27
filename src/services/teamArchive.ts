@@ -1,10 +1,12 @@
 import { z } from "zod";
-import { FEATURE_STATUSES, type TeamArchive, type TeamArchivePage, type TeamStoredRecord } from "../domain/types.js";
+import { FEATURE_STATUSES, type ArchiveField, type TeamArchive, type TeamArchiveHistory, type TeamArchivePage,
+  type TeamFeatureContext, type TeamPermissions, type TeamStoredRecord, type TeamTask } from "../domain/types.js";
 import type { TeamRepositories } from "../storage/repositories.js";
 import { id, key, nonblank, TeamError } from "./teamAdmin.js";
 import { checkPrivateText } from "./teamMessages.js";
 import { requirePermission } from "./teamPermissions.js";
-import { currentTask, verifiedLease } from "./teamTasks.js";
+import { claimable, currentTask, verifiedLease } from "./teamTasks.js";
+import { archiveEdits, editDocuments } from "./teamArchiveEdits.js";
 import { loadTemplate, render } from "./specService.js";
 import { syncProgressStatus } from "./archiveService.js";
 
@@ -22,8 +24,17 @@ const documents = z.strictObject({
 const title = nonblank(256).regex(/^[^\r\n\u2028\u2029]+$/);
 const status = z.enum(FEATURE_STATUSES);
 const snapshot = z.strictObject({ title, status, documents });
+const feature = z.strictObject({ project: id, key });
+const lease = nonblank(128).optional().describe("关联同键任务时，须传持有人当前的有效租约，勿写入正文");
 
 export const archiveInputs = {
+  feature,
+  history: feature.extend({
+    before: z.int().positive().optional(), limit: z.int().min(1).max(20).optional(),
+  }),
+  patch: feature.extend({
+    expectedRevision: z.int().positive(), lease, status: status.optional(), operations: archiveEdits,
+  }),
   index: z.strictObject({
     project: id, offset: z.int().nonnegative().optional(), limit: z.int().min(1).max(20).optional(),
   }),
@@ -31,7 +42,7 @@ export const archiveInputs = {
   write: z.strictObject({
     project: id, key, expectedRevision: z.int().nonnegative(),
     title: title.optional(), status: status.optional(), documents: documents.partial().optional(),
-    lease: nonblank(128).optional().describe("关联同键任务时，须传持有人当前的有效租约，勿写入正文"),
+    lease,
   }),
 };
 
@@ -45,12 +56,42 @@ export function readSnapshot(row: TeamStoredRecord): TeamArchive {
   return { project, key, revision, author, createdAt, ...snapshot.parse(JSON.parse(row.content)) };
 }
 
+export function archiveWriteMode(access: TeamPermissions, task: TeamTask | null, exists: boolean): TeamFeatureContext["write"]["mode"] {
+  if (!access.effective.includes("records") || (task && !access.effective.includes("tasks"))) return "read_only";
+  if (!task) return exists ? "update" : "create";
+  if (task.state === "active" && task.owner === access.member) return "lease_required";
+  return claimable(task, access.member) ? "claim_required" : "blocked";
+}
+
+function changedFields(current: Pick<TeamArchive, "title" | "status" | "documents">, prior?: TeamArchive): ArchiveField[] {
+  const changed: ArchiveField[] = [];
+  if (current.title !== prior?.title) changed.push("title");
+  if (current.status !== prior?.status) changed.push("status");
+  for (const field of fields) if (current.documents[field] !== prior?.documents[field]) changed.push(field);
+  return changed;
+}
+
+export function revisionPage(repos: TeamRepositories, input: z.infer<typeof archiveInputs.history>): TeamArchiveHistory {
+  const { project, key, before, limit = 10 } = input;
+  // Fetch the predecessor of the last displayed revision too, including across page boundaries.
+  const rows = repos.archiveRevisions(project, key, before, limit + 1).map(readSnapshot);
+  const items = rows.slice(0, limit).map((row, i) => {
+    const { key, title, status, revision, author, createdAt } = row;
+    return { key, title, status, revision, author, createdAt, changed: changedFields(row, rows[i + 1]) };
+  });
+  return { items, nextBefore: rows.length > limit ? items[limit - 1].revision : null };
+}
+
+type SaveInput = z.infer<typeof archiveInputs.write> | z.infer<typeof archiveInputs.patch>;
 export function saveArchive(repos: TeamRepositories, author: string, token: string, fileId: string,
-  input: z.infer<typeof archiveInputs.write>): TeamStoredRecord {
-  const { project, key, lease, expectedRevision, documents: changes } = input;
+  input: SaveInput): TeamStoredRecord {
+  const { project, key, lease, expectedRevision } = input;
   const access = requirePermission(repos, project, author, "records");
-  if ((!expectedRevision && !input.title) || (changes && !fields.some(k => changes[k] !== undefined)) ||
-      (!changes && !input.title && !input.status)) throw new TeamError("invalid");
+  if (!("operations" in input)) {
+    const { title, documents } = input;
+    if ((!expectedRevision && !title) || (documents && !fields.some(k => documents[k] !== undefined)) ||
+        (!documents && !title && !input.status)) throw new TeamError("invalid");
+  }
   const createdAt = new Date().toISOString();
   const [head] = repos.taskHeads({ project, key }, 0, 1);
   if (head) {
@@ -61,9 +102,18 @@ export function saveArchive(repos: TeamRepositories, author: string, token: stri
   const row = repos.archiveRecord(project, key);
   if ((row?.revision ?? 0) !== expectedRevision) throw new TeamError("conflict");
   const prior = row && readSnapshot(row);
-  const nextTitle = input.title ?? prior?.title;
+  const nextTitle = ("title" in input ? input.title : undefined) ?? prior?.title;
   if (!nextTitle) throw new TeamError("invalid");
   const nextStatus = input.status ?? prior?.status ?? "待澄清";
+  let changes: Partial<TeamArchive["documents"]> | undefined;
+  if ("operations" in input) {
+    if (!prior) throw new TeamError("conflict");
+    const edited = editDocuments(prior.documents, input.operations, author, createdAt);
+    // 状态由 status 维护。不可默默丢弃与它冲突的原文替换后仍提交批次中其他操作。
+    if (edited.progress !== syncProgressStatus(edited.progress, prior.status) &&
+        edited.progress !== syncProgressStatus(edited.progress, nextStatus)) throw new TeamError("invalid");
+    changes = edited;
+  } else changes = input.documents;
   const next = {} as TeamArchive["documents"];
   for (const field of fields) {
     const label = names[field];
@@ -82,6 +132,7 @@ export function saveArchive(repos: TeamRepositories, author: string, token: stri
   checkPrivateText(lease ? [token, lease] : [token], key, nextTitle, ...Object.values(next));
   next.progress = syncProgressStatus(next.progress, nextStatus);
   const data = { title: nextTitle, status: nextStatus, documents: next };
+  if ("operations" in input && !changedFields(data, prior).length) throw new TeamError("invalid");
   if (!snapshot.safeParse(data).success) throw new TeamError("invalid");
   const record: TeamStoredRecord = { project, key, kind: "archive", author, createdAt,
     revision: expectedRevision + 1, content: JSON.stringify(data) };

@@ -405,6 +405,29 @@ export interface TeamArchiveIndex extends TeamArchivePage {
   project: string;
   spec: TeamRecord | null;
 }
+
+export type ArchiveField = "title" | "status" | keyof TeamArchive["documents"];
+export interface TeamArchiveHistory {
+  items: (TeamArchiveEntry & { changed: ArchiveField[] })[];
+  nextBefore: number | null;
+}
+
+/** A single read snapshot. The write hint never grants a task lease or permission to edit code. */
+export interface TeamFeatureContext extends Pick<TeamStart, "project" | "role" | "member" | "asOf" |
+  "memories" | "featureMemories" | "changeCursor"> {
+  key: string;
+  permissions: TeamPermissions;
+  policy: TeamPolicy;
+  spec: TeamRecord | null;
+  archive: TeamArchive | null;
+  task: TeamTask | null;
+  progress: TeamRecord | null;
+  handoff: TeamRecord | null;
+  write: {
+    mode: "read_only" | "create" | "update" | "lease_required" | "claim_required" | "blocked";
+    expectedRevision: number;
+  };
+}
 export interface TeamKnowledge {
   kind: "stack" | "rule" | "archive" | "api" | "table" | "impact";
   repo: string;
