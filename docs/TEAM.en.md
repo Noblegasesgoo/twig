@@ -2,13 +2,13 @@
 
 [中文](TEAM.md) · [Back to README](../README.en.md)
 
-> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0, v2.7.0 or v2.8.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
+> **Stop the service and back up before upgrading.** Upgrading from v2.0.0, v2.0.1, v2.1.0, v2.2.0, v2.3.0, v2.4.0, v2.6.0, v2.7.0, v2.8.0 or v2.9.0 leaves team schemas unchanged. [Team SQLite](#upgrade) schemas 1–6 migrate to 7 on first open. MySQL or PostgreSQL schema 1 requires [`team db upgrade`](DATA-SOURCES.en.md#upgrade) to reach schema 2. See the [four-person example](../README.en.md#team-v2) and [pilot guide in Chinese](TEAM-V2.md).
 
-**Replace every older server and host tool together.** Older versions can open the same schema and ignore [operation restrictions](TEAM-PERMISSIONS.md#english). The examples assume unrestricted roles. Run `twig team my-permissions --project atlas` as a member to check current access. For host-side permission changes, read `twig team permissions atlas alice` first. Pass the returned `revision`, `grantVersion` and `role` as `--revision`, `--grant-version` and `--role`. Even a new grant of the same role changes the grant version.
+**Replace every older server and host tool together.** Older versions may miss delivery decisions. Versions before v2.9.0 can also ignore [operation restrictions](TEAM-PERMISSIONS.md#english). The examples assume unrestricted roles. Run `twig team my-permissions --project atlas` as a member to check current access. For host-side permission changes, read `twig team permissions atlas alice` first. Pass the returned `revision`, `grantVersion` and `role` as `--revision`, `--grant-version` and `--role`. Even a new grant of the same role changes the grant version.
 
-**The v3.0.0 development tree** keeps the team schema versions used by v2.9.0. Back up and test an isolated copy first. See the [deployment guide](DEPLOYMENT.md#en) for readiness, diagnostics, a four-machine pilot and cross-host recovery. Downloads and installation examples below still target the published release.
+**Upgrading from v2.9.0 to v3.0.0** leaves the team schemas unchanged. Back up and test an isolated copy first. See the [deployment guide](DEPLOYMENT.md#en) for readiness, diagnostics, a four-machine pilot and cross-host recovery. Personal project backups exclude team data and require the exact creating version for previews and restores. [Back up team storage separately](TEAM-BACKUP.md#en).
 
-This guide covers the stable release of [twig v2.9.0](https://github.com/Noblegasesgoo/twig/releases/tag/v2.9.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
+This guide covers the stable release of [twig v3.0.0](https://github.com/Noblegasesgoo/twig/releases/tag/v3.0.0), including single-instance deployment, invitations, shared memories, task handoffs, [project changes](#changes) and audit history. Teams still on v1.1.0 can issue tokens manually as described in section 2. Local archives, source code, chats and locks stay on each machine.
 
 [Deploy](#deploy) → [Create a project and invite](#invite) → [Connect an agent](#connect) · [Catch up on changes](#changes) · [Access and audit history](#audit) · [Upgrades and recovery](#upgrade)
 
@@ -19,10 +19,10 @@ This guide covers the stable release of [twig v2.9.0](https://github.com/Noblega
 <a id="deploy"></a>
 ## 1. Deploy the team server on Linux
 
-Download the [v2.9.0 source](https://github.com/Noblegasesgoo/twig/tree/v2.9.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
+Download the [v3.0.0 source](https://github.com/Noblegasesgoo/twig/tree/v3.0.0) or check it out below. Run deployment and admin commands from the repository root containing `compose.yaml`. **For an existing team database, [stop the server and back up](#upgrade) before using any new server or admin command.**
 
 ```sh
-git clone --branch v2.9.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
+git clone --branch v3.0.0 https://github.com/Noblegasesgoo/twig ~/projects/twig &&
   cd ~/projects/twig
 ```
 
@@ -55,10 +55,11 @@ The server runs in the foreground. Set the listener with `--host` and `--port` o
 
 ### Check the service and configure HTTPS
 
-Run this on the host. Use a second terminal for Node.js. Expect `{"ok":true}`. The unauthenticated `/healthz` endpoint checks HTTP liveness only. The v3.0.0 development tree adds `GET /readyz` and `twig team doctor` to check the team database and storage.
+Run this on the host. Use a second terminal for Node.js. Expect `{"ok":true}`. The unauthenticated `/healthz` endpoint checks HTTP liveness only. v3.0.0 adds `GET /readyz` and `twig team doctor` to check the team database and storage.
 
 ```sh
 curl -fsS http://127.0.0.1:8578/healthz
+curl -fsS http://127.0.0.1:8578/readyz
 ```
 
 **Keep the plaintext port private.** Run a TLS reverse proxy with a trusted certificate on the same host. Preserve the original `Host` (including any nonstandard port), `Origin` and `Authorization`. Keep credentials and bodies out of logs. With DNS configured, this [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults) site forwards the invitation page, API, assets and MCP. Keep the [original paths](https://caddyserver.com/docs/caddyfile/matchers#path) intact.
@@ -70,7 +71,7 @@ twig.example.com {
 }
 ```
 
-For remote `team doctor` on the development version, allow only trusted clients to reach the exact paths `/healthz` and `/readyz` on the same origin. Preserve request headers and bypass caching. Host-only checks need no proxy changes.
+For remote `team doctor`, allow only trusted clients to reach the exact paths `/healthz` and `/readyz` on the same origin. Preserve request headers and bypass caching. Host-only checks need no proxy changes.
 
 To enable the [member message center](MESSAGES.md#en) on an existing proxy, add `/messages` to the `@twig path` line. Keep `/team-assets/*` and `/mcp` on the same origin.
 
@@ -199,7 +200,9 @@ All lists except `myTasks` return `{items,nextOffset}`. Pass each `nextOffset` a
 
 For HTTP 401, check that the client started with a valid token. For HTTP 403, check that the proxy preserves the original `Host` and the external HTTPS origin matches `TWIG_TEAM_PUBLIC_URL`. If a tool returns `forbidden`, ask the administrator to check your project role.
 
-The service uses stateless Streamable HTTP. An authenticated `GET /mcp` returns 405 by design. Tools use `POST /mcp`. Check `GET /healthz` on the host for availability.
+The service uses stateless Streamable HTTP. An authenticated `GET /mcp` returns 405 by design. Tools use `POST /mcp`. Check `GET /healthz` and `GET /readyz` on the host for liveness and readiness.
+
+Reconnect and refresh the tool list after upgrading. The team MCP server offers 37 tools. Members can check their own access with `team_permissions({"project":"atlas"})` and inspect [task or plan delivery](DELIVERY.md#en) with the read-only `team_delivery({"project":"atlas","key":"checkout"})`. Query it again when needed. Decisions stay out of `team_changes`.
 
 ## 4. Try a handoff with two members
 
@@ -269,7 +272,7 @@ Writes return the new record with `revision`, `author` and `status` (`active`, `
 
 ## 6. Claim and hand off tasks across machines
 
-For related tasks, preview the split with `team_plan`. After approval, an editor can create the batch with `team_apply_plan`. Use `team_schedule` to inspect dependencies, parallel work and scope conflicts. Review changed specs or policy and check any leases without scopes before claiming. The holder must explicitly approve `team_auto_handoff`. The recipient then claims a fresh lease. See the [v2.9.0 two-editor example](AUTOMATION.md#demo).
+For related tasks, preview the split with `team_plan`. After approval, an editor can create the batch with `team_apply_plan`. Use `team_schedule` to inspect dependencies, parallel work and scope conflicts. Review changed specs or policy and check any leases without scopes before claiming. The holder must explicitly approve `team_auto_handoff`. The recipient then claims a fresh lease. See the [v3.0.0 two-editor example](AUTOMATION.md#demo).
 
 This example uses manual claims and direct handoffs. To pick from a shortlist or ask the current holder to hand off a task, see [ordered claims, pre-edit checks and handoff requests](WORK.md#en). Both editors check requests separately with `team_handoff_requests`. Only the resulting task handoff enters the project change feed after acceptance.
 
@@ -406,12 +409,13 @@ The admin token covers the entire instance. Use it only on the admin page. Keep 
 
 | Admin tab | What to check or change |
 | --- | --- |
-| 概览 (Overview) | Check granted members, latest shared records, active shared memories excluding personal ones, and current task counts. Select a project for tasks, owners, blockers and progress, 20 per page. |
+| 概览 / 工作台 (Overview / Workbench) | Check grants, shared records and active shared memories. Select a project for eight task stages. Filter by stage, title or key, 20 items per page. Open task details and review progress and evidence before [confirming or revoking delivery](DELIVERY.md#en). |
+| 部署健康 (Deployment health) | Check redacted results for the team database, data directory and archives. Follow the [deployment guide](DEPLOYMENT.md#en) for remediation. |
 | 成员与邀请 (Members and invitations) | Create or revoke pending invitations, grant or change roles, remove one project grant or revoke a member’s token across all projects. Open 操作权限 for a member’s [operation restrictions](TEAM-PERMISSIONS.md#english). Check the scope before confirming. Restore a member’s token access on the host with `twig_admin member rotate <member>`. |
 | 知识治理 (Knowledge review) | Select a project and open 记忆设置 to enable or disable [automatic memory](GOVERNANCE.md#en) and set its lifetime. Check sources, scores and conflicts. Give a reason to publish, reject, merge, retire, renew or restore a lesson for review. |
 | 审计与统计 (Project reports) | Review current assignments, activity by date and [audit records](TEAM-REPORTS.md#english) by actor or action. Select all projects for instance-level 审计记录. |
 
-The page reads via `POST /admin/data` and writes via `POST /admin/action`. Storage, business data and platform secrets use `POST /admin/integrations`. Knowledge, project policy and task reviews use `POST /admin/library`. Memory settings and lesson reviews use `POST /admin/governance`. Member permissions use `POST /admin/permissions`, and project reports use `POST /admin/reports`. All seven require an admin Bearer token and a JSON body. On HTTP 401, check whether the admin token has been rotated or revoked.
+The page reads via `POST /admin/data` and writes via `POST /admin/action`. Storage, business data and platform secrets use `POST /admin/integrations`. Knowledge, project policy and task reviews use `POST /admin/library`. Memory settings and lesson reviews use `POST /admin/governance`. Member permissions use `POST /admin/permissions`, and project reports use `POST /admin/reports`. The workbench, delivery and deployment checks use `POST /admin/workbench`, `POST /admin/delivery` and `POST /admin/readiness`. All ten require an admin Bearer token and a JSON body. On HTTP 401, check whether the admin token has been rotated or revoked.
 
 Auditing starts with v1.5.0 and covers successful administration and business writes. It does not reconstruct earlier history. Host commands appear as `@host` and web administration as `@admin`. Web administrators share one credential, so the audit cannot identify an individual administrator. Member actions, including invitation redemption, use the member ID. Audit entries exclude bodies, personal memory keys, invitation codes, leases, tokens and credential hashes.
 
@@ -427,8 +431,8 @@ Auditing starts with v1.5.0 and covers successful administration and business wr
 Compose mounts the [`team-data` named volume](https://docs.docker.com/engine/storage/volumes/) at `/data`. For direct Node deployments back up the entire team directory. Both contain `team.db` and append-only JSON directories for `records/`, `memories/`, `tasks/`, `invitations/` and `audit/` as events occur. JSON alone cannot restore grants or the project change index. Local `twig backup` excludes the team database. Run a single instance and avoid `docker compose down -v`, which deletes the volume.
 
 1. **Back up.** Pause administrative work. Run `docker compose stop twig-team` or stop the Node server. Snapshot the entire volume or directory, including SQLite journals. Restrict access and encrypt backups because they contain plaintext records, grants and credential hashes. After a successful routine backup, run `docker compose start twig-team`. For upgrades, leave the server stopped.
-2. **Upgrade.** Rebuild from the v2.9.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
-   - v2.9.0 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
+2. **Upgrade.** Rebuild from the v3.0.0 checkout as in section 1, keeping the original data directory or Compose project name and settings. The new server or an admin command automatically migrates older versions of `team.db` on first open. Local `twig.db` stays unchanged. Verify health, `twig_admin access` and existing records. To enable web administration for the first time, issue a dedicated token as in section 2.
+   - v3.0.0 automatically migrates SQLite team schemas 1–6 to 7. Upgrades from v1.6.0 or v1.7.0 (schema 6) retain grants and existing change cursors. Release or hand off active tasks without a declared scope before enabling `requireScope`.
    - The project change index starts with new writes. Existing tools still retrieve older records and task events. Keep older versions away from the upgraded database.
 3. **Recover or roll back.** Stop the server and isolate the network. Restore a trusted snapshot into an empty volume or directory. Give the service account read and write access and verify with the matching version. Rolling back requires the pre-upgrade snapshot, which excludes later writes. After an abrupt shutdown, compare leftover files with the database before treating them as committed.
 4. **Before reopening access.** Old snapshots may revive revoked admin or member tokens, grants, unexpired invitations or leases. Check `twig_admin invite list`, grants and current tasks. Rotate or revoke credentials as needed. After restoration, clients should refresh task lists and resync task events with `team_task_events` from `after: 0`. Clients with `team_changes` should also discard pre-restore project change cursors and [rebuild the baseline](#changes).
