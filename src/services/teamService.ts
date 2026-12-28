@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { archiveInputs, archivePage, archiveWriteMode, readSnapshot, revisionPage, saveArchive } from "./teamArchive.js";
+import { archiveInputs, archivePage, archiveWriteMode, readArchive, readArchiveIndex, readSnapshot, revisionPage, saveArchive } from "./teamArchive.js";
 import type {
   TeamArchive, TeamArchiveIndex, TeamArchiveHistory, TeamFeatureContext, TeamStoredRecord,
   TeamAutoClaimInput, TeamEditCheck, TeamEditCheckInput,
@@ -354,8 +354,7 @@ export class TeamService extends TeamWorkbench {
       const member = this.member(token);
       const { project, offset = 0, limit = 10 } = parse(archiveInputs.index, input);
       if (!this.repos.role(project, member)) throw new TeamError("forbidden");
-      const [spec] = this.repos.records({ project, kind: "spec", key: "workflow" }, true, 0, 1);
-      return { project, spec: spec ?? null, ...archivePage(this.repos, project, offset, limit) };
+      return readArchiveIndex(this.repos, project, offset, limit);
     }));
   }
 
@@ -364,9 +363,7 @@ export class TeamService extends TeamWorkbench {
       const member = this.member(token);
       const { project, key, revision } = parse(archiveInputs.read, input);
       if (!this.repos.role(project, member)) throw new TeamError("forbidden");
-      const row = this.repos.archiveRecord(project, key, revision);
-      if (!row) throw new TeamError("not_found");
-      return readSnapshot(row);
+      return readArchive(this.repos, project, key, revision);
     }));
   }
 
