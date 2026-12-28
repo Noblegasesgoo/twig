@@ -320,6 +320,62 @@ for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
     } finally { repo.close(); peer.close(); service.close(); }
   }, 30000);
 
+  it.skipIf(skip)(`${kind} 管理档案跨批筛选最新修订，详情与比较、历史使用同一个读取快照`, () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    expect(teamDatabaseConfig()?.kind ?? "sqlite").toBe(kind);
+    const service = new TeamService(dir), peer = new TeamService(dir);
+    const project = randomUUID(), other = randomUUID(), member = randomUUID();
+    const feature = { project, key: "z ?@key' 🌱 " };
+    const index = { project, action: "index" }, detail = { ...feature, action: "detail", compareRevision: 1 };
+    try {
+      const admin = service.adminRotate(), token = service.addMember(member);
+      for (const id of [project, other]) {
+        service.addProject(id, "档案");
+        service.grant(id, member, "editor");
+      }
+      const title = 'École "%_"';
+      const create = { ...feature, title, status: "已完成", expectedRevision: 0 } as const;
+      service.archiveWrite(token, { ...create, project: other });
+      // 第 128 个键与第 129 个键仅差尾空格，筛选后必须能越过该边界。
+      for (let i = 0; i < 127; i++) {
+        service.archiveWrite(token, { ...create, key: "a" + i, title: 'École "xyz"' });
+      }
+      service.archiveWrite(token, { ...create, key: feature.key.trimEnd(), status: "开发中" });
+      const first = service.archiveWrite(token, { ...create, title: "旧标题", status: "阻塞" });
+      const second = service.archiveWrite(token, { ...feature, title, expectedRevision: 1, status: "已完成" });
+      const search = { ...index, q: 'éCOLE "%_"', status: "已完成" };
+      expect(peer.adminArchives(admin, search)).toMatchObject({
+        items: [{ key: feature.key, revision: 2, title }], nextOffset: null,
+      });
+      for (const extra of [{ q: "ecole" }, { q: "旧标题" }, { status: "阻塞" }, { ...search, offset: 1 }]) {
+        expect(peer.adminArchives(admin, { ...index, ...extra })).toMatchObject({ items: [], nextOffset: null });
+      }
+      const history = service.archiveHistory(token, feature);
+      const append = () => service.archiveWrite(token, { ...feature, status: "验证中", expectedRevision: 2 });
+      const versions = [first, second];
+      // 外库允许另一连接在管理员鉴权读取之后、详情读取之前提交。SQLite 默认读锁阻止此时提交。
+      if (raw) {
+        const matches = TeamRepositories.prototype.matchesAdmin;
+        vi.spyOn(TeamRepositories.prototype, "matchesAdmin").mockImplementationOnce(function(this: TeamRepositories, hash) {
+          const valid = matches.call(this, hash);
+          versions.push(append());
+          return valid;
+        });
+      }
+      expect(peer.adminArchives(admin, detail)).toEqual({ project, asOf: expect.any(String),
+        latestRevision: 2, archive: second, compare: first, history });
+      if (!raw) versions.push(append());
+      expect(versions).toHaveLength(3);
+      expect(peer.adminArchives(admin, { ...detail, revision: 2, compareRevision: 3, before: 2 }))
+        .toEqual({ project, asOf: expect.any(String), latestRevision: 3, archive: second, compare: versions[2],
+          history: service.archiveHistory(token, { ...feature, before: 2 }) });
+      expect(peer.adminArchives(admin, search)).toMatchObject({ items: [] });
+      checkArchiveStorage(feature, versions);
+      service.adminRevoke();
+      expect(() => peer.adminArchives(admin, detail)).toThrow(expect.objectContaining({ code: "unauthorized" }));
+    } finally { peer.close(); service.close(); }
+  }, 30000);
+
   it.skipIf(skip)(`${kind} 功能档案跨连接保留历史，写文件失败时正文和审计一起回滚`, () => {
     if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
     const service = new TeamService(dir), peer = new TeamService(dir);

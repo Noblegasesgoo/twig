@@ -433,6 +433,15 @@ export interface TeamArchiveHistory {
   nextBefore: number | null;
 }
 
+/** Admin reads one project snapshot. Document bodies are fetched only on drill-down. */
+export type TeamAdminArchives = { asOf: string } & (TeamArchiveIndex | {
+  project: string;
+  archive: TeamArchive;
+  compare: TeamArchive | null;
+  latestRevision: number;
+  history: TeamArchiveHistory;
+});
+
 /** A single read snapshot. The write hint never grants a task lease or permission to edit code. */
 export interface TeamFeatureContext extends Pick<TeamStart, "project" | "role" | "member" | "asOf" |
   "memories" | "featureMemories" | "changeCursor"> {

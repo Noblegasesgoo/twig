@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { TeamWorkbenchPage, TeamWorkbenchStage } from "../domain/types.js";
+import { FEATURE_STATUSES, type TeamAdminArchives, type TeamWorkbenchPage, type TeamWorkbenchStage } from "../domain/types.js";
+import { archiveInputs, readArchive, readArchiveIndex, revisionPage } from "./teamArchive.js";
 import { id, key, parse, safe, TeamError } from "./teamAdmin.js";
 import { TeamDelivery } from "./teamDelivery.js";
 import { latestRuns } from "./teamRuns.js";
@@ -10,8 +11,36 @@ const query = z.strictObject({
 }).refine(input => input.key === undefined || input.q === undefined);
 const pageSize = 20;
 const monitor = z.strictObject({ project: id, keys: z.array(key).min(1).max(pageSize) });
+const archives = z.discriminatedUnion("action", [
+  archiveInputs.index.omit({ limit: true }).extend({
+    action: z.literal("index"), q: z.string().trim().pipe(key).optional(), status: z.enum(FEATURE_STATUSES).optional(),
+  }),
+  archiveInputs.read.extend({
+    action: z.literal("detail"), compareRevision: z.int().positive().optional(), before: z.int().positive().optional(),
+  }),
+]);
 
 export abstract class TeamWorkbench extends TeamDelivery {
+  adminArchives(token: string, input: unknown): TeamAdminArchives {
+    return safe(() => this.repos.read(() => {
+      this.requireAdmin(token);
+      const query = parse(archives, input);
+      const { project } = query;
+      if (this.repos.projectName(project) === undefined) throw new TeamError("invalid");
+      const asOf = new Date().toISOString();
+      if (query.action === "index") {
+        return { asOf, ...readArchiveIndex(this.repos, project, query.offset ?? 0, pageSize, query.q, query.status) };
+      }
+      const { key, revision, compareRevision, before } = query;
+      const archive = readArchive(this.repos, project, key, revision);
+      if (compareRevision === archive.revision) throw new TeamError("invalid");
+      const compare = compareRevision === undefined ? null : readArchive(this.repos, project, key, compareRevision);
+      const latestRevision = revision === undefined ? archive.revision : this.repos.revision(project, "archive", key);
+      const history = revisionPage(this.repos, { project, key, before });
+      return { project, asOf, archive, compare, latestRevision, history };
+    }));
+  }
+
   private workbenchRuns(project: string, asOf: string, keys: string[]) {
     // Keep session identifiers out of the admin projection, just like adminTask.
     return latestRuns(this.repos, project, asOf, 0, pageSize, keys).map(({ session, runId, ...summary }) => summary);

@@ -41,7 +41,7 @@
   const firstPage = { project: "", tab: "overview", actor: "", history: [], offset: 0 };
   let page = firstPage;
   let data;
-  let integrations, library, governance, report, workbench, delivery, health;
+  let integrations, library, governance, report, workbench, delivery, health, archives;
   let token = "";
   let inviteUrl = "";
   let request;
@@ -73,7 +73,7 @@
     stopMonitor = undefined;
     request?.abort();
     request = data = library = governance = integrations = report = pending = undefined;
-    workbench = delivery = health = undefined;
+    workbench = delivery = health = archives = undefined;
     token = inviteUrl = "";
     page = firstPage;
     closeEditor();
@@ -112,7 +112,15 @@
         if (!response.ok || result.code) throw new Error(integrationError(result.code, body.action));
         return result;
       }
-      if (["permissions", "reports", "governance", "delivery", "workbench", "readiness"].includes(path) && !response.ok) {
+      if (path === "archives" && body.action === "detail" && response.status === 404) {
+        const error = await response.json().catch(() => null);
+        if (request !== controller) return;
+        if (error?.code === "not_found" && error.resource === "archive") {
+          return { project: body.project, missing: true };
+        }
+        throw new Error("档案接口不可用，请核对团队服务版本和代理配置。");
+      }
+      if (["permissions", "reports", "governance", "delivery", "workbench", "readiness", "archives"].includes(path) && !response.ok) {
         if (response.status === 409) throw new Error("版本或状态已变动，请刷新后重新核对。");
         if (response.status === 403) throw new Error("当前操作无权限，请核对项目与成员授权。");
         if (response.status === 400 && path === "reports") throw new Error("请核对项目、操作人、操作类型和日期范围。");
@@ -120,6 +128,7 @@
         if (response.status === 400 && path === "delivery") throw new Error(body.action
           ? "请取消后核对任务与交付说明，勿填写凭据。" : "找不到该任务，请刷新工作台。");
         if (response.status === 400 && path === "workbench") throw new Error("请核对项目、任务阶段和搜索内容。");
+        if (response.status === 400 && path === "archives") throw new Error("请核对项目、功能键、筛选条件和版本号。");
         if (response.status === 400) throw new Error("请核对有效期、审核理由和所选版本，避免填写敏感信息。");
         throw new TypeError();
       }
@@ -163,7 +172,8 @@
     if (!reporting) Object.assign(input, audit);
     try {
       const checking = next.tab === "readiness";
-      const result = checking ? data : await post("data", input);
+      const browsing = next.project && next.tab === "archives";
+      const result = checking || (browsing && page.project === next.project && !refresh) ? data : await post("data", input);
       if (!result) return;
       const configuring = settings[next.tab] && !checking;
       const config = configuring ? await post("integrations", { action: "list" }) : undefined;
@@ -175,6 +185,8 @@
       if (overview && !board) return;
       const snapshot = next.detail ? await post("delivery", { project: next.project, key: next.detail }) : undefined;
       if (next.detail && !snapshot) return;
+      const records = browsing ? await loadArchives(next) : undefined;
+      if (browsing && !records) return;
       if ((board && board.project !== next.project) ||
           (snapshot && (snapshot.project !== next.project || snapshot.key !== next.detail))) {
         throw new Error("返回的项目或任务不匹配，请刷新后重试。");
@@ -202,17 +214,25 @@
       library = details;
       workbench = board;
       delivery = snapshot;
+      archives = records;
       health = checks;
       const rangeChanged = reporting && (next.from !== page.from || next.through !== page.through);
       data = result;
       integrations = config;
+      const pagingHistory = records?.archive && next.archiveCursors !== page.archiveCursors && next.archiveCursors;
       page = next;
       $("sign-in").hidden = true;
       $("workspace").hidden = $("session").hidden = false;
       $("message").textContent = notice;
       render();
       const refocus = !changed && (next.tab === "audit" || (notice && next.tab === "members"));
-      if (changed || loggingIn || reviewing || refocus || board || snapshot) {
+      if (records) {
+        $("workspace").inert = false;
+        const heading = pagingHistory ? $("archive-history") : $("archive-title");
+        heading.focus({ preventScroll: true });
+        if (changed) window.scrollTo(0, 0);
+        else heading.scrollIntoView({ block: "nearest" });
+      } else if (changed || loggingIn || reviewing || refocus || board || snapshot) {
         $("workspace").inert = false;
         if (reviewing || refocus || ((board || snapshot) && (notice || !changed))) {
           const focus = notice ? $("message") : board ? $("result-title") : snapshot ? $("delivery-title") : reviewing ? $("memory-heading")
@@ -255,14 +275,14 @@
       if (page.tab === tab.id) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
-    $("library").hidden = $("govern").hidden = $("governance").hidden = !current;
+    $("archives").hidden = $("library").hidden = $("govern").hidden = $("governance").hidden = !current;
     $("overview").textContent = current ? "工作台" : "概览";
     $("audit").textContent = current ? "审计与统计" : "审计记录";
     $("tabs").hidden = $("invite").hidden = !!settings[page.tab];
     $("add-integration").hidden = !integrations || page.tab === "storage";
     $("title").textContent = settings[page.tab] || current?.name || "全部项目";
     $("project-id").textContent = current?.project || "";
-    const asOf = page.tab === "readiness" ? health?.checkedAt : workbench?.asOf || delivery?.asOf || report?.asOf || data.asOf;
+    const asOf = page.tab === "readiness" ? health?.checkedAt : archives?.asOf || workbench?.asOf || delivery?.asOf || report?.asOf || data.asOf;
     $("as-of").textContent = asOf ? "同步于 " + date(asOf) : "未能同步";
     $("invite").disabled = !data.projects.length;
     $("projects").replaceChildren(projectButton("", "全部项目", "root"));
@@ -284,6 +304,7 @@
     if (page.tab === "readiness") renderHealth();
     else if (delivery) renderDelivery();
     else if (workbench) renderWorkbench(current);
+    else if (archives) renderArchives();
     else if (page.tab === "library") renderLibrary();
     else if (page.tab === "governance") renderMemories();
     else if (page.tab === "govern") renderGovernance();
@@ -526,6 +547,7 @@
     const who = task.to ? "交给 " + task.to : task.owner || (task.state === "done" ? task.author : "未分配");
     info.append(node("h3", task.title), node("small", (task.kind === "plan" ? "计划 " : "") +
       task.key + " · v" + task.revision + " · " + who));
+    info.append(archiveButton(task, { ...firstPage, project: page.project, tab: "archives", fromWorkbench: page }));
     if (task.blockedBy.length) {
       const waiting = node("div", "等待", "depends");
       for (const key of task.blockedBy) waiting.append(button(key, () => load({ ...page, detail: key })));
@@ -552,6 +574,216 @@
     row.append(node("span", stages[task.stage], "state " + task.stage), info, inspect);
     $("content").append(row);
     return run;
+  }
+
+  const archiveStatuses = ["待澄清", "待确认", "排队中", "开发中", "验证中", "阻塞", "已完成"];
+  const archiveFields = {
+    title: "标题", status: "状态", requirements: "需求与方案", contract: "功能契约",
+    progress: "当前进度", decisions: "决策记录", checklist: "验收清单", sessions: "会话记录",
+  };
+
+  function archiveButton(item, target) {
+    const open = button("查看档案", () => load({ ...target, archiveKey: item.key }), "quiet archive-open");
+    open.setAttribute("aria-label", "查看档案 " + item.title + " " + item.key);
+    return open;
+  }
+
+  async function loadArchives({ project, archiveKey: key, revision, compareRevision, archiveCursors, historyHead,
+    archiveQuery: q, archiveStatus: status, archiveOffset: offset }) {
+    // Pin the first page too. A concurrent save must not displace a revision on the way back.
+    const before = archiveCursors?.at(-1) ?? (historyHead ? historyHead + 1 : undefined);
+    const result = await post("archives", key
+      ? { action: "detail", project, key, revision, compareRevision, before }
+      : { action: "index", project, q, status, offset });
+    if (!result || result.missing) return result;
+    const matches = (item, version) => item?.project === project && item.key === key && item.revision === version;
+    if (result.project !== project || (result.spec && (result.spec.project !== project || result.spec.key !== "workflow")) ||
+        (key && (!matches(result.archive, revision ?? result.latestRevision) ||
+          (compareRevision ? !matches(result.compare, compareRevision) : result.compare) ||
+          result.history.items.some(item => item.key !== key)))) {
+      throw new Error("返回的项目、功能键或版本不匹配，请刷新后重试。");
+    }
+    return result;
+  }
+
+  function archiveMeta(item) {
+    return "v" + item.revision + " · " + item.author + " · " + date(item.createdAt);
+  }
+
+  function renderArchiveIndex() {
+    const { spec, items, nextOffset } = archives;
+    const { archiveQuery, archiveStatus, archiveOffset = 0 } = page;
+    const content = $("content");
+    content.append($("archive-index").content.cloneNode(true));
+    const workflow = $("archive-spec");
+    if (spec) {
+      workflow.firstElementChild.append(node("small", "　" + archiveMeta(spec)));
+      workflow.append(node("pre", spec.content, "archive-text"));
+    } else workflow.append(node("p", "项目尚未发布 workflow 规范。"));
+    const search = $("archive-search"), filter = $("archive-status");
+    for (const value of archiveStatuses) filter.append(new Option(value, value));
+    filter.value = archiveStatus || "";
+    search.value = archiveQuery || "";
+    search.form.onsubmit = event => {
+      event.preventDefault();
+      load({ ...page, archiveOffset: 0, archiveQuery: search.value.trim() || undefined, archiveStatus: filter.value || undefined });
+    };
+    $("archive-reset").onclick = () => $("archives").click();
+    if (!items.length) empty(archiveOffset ? "当前页已无档案，请返回上一页。"
+      : archiveStatus || archiveQuery ? "没有匹配的档案，请调整搜索条件或重置。"
+      : "尚无功能档案。成员可通过 team_archive_write 创建第一份档案。");
+    for (const item of items) {
+      const row = node("article", undefined, "task-row");
+      const state = item.status === "阻塞" ? "blocked" : item.status === "已完成" ? "done"
+        : ["开发中", "验证中"].includes(item.status) ? "active" : "todo";
+      const name = node("div");
+      name.append(node("h3", item.title), node("small", item.key + " · " + archiveMeta(item)));
+      row.append(node("span", item.status, "state " + state), name, archiveButton(item, page));
+      content.append(row);
+    }
+    pager("archives", archiveOffset / 20, nextOffset, forward =>
+      load({ ...page, archiveOffset: forward ? nextOffset : archiveOffset - 20 }));
+  }
+
+  // Compare by Unicode code point. Highlight one span per field, even for very long documents.
+  function archiveChange(oldText, newText) {
+    const a = Array.from(oldText), b = Array.from(newText);
+    const limit = Math.min(a.length, b.length);
+    let start = 0, end = 0;
+    while (start < limit && a[start] === b[start]) start++;
+    while (start + end < limit && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+    return [a.slice(0, start).join(""), a.slice(start, a.length - end).join(""),
+      b.slice(start, b.length - end).join(""), b.slice(b.length - end).join("")];
+  }
+
+  function renderArchiveDiff(older, newer) {
+    const root = node("section", undefined, "archive-diff");
+    const heading = node("div", undefined, "section-title");
+    const spaces = check("显示空白符");
+    heading.append(node("h3", "v" + older.revision + " 与 v" + newer.revision + " 的差异"), spaces);
+    const fields = node("div");
+    root.append(heading, node("p", "仅显示有变化的字段。每个字段从首处到末处改动合并高亮，中间可能包含未改动的内容。", "muted"), fields);
+    function paint() {
+      fields.replaceChildren();
+      const visible = text => spaces.firstChild.checked
+        ? text.replaceAll(" ", "·").replaceAll("\t", "⇥").replaceAll("\r", "␍").replaceAll("\n", "↵\n") : text;
+      for (const [key, name] of Object.entries(archiveFields)) {
+        const before = older[key] ?? older.documents[key], after = newer[key] ?? newer.documents[key];
+        if (before === after) continue;
+        const [prefix, removed, added, suffix] = archiveChange(before, after);
+        const field = node("section", undefined, "archive-change");
+        const bar = node("div", undefined, "work-head");
+        bar.append(node("h4", name));
+        field.append(bar);
+        for (const [record, part, kind, label] of [[older, removed, "old", "旧"], [newer, added, "new", "新"]]) {
+          const side = node("div", undefined, "archive-" + kind);
+          const text = node("pre", undefined, "archive-text");
+          const mark = node("mark", visible(part));
+          text.append(visible(prefix), mark, visible(suffix));
+          side.append(node("strong", label + " v" + record.revision), text);
+          field.append(side);
+          if (part && (prefix.length > 360 || prefix.split("\n", 10).length >= 10)) {
+            mark.tabIndex = -1;
+            bar.append(button("定位" + label + "版改动", () => {
+              mark.focus({ preventScroll: true });
+              mark.scrollIntoView({ block: "start" });
+            }));
+          }
+        }
+        fields.append(field);
+      }
+      if (!fields.childElementCount) fields.append(node("p", "两个版本的标题、状态和六份正文均相同。"));
+    }
+    spaces.onchange = paint;
+    paint();
+    $("content").append(root);
+  }
+
+  function renderArchives() {
+    if (!page.archiveKey) return renderArchiveIndex();
+    const { archive, compare, latestRevision, history } = archives;
+    const { project, archiveQuery, archiveStatus, archiveOffset, fromWorkbench, archiveCursors = [] } = page;
+    const content = $("content");
+    const bar = node("div", undefined, "work-head");
+    bar.append(button("返回档案列表", () => load({ ...firstPage, project, tab: "archives",
+      archiveQuery, archiveStatus, archiveOffset }), "secondary"));
+    if (fromWorkbench) bar.append(button("返回工作台", () => load(fromWorkbench)));
+    const heading = node("h2", archive?.title ?? page.archiveKey);
+    heading.id = "archive-title";
+    heading.tabIndex = -1;
+    content.append(bar, heading);
+    const read = (revision, compareRevision) => load({ ...page, revision, compareRevision,
+      historyHead: revision ? page.historyHead : undefined,
+      archiveCursors: revision ? page.archiveCursors : undefined });
+    if (archives.missing) {
+      empty(page.revision ? "找不到指定的档案版本。" : "该功能键尚无团队档案。成员可通过 team_archive_write 创建档案。");
+      if (page.revision) bar.append(button("查看最新版", () => read()));
+      return;
+    }
+    if (page.revision || compare) bar.append(button("查看最新版", () => read()));
+    bar.append(button("版本历史", () => {
+      $("archive-history").focus();
+      $("archive-history").scrollIntoView();
+    }));
+    const info = node("div", undefined, "work-head archive-meta");
+    info.append(node("strong", archive.status), node("span", archive.key + " · " + archiveMeta(archive), "muted"),
+      node("small", "最新 v" + latestRevision + " · 只读"));
+    content.append(info);
+    if (latestRevision > 1) {
+      content.append($("archive-versions").content.cloneNode(true));
+      const old = $("archive-old"), recent = $("archive-new");
+      old.max = latestRevision - 1;
+      recent.max = latestRevision;
+      old.value = compare?.revision ?? Math.max(1, archive.revision - 1);
+      recent.value = Math.max(2, archive.revision);
+      old.form.oninput = () => recent.setCustomValidity("");
+      old.form.onsubmit = event => {
+        event.preventDefault();
+        if (old.valueAsNumber >= recent.valueAsNumber) {
+          recent.setCustomValidity("新版本号须大于旧版本号。");
+          return recent.reportValidity();
+        }
+        read(recent.valueAsNumber, old.valueAsNumber);
+      };
+      if (compare) old.form.append(button("退出比较", () => read(archive.revision)));
+    }
+    if (compare) renderArchiveDiff(compare, archive);
+    else {
+      for (const [field, name] of Object.entries(archiveFields)) {
+        if (!(field in archive.documents)) continue;
+        const doc = node("details", undefined, "archive-doc");
+        doc.open = field === "requirements";
+        doc.append(node("summary", name), node("pre", archive.documents[field], "archive-text"));
+        content.append(doc);
+      }
+    }
+    const title = node("h2", "版本历史");
+    title.id = "archive-history";
+    title.tabIndex = -1;
+    content.append(title);
+    if (page.historyHead && latestRevision > page.historyHead) {
+      content.append(node("p", "当前列表截至 v" + page.historyHead + "，已有新修订。", "muted"),
+        button("更新至 v" + latestRevision, () => read(), "secondary"));
+    }
+    for (const item of history.items) {
+      const row = node("div", undefined, "leaf archive-revision");
+      const meta = node("div");
+      meta.append(node("strong", archiveMeta(item)), node("p", item.revision === 1 ? "首次创建"
+        : item.changed.map(field => archiveFields[field]).join("、") || "内容未变", "muted"));
+      row.append(meta);
+      const v = item.revision, current = archive.revision;
+      if (v === current && !compare) row.append(node("span", "正在阅读", "enabled"));
+      else row.append(button("阅读 v" + v, () => read(v)));
+      if (v !== current) {
+        const diff = button("与 v" + current + " 比较", () => read(Math.max(v, current), Math.min(v, current)), "secondary");
+        diff.setAttribute("aria-label", "v" + v + " 与 v" + current + " 比较");
+        row.append(diff);
+      }
+      content.append(row);
+    }
+    pager("archive-history", archiveCursors.length, history.nextBefore, forward => load({ ...page,
+      revision: archive.revision, historyHead: page.historyHead ?? latestRevision,
+      archiveCursors: forward ? [...archiveCursors, history.nextBefore] : archiveCursors.slice(0, -1) }));
   }
 
   function renderDelivery() {

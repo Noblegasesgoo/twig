@@ -1094,7 +1094,8 @@ export class TeamRepositories {
   }
 
   // 索引始终取功能档案的最新修订。只传元数据，正文不会随团队快照发出。
-  archiveEntries(project: string, offset: number, limit: number, key?: string) {
+  archiveEntries(project: string, offset: number, limit: number,
+    { key, afterKey }: { key?: string; afterKey?: string } = {}) {
     const engine = this.storageKind();
     const field = (name: "title" | "status") => {
       const json = `json_extract(r.content,'$.${name}')`;
@@ -1105,10 +1106,12 @@ export class TeamRepositories {
       ${field("title")} AS title,${field("status")} AS status
       FROM team_records r WHERE r.project=@project AND r.kind='archive'
       ${key === undefined ? "" : "AND r.key=@key"}
+      ${afterKey === undefined ? "" : "AND r.key>@afterKey"}
       AND NOT EXISTS (SELECT 1 FROM team_records n WHERE n.project=r.project
         AND n.kind=r.kind AND n.key=r.key AND n.revision>r.revision)
       ORDER BY r.key LIMIT @limit OFFSET @offset`)
-      .all({ project, offset, limit, ...(key !== undefined && { key }) }) as TeamArchiveEntry[];
+      .all({ project, offset, limit, ...(key !== undefined && { key }),
+        ...(afterKey !== undefined && { afterKey }) }) as TeamArchiveEntry[];
   }
 
   // A revision cursor stays stable when another member appends during pagination.

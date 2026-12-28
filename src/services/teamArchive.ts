@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FEATURE_STATUSES, type ArchiveField, type TeamArchive, type TeamArchiveHistory, type TeamArchivePage,
+import { FEATURE_STATUSES, type ArchiveField, type TeamArchive, type TeamArchiveHistory, type TeamArchiveIndex, type TeamArchivePage,
   type TeamFeatureContext, type TeamPermissions, type TeamStoredRecord, type TeamTask } from "../domain/types.js";
 import type { TeamRepositories } from "../storage/repositories.js";
 import { id, key, nonblank, TeamError } from "./teamAdmin.js";
@@ -47,8 +47,45 @@ export const archiveInputs = {
 };
 
 export function archivePage(repos: TeamRepositories, project: string, offset: number, limit: number, feature?: string): TeamArchivePage {
-  const rows = repos.archiveEntries(project, offset, limit + 1, feature);
+  const rows = repos.archiveEntries(project, offset, limit + 1, { key: feature });
   return { items: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+}
+
+// Filter only the latest metadata. Keyset batches avoid repeatedly skipping the same
+// rows, and JS folding gives the same literal search as the workbench on all stores.
+function filteredEntries(repos: TeamRepositories, project: string, offset: number, limit: number,
+  q?: string, status?: TeamArchive["status"]): TeamArchivePage {
+  const search = q?.toLowerCase();
+  const batchSize = 128;
+  const items: TeamArchivePage["items"] = [];
+  let after: string | undefined;
+  let matches = 0;
+  for (;;) {
+    const batch = repos.archiveEntries(project, 0, batchSize, { afterKey: after });
+    for (const row of batch) {
+      if (status && status !== row.status) continue;
+      if (search && !row.key.toLowerCase().includes(search) && !row.title.toLowerCase().includes(search)) continue;
+      if (++matches <= offset) continue;
+      if (items.length === limit) return { items, nextOffset: offset + limit };
+      items.push(row);
+    }
+    if (batch.length < batchSize) return { items, nextOffset: null };
+    after = batch.at(-1)!.key;
+  }
+}
+
+export function readArchiveIndex(repos: TeamRepositories, project: string, offset: number, limit: number,
+  q?: string, status?: TeamArchive["status"]): TeamArchiveIndex {
+  const [spec] = repos.records({ project, kind: "spec", key: "workflow" }, true, 0, 1);
+  const page = q || status ? filteredEntries(repos, project, offset, limit, q, status)
+    : archivePage(repos, project, offset, limit);
+  return { project, spec: spec ?? null, ...page };
+}
+
+export function readArchive(repos: TeamRepositories, project: string, key: string, revision?: number): TeamArchive {
+  const row = repos.archiveRecord(project, key, revision);
+  if (!row) throw new TeamError("not_found");
+  return readSnapshot(row);
 }
 
 export function readSnapshot(row: TeamStoredRecord): TeamArchive {

@@ -98,6 +98,7 @@
         </div>
         <nav id="tabs" aria-label="管理视图">
           <button id="overview">概览</button>
+          <button id="archives" hidden>团队档案</button>
           <button id="library" hidden>知识库</button>
           <button id="governance" hidden>知识治理</button>
           <button id="govern" hidden>规范与验收</button>
@@ -132,6 +133,29 @@
       <input type="search" id="task-search" maxlength="128" placeholder="任务标题或编号" aria-label="搜索任务标题或编号" spellcheck="false">
       <button class="secondary" type="submit">搜索</button>
       <button id="clear-search" class="quiet" type="button">重置</button>
+    </form>
+  </template>
+
+  <template id="archive-index">
+    <details class="review-panel" id="archive-spec">
+      <summary>项目规范 · workflow</summary>
+    </details>
+    <form class="archive-search" role="search" aria-label="项目内搜索档案" autocomplete="off">
+      <h2 id="archive-title" tabindex="-1">功能档案</h2>
+      <input type="search" id="archive-search" maxlength="128" placeholder="功能键或标题" aria-label="搜索功能键或标题" spellcheck="false">
+      <select id="archive-status" aria-label="按功能状态筛选">
+        <option value="">全部状态</option>
+      </select>
+      <button type="submit" class="secondary">搜索</button>
+      <button type="button" class="quiet" id="archive-reset">重置</button>
+    </form>
+  </template>
+
+  <template id="archive-versions">
+    <form class="archive-versions" aria-label="比较档案版本" autocomplete="off">
+      <label>旧版本<input type="number" min="1" required id="archive-old"></label>
+      <label>新版本<input type="number" min="2" required id="archive-new"></label>
+      <button class="secondary" type="submit">比较版本</button>
     </form>
   </template>
 

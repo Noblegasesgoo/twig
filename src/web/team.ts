@@ -66,6 +66,7 @@ async function adminRequest(req: IncomingMessage, res: ServerResponse, service: 
     if (req.url === "/admin/governance") return json(res, 200, service.adminGovernance(token, input));
     if (req.url === "/admin/library") return json(res, 200, service.adminLibrary(token, input));
     if (req.url === "/admin/workbench") return json(res, 200, service.adminWorkbench(token, input));
+    if (req.url === "/admin/archives") return json(res, 200, service.adminArchives(token, input));
     if (req.url === "/admin/runs") return json(res, 200, service.adminRuns(token, input));
     if (req.url === "/admin/delivery") return json(res, 200, service.adminDelivery(token, input));
     if (req.url === "/admin/readiness") return json(res, 200, service.adminReadiness(token, input));
@@ -81,6 +82,10 @@ async function adminRequest(req: IncomingMessage, res: ServerResponse, service: 
     return json(res, 200, { ok: true });
   } catch (e) {
     const code = e instanceof TeamError ? e.code : "internal";
+    // A generic 404 can also mean a missing route on a proxy or older server.
+    if (req.url === "/admin/archives" && code === "not_found") {
+      return json(res, 404, { code, resource: "archive" });
+    }
     const status = { not_found: 404, upgrade_required: 409, capture_required: 409, review_required: 409, scope_required: 409, invalid: 400, unauthorized: 401, forbidden: 403, conflict: 409, locked: 423, unavailable: 502, internal: 500 };
     return json(res, status[code], { code });
   }
@@ -96,7 +101,11 @@ export async function handleTeamPage(req: IncomingMessage, res: ServerResponse, 
   if (path === "/messages" || path === "/admin" || path.startsWith("/admin/") || path === "/join" || path.startsWith("/join/")) {
     const origin = pageOrigin(req, external);
     if (!origin) return json(res, 403, { code: "forbidden" });
-    if (req.method === "POST" && ["/admin/workbench", "/admin/runs", "/admin/delivery", "/admin/readiness", "/admin/permissions", "/admin/reports", "/admin/library", "/admin/data", "/admin/action", "/admin/integrations", "/admin/governance"].includes(path)) {
+    if (req.method === "POST" && [
+      "/admin/workbench", "/admin/archives", "/admin/runs", "/admin/delivery", "/admin/readiness",
+      "/admin/permissions", "/admin/reports", "/admin/library", "/admin/data", "/admin/action",
+      "/admin/integrations", "/admin/governance",
+    ].includes(path)) {
       return adminRequest(req, res, service, origin);
     }
   }
