@@ -948,7 +948,7 @@ export class TeamRepositories {
     if (record.kind === "capture" || record.kind === "experience" || record.kind === "governance" ||
       record.kind === "message" || record.kind === "receipt" || record.kind === "unread" ||
       record.kind === "subscription" || record.kind === "handoff_request" || record.kind === "plan" ||
-      record.kind === "permissions" || record.kind === "delivery") {
+      record.kind === "permissions" || record.kind === "delivery" || record.kind === "run") {
       if (this.storageKind() === "sqlite") {
         const removed = this.db.prepare(`DELETE FROM team_changes WHERE id=(SELECT MAX(id) FROM team_changes)
           AND project=? AND record_id=?`).run(record.project, row.lastInsertRowid);
@@ -1136,6 +1136,32 @@ export class TeamRepositories {
     return this.db.prepare(`SELECT project,kind,key,revision,content,author,createdAt FROM team_records
       WHERE project=? AND kind='experience' AND key=? ORDER BY revision DESC LIMIT ? OFFSET ?`)
       .all(project, key, limit, offset) as TeamStoredRecord[];
+  }
+
+  // Page by first report, not last heartbeat. Resolve current ownership in the same
+  // snapshot. The claim revision distinguishes reclaims even with an identical session.
+  runHeads(project: string, asOf: string, offset: number, limit: number, keys?: string[]) {
+    if (keys && !keys.length) return [];
+    const params: Record<string, string | number> = { project, asOf, offset, limit };
+    const names = keys?.map((key, i) => {
+      params["k" + i] = key;
+      return "@k" + i;
+    });
+    return this.db.prepare(`SELECT r.project,r.key,r.revision,r.content,r.author,r.createdAt,
+      CASE WHEN t.assignee=r.author AND t.lease_hash IS NOT NULL AND ${this.eventField("expiresAt")}>@asOf
+        THEN (SELECT e.revision FROM team_task_events e WHERE e.project=r.project AND e.key=r.key
+          AND ${this.eventField("action")}='claim' ORDER BY e.revision DESC LIMIT 1)
+        END AS claim
+      FROM team_records first_run
+      JOIN team_records r ON r.project=first_run.project AND r.kind=first_run.kind AND r.key=first_run.key
+        AND r.revision=(SELECT MAX(n.revision) FROM team_records n
+          WHERE n.project=first_run.project AND n.kind=first_run.kind AND n.key=first_run.key)
+      JOIN team_tasks t ON t.project=r.project AND t.key=r.key
+      JOIN team_task_events e ON e.project=t.project AND e.cursor=t.cursor
+      WHERE first_run.project=@project AND first_run.kind='run' AND first_run.revision=1
+        ${names ? "AND first_run.key IN (" + names.join(",") + ")" : ""}
+      ${names ? "" : "ORDER BY first_run.id DESC"} LIMIT @limit OFFSET @offset`)
+      .all(params) as (Omit<TeamStoredRecord, "kind"> & { claim: number | null })[];
   }
 
   records(input: TeamContextInput, latest: boolean, offset: number, limit: number) {

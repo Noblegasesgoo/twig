@@ -134,7 +134,7 @@ it("单次读取指定功能的生效规范、策略、最新进度和交接，�
     ...feature, member: "reader", role: "reader", asOf: expect.any(String), changeCursor: null,
     permissions: await call(reader, "team_permissions", { project }),
     policy: (await call(reader, "team_knowledge", { project })).policy,
-    spec: null, archive: null, task: null, progress: null, handoff: null, memories: empty, featureMemories: empty,
+    spec: null, archive: null, run: null, task: null, progress: null, handoff: null, memories: empty, featureMemories: empty,
     write: { mode: "read_only", expectedRevision: 0 },
   });
   expect(await page()).toEqual({ items: [], nextBefore: null });
@@ -169,7 +169,7 @@ it("单次读取指定功能的生效规范、策略、最新进度和交接，�
     const snapshot = await call(client, context, feature);
     expect(snapshot).toEqual({ ...feature, member: start.member, role: start.role, asOf: expect.any(String),
       permissions: await call(client, "team_permissions", { project }), policy: start.knowledge.policy,
-      spec, archive, task: null, progress, handoff, memories: start.memories, featureMemories: start.featureMemories,
+      spec, archive, run: null, task: null, progress, handoff, memories: start.memories, featureMemories: start.featureMemories,
       changeCursor: start.changeCursor, write: { mode: client === alice ? "update" : "read_only", expectedRevision: 1 } });
     for (const group of [snapshot.memories, snapshot.featureMemories]) {
       expect(group.items).toHaveLength(5);

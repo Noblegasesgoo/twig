@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>团队管理 · twig 树枝</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M18 36C18 19 24 15 28 11M18 31Q17 23 10 19' fill='none' stroke='%23115c50' stroke-width='3.4' stroke-linecap='round'/%3E%3Cpath d='M21 18Q19 3 37 3Q36 21 21 18' fill='%23115c50'/%3E%3Cpath d='M17 26Q2 28 3 11Q19 13 17 26' fill='%2365aa67'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/team-assets/admin.css">
   <script src="/team-assets/admin.js" defer></script>
 </head>
@@ -120,6 +121,10 @@
       <div id="work-inbox">
         <button id="review-specs"></button>
         <button id="review-memories"></button>
+      </div>
+      <div class="work-head" id="run-monitor">
+        <button type="button" id="run-toggle" class="quiet" aria-pressed="false">自动刷新执行状态</button>
+        <span class="muted" id="run-time">仅更新本页执行状态，每 30 秒一次</span>
       </div>
     </section>
     <form class="work-tools" role="search" autocomplete="off">

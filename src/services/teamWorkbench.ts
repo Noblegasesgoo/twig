@@ -2,14 +2,31 @@ import { z } from "zod";
 import type { TeamWorkbenchPage, TeamWorkbenchStage } from "../domain/types.js";
 import { id, key, parse, safe, TeamError } from "./teamAdmin.js";
 import { TeamDelivery } from "./teamDelivery.js";
+import { latestRuns } from "./teamRuns.js";
 
 const query = z.strictObject({
   project: id, key: key.optional(), q: z.string().trim().pipe(key).optional(), offset: z.int().nonnegative().optional(),
   stage: z.enum(["todo", "active", "blocked", "handoff", "review", "ready", "confirmed", "revoked"]).optional(),
 }).refine(input => input.key === undefined || input.q === undefined);
 const pageSize = 20;
+const monitor = z.strictObject({ project: id, keys: z.array(key).min(1).max(pageSize) });
 
 export abstract class TeamWorkbench extends TeamDelivery {
+  private workbenchRuns(project: string, asOf: string, keys: string[]) {
+    // Keep session identifiers out of the admin projection, just like adminTask.
+    return latestRuns(this.repos, project, asOf, 0, pageSize, keys).map(({ session, runId, ...summary }) => summary);
+  }
+
+  adminRuns(token: string, input: unknown) {
+    return safe(() => this.repos.read(() => {
+      this.requireAdmin(token);
+      const { project, keys } = parse(monitor, input);
+      if (this.repos.projectName(project) === undefined) throw new TeamError("invalid");
+      const asOf = new Date().toISOString();
+      return { project, asOf, items: this.workbenchRuns(project, asOf, keys) };
+    }));
+  }
+
   adminWorkbench(token: string, input: unknown): TeamWorkbenchPage {
     return safe(() => this.repos.read(() => {
       this.requireAdmin(token);
@@ -35,9 +52,11 @@ export abstract class TeamWorkbench extends TeamDelivery {
         if (search && !row.key.toLowerCase().includes(search) && !row.title?.toLowerCase().includes(search)) continue;
         if (++total > offset && page.size < pageSize) page.set(row.key, { stage, kind: row.plan ? "plan" : "task", gate });
       }
-      const items = this.repos.taskHeads({ project }, 0, pageSize, undefined, [...page.keys()]).map(row => {
+      const keys = [...page.keys()];
+      const runs = new Map(this.workbenchRuns(project, asOf, keys).map(run => [run.key, run]));
+      const items = this.repos.taskHeads({ project }, 0, pageSize, undefined, keys).map(row => {
         const task = this.adminTask(row, asOf);
-        return { ...task, ...page.get(task.key)!, scopeAllowed: this.allowedScope(policy, task.scope) };
+        return { ...task, ...page.get(task.key)!, run: runs.get(task.key) ?? null, scopeAllowed: this.allowedScope(policy, task.scope) };
       });
       return { project, asOf, policyRevision, requireReview, specStamp, counts, items, total,
         nextOffset: total > offset + pageSize ? offset + pageSize : null,

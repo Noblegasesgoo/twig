@@ -23,6 +23,8 @@ import { TeamRepositories, TeamUpgradeRequired } from "../storage/repositories.j
 import { checkedPath } from "./dataPaths.js";
 import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
 import { TeamWorkbench } from "./teamWorkbench.js";
+import { latestRuns, reportRun, runInputs } from "./teamRuns.js";
+import type { TeamRun, TeamRunPage } from "../domain/types.js";
 import { teamReadiness, type TeamStorageIdentity } from "./teamReadiness.js";
 
 export { TeamError };
@@ -281,6 +283,30 @@ export class TeamService extends TeamWorkbench {
     return { items: rows.slice(0, limit).map(row => memoryRecord(row, asOf)), nextOffset: rows.length > limit ? limit : null };
   }
 
+  runs(token: string, input: unknown): TeamRunPage {
+    return safe(() => this.repos.read(() => {
+      const member = this.member(token);
+      const { project, key, offset = 0, limit = 10 } = parse(runInputs.list, input);
+      if (!this.repos.role(project, member)) throw new TeamError("forbidden");
+      const asOf = new Date().toISOString();
+      const rows = latestRuns(this.repos, project, asOf, offset, limit + 1, key === undefined ? undefined : [key]);
+      return { project, asOf, items: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+    }));
+  }
+
+  runReport(token: string, input: unknown): TeamRun {
+    return this.privateWrite(staged => {
+      const actor = this.member(token);
+      const cmd = parse(runInputs.report, input);
+      const { project, key, action } = cmd;
+      return reportRun(this.repos, actor, token, cmd, (expected, data) => {
+        const revision = this.appendLibrary(staged, project, "run", key, expected, data, actor);
+        if (action !== "heartbeat") this.stageAudit(staged, { actor, project, action: `run.${action}`, target: key, revision });
+        return revision;
+      });
+    });
+  }
+
   featureContext(token: string, input: z.infer<typeof archiveInputs.feature>): TeamFeatureContext {
     // 同一个读取快照取指定功能、项目规范、任务与事件游标，避免把跨次更新拼成一次交接。
     return safe(() => this.repos.read(() => {
@@ -299,6 +325,7 @@ export class TeamService extends TeamWorkbench {
       return {
         project, key, member, role, asOf, permissions, policy: this.policy(project),
         spec: record("spec", "workflow"), archive, task, progress: record("progress"), handoff: record("handoff"),
+        run: latestRuns(this.repos, project, asOf, 0, 1, [key])[0] ?? null,
         memories: this.sharedMemoryPage(project, member, asOf, 5),
         featureMemories: this.sharedMemoryPage(project, member, asOf, 5, key),
         changeCursor: this.repos.changeCursor(project),

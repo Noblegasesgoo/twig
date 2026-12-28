@@ -20,9 +20,11 @@ twig helps developers and AI agents pick up work from project records. Work offl
 
 **Team archives · [Set up server hosting in v3.2.0](docs/TEAM-ARCHIVES.md#en)** · Deploy twig on your company server without cloning application repositories there. Agents read the project spec and development index and update the six Markdown documents over remote MCP. Members can skip local `twig init` and keep archives out of Git. Existing local archives stay on the original machine or in Git.
 
-**[v3.2.0 · Resume a feature](docs/TEAM-RESUME.md#en)** · Use a project ID and feature key to read the spec, archive, task and handoff in one call. See who changed which documents and patch just the relevant text. An agent must explicitly save updates. twig never reports local work automatically. These three tools require a v3.2.0 server. On v3.1.0, use the [original archive tools](docs/TEAM-ARCHIVES.md#en).
+**[v3.2.0 · Resume a feature](docs/TEAM-RESUME.md#en)** · Use a project ID and feature key to read the spec, archive, task and handoff in one call. See who changed which documents and patch just the relevant text. An agent must explicitly save updates. v3.2.0 does not report local work automatically. These three tools require a v3.2.0 server. On v3.1.0, use the [original archive tools](docs/TEAM-ARCHIVES.md#en).
 
 **Developers control commits.** twig can create branches and agents can stage changes. Developers write commit messages, commit, push and merge.
+
+**[In development · v3.3.0 run status](docs/TEAM-RUNS.md#en)** · Opt in with `twig team run --project shop --key api --step test -- npm test` to run tests locally and report their status. Project members can check the latest run per task with `twig team runs --project shop`. The v3.2.0 downloads below lack these commands.
 
 **[Four-person workflow](#team-v2) · [Team setup](#team) · [Install](#install) · [Linux server](#linux)** · **[Quick start](#quick-start)** · **[How it works](#how-it-works)** · **[Security](#security)** · **[Documentation](#documentation)** · **[Development](#development)** · **[Roadmap](#roadmap)**
 
@@ -288,6 +290,7 @@ This replay shows selected v3.0.0 terminal output with English captions. Both se
 
 | Goal | Entry point |
 | --- | --- |
+| Run status (v3.3.0 in development) | [Run a local command, monitor heartbeats and investigate stale runs](docs/TEAM-RUNS.md#en) |
 | Remote handoff (v3.2.0) | [One-line prompt, two editors and conflict recovery](docs/TEAM-RESUME.md#en) |
 | Team archives | [Host records, resume work and resolve conflicts](docs/TEAM-ARCHIVES.md#en) |
 | Team platform | [Workbench and delivery](docs/DELIVERY.md#en) · [Deployment, diagnostics and recovery](docs/DEPLOYMENT.md#en) |
@@ -455,10 +458,17 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Version | Status | Focus |
 | --- | --- | --- |
+| v3.3.0 | In development | [Automatic status reporting and monitoring](docs/TEAM-RUNS.md#en) · Opt in per command and inspect the latest run per task |
 | v3.2.0 | Released | [Resume work over remote MCP](docs/TEAM-RESUME.md#en) · Read feature context, browse revision summaries and patch documents |
 | v3.1.0 | Released | [Team archives](docs/TEAM-ARCHIVES.md#en) · Browse the index, read past revisions and update documents over remote MCP |
 | v3.0.1 | Released | [Git handoff](#git-handoff) · Keep status in sync and flag discrepancies in existing records |
 | v3.0.0 | Released | Team AI development platform · Project workbench, review and delivery history, deployment checks |
+
+### In development · v3.3.0 automatic status reporting and monitoring
+
+The development build adds two remote team MCP tools, bringing the total to 45. Editors with `tasks` permission and their own active task lease can report status through `team_run_report`. Members can query `team_runs` or check `team_feature_context.run`. Administrators can enable automatic status refresh in the workbench. The CLI sends a heartbeat every 30 seconds. After 90 seconds without a heartbeat or if the lease becomes invalid, a running command appears as `stale`. It may still be running locally.
+
+Only structured run status is shared. Commands, code and output stay local. A successful run leaves the archive, task and acceptance decision unchanged. [Try the two-member walkthrough](docs/TEAM-RUNS.md#en).
 
 ### Released in v3.2.0 · Resume work over remote MCP
 

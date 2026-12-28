@@ -86,7 +86,8 @@ it("SQLite v6 已有库补扩展表并升级到 v7，保留业务数据", () => 
 
 // 子进程已发布暂存文件但尚未提交，第二个写者必须等锁后再检查最新状态。
 type ArchivePatch = Parameters<TeamService["archivePatch"]>[1];
-type Winner = { project: string } | { token: string; claim: TeamAutoClaimInput } | { token: string; patch: ArchivePatch };
+type Winner = { project: string } | { token: string; claim: TeamAutoClaimInput } | { token: string; patch: ArchivePatch }
+  | { token: string; report: Parameters<TeamService["runReport"]>[1] };
 async function compete(winner: Winner, attempt: () => unknown) {
   const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
     import { TeamService } from "./src/services/teamService.ts";
@@ -102,6 +103,7 @@ async function compete(winner: Winner, attempt: () => unknown) {
     try {
       if (winner.claim) service.autoClaim(winner.token, winner.claim);
       else if (winner.patch) service.archivePatch(winner.token, winner.patch);
+      else if (winner.report) service.runReport(winner.token, winner.report);
       else service.addProject(winner.project, "winner");
     } finally { service.close(); }
   `], { env: { ...process.env, TEST_WINNER: JSON.stringify(winner), TEST_DIR: dir }, stdio: ["ignore", "pipe", "inherit"] });
@@ -232,6 +234,92 @@ function checkArchiveStorage({ project, key }: { project: string; key: string },
 for (const kind of ["sqlite", "mysql", "postgresql"] as const) {
   const raw = kind === "sqlite" ? undefined : process.env[kind === "mysql" ? "TWIG_TEST_MYSQL_URL" : "TWIG_TEST_POSTGRESQL_URL"];
   const skip = kind !== "sqlite" && (!raw || process.env.TWIG_TEST_DISPOSABLE !== "1");
+  it.skipIf(skip)(`${kind} 运行记录跨进程竞争、发布回滚和撤权，任务、档案、验收与公开游标保持独立`, async () => {
+    if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
+    const service = new TeamService(dir), peer = new TeamService(dir);
+    const repo = new TeamRepositories(teamDatabaseConfig() ?? join(dir, "team.db"));
+    const project = randomUUID(), member = randomUUID(), reader = randomUUID();
+    const key = "结算 ?@key' 🌱".padEnd(127, "字") + " ", task = { project, key };
+    const conflict = expect.objectContaining({ code: "conflict" });
+    const files = () => recordArchives().filter(row => row.kind === "run").sort((a, b) => a.revision - b.revision);
+    const audit = () => readdirSync(join(dir, "audit")).map(file =>
+      JSON.parse(readFileSync(join(dir, "audit", file), "utf8")))
+      .filter(row => row.project === project).sort((a, b) => b.id - a.id);
+    try {
+      expect(repo.storageKind()).toBe(kind);
+      service.addProject(project, "运行记录");
+      const token = service.addMember(member), viewer = service.addMember(reader);
+      service.grant(project, member, "editor");
+      service.grant(project, reader, "reader");
+      const archive = service.archiveWrite(token, { ...task, title: "结算", expectedRevision: 0 });
+      service.taskWrite(token, { ...task, action: "create", title: "验证结算", expectedRevision: 0 });
+      const session = "联调", claim = service.taskWrite(token, { ...task, action: "claim", session, expectedRevision: 1 });
+      const lease = claim.lease!;
+      const feed = peer.changes(viewer, { project }), tasks = peer.taskEvents(viewer, { project });
+      const delivery = peer.delivery(viewer, task);
+      const report = { ...task, lease, action: "start", step: "test", expectedRevision: 0 } as const;
+      expect(peer.featureContext(viewer, task).run).toBeNull();
+      await compete({ token, report }, () => service.runReport(token, { ...report, step: "build" }));
+      const [first] = peer.runs(viewer, task).items;
+      expect(first).toMatchObject({ ...task, revision: 1, state: "running", member, session, step: "test" });
+      expect(peer.runs(viewer, { project, key: key.trimEnd() }).items).toEqual([]);
+      expect(repo.library(project, "run", { key })).toEqual(files());
+      const before = [files(), audit()];
+      const finish = { ...task, lease, action: "succeed", runId: first.runId, exitCode: 0 } as const;
+      const publish = StagedFiles.prototype.publish;
+      vi.spyOn(StagedFiles.prototype, "publish").mockImplementationOnce(function(this: StagedFiles) {
+        publish.call(this);
+        throw new Error("file conflict");
+      });
+      expect(() => peer.runReport(token, finish)).toThrow(expect.objectContaining({ code: "internal" }));
+      expect([files(), audit()]).toEqual(before);
+      expect(repo.library(project, "run", { key })).toEqual(files());
+      expect(repo.audit({ project }, 50)).toEqual(audit());
+      expect(service.featureContext(viewer, task).run).toEqual(first);
+
+      const done = service.runReport(token, finish);
+      expect(done).toMatchObject({ ...first, revision: 2, state: "succeeded", updatedAt: expect.any(String), exitCode: 0 });
+      expect(peer.runReport(token, finish)).toEqual(done);
+      expect(() => peer.runReport(token, { ...task, lease, action: "cancel", runId: first.runId })).toThrow(conflict);
+      const next = peer.runReport(token, { ...report, expectedRevision: 2, step: "review" });
+      expect(next.runId).not.toBe(first.runId);
+      expect(() => service.runReport(token, finish)).toThrow(conflict);
+      expect(service.runs(viewer, { project })).toMatchObject({ items: [next], nextOffset: null });
+      const rows = files();
+      expect(rows.map(row => [row.author, row.revision])).toEqual([[member, 1], [member, 2], [member, 3]]);
+      expect(repo.library(project, "run", { key })).toEqual([rows[2]]);
+      expect(repo.audit({ project }, 50)).toEqual(audit());
+      expect(audit().filter(row => row.action.startsWith("run.")).map(row => [row.action, row.revision]))
+        .toEqual([["run.start", 3], ["run.succeed", 2], ["run.start", 1]]);
+      for (const secret of [lease, token, viewer]) expect(JSON.stringify([rows, audit(), first, done, next])).not.toContain(secret);
+      expect(service.featureContext(viewer, task)).toMatchObject({ run: next, archive });
+      expect(service.context(viewer, { project }).items).toEqual([]);
+      expect(service.taskEvents(viewer, { project })).toEqual(tasks);
+      expect(service.delivery(viewer, task).snapshot).toBe(delivery.snapshot);
+      expect(service.changes(viewer, { project })).toEqual(feed);
+
+      service.hostPermissions({ project, member, action: "update", expectedRevision: 0, denied: ["tasks"] });
+      expect(peer.runs(viewer, task).items).toEqual([{ ...next, state: "stale" }]);
+      expect(() => peer.runReport(token, { ...task, lease, action: "heartbeat", runId: next.runId }))
+        .toThrow(expect.objectContaining({ code: "forbidden" }));
+      service.hostPermissions({ project, member, action: "reset", expectedRevision: 1 });
+      const reclaimed = peer.taskWrite(token, { ...task, action: "claim", session, expectedRevision: 3 });
+      expect(service.featureContext(viewer, task).run).toEqual({ ...next, state: "stale" });
+      for (const priorLease of [lease, reclaimed.lease]) {
+        expect(() => service.runReport(token, { ...finish, runId: next.runId, lease: priorLease })).toThrow(conflict);
+      }
+      expect(files()).toEqual(rows);
+      const fresh = service.runReport(token, { ...report, lease: reclaimed.lease, expectedRevision: 3 });
+      expect(fresh.runId).not.toBe(next.runId);
+      expect(peer.runs(viewer, task).items).toEqual([fresh]);
+      service.ungrant(project, reader);
+      expect(() => peer.runs(viewer, task)).toThrow(expect.objectContaining({ code: "forbidden" }));
+      expect(files()).toEqual([...rows, expect.objectContaining({ revision: 4 })]);
+      expect(repo.library(project, "run", { key })).toEqual([files()[3]]);
+      expect(repo.audit({ project }, 50)).toEqual(audit());
+    } finally { repo.close(); peer.close(); service.close(); }
+  }, 30000);
+
   it.skipIf(skip)(`${kind} 功能档案跨连接保留历史，写文件失败时正文和审计一起回滚`, () => {
     if (raw) vi.stubEnv("TWIG_TEAM_DATABASE_URL", raw);
     const service = new TeamService(dir), peer = new TeamService(dir);

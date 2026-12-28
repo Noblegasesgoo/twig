@@ -46,13 +46,14 @@ it("工作台脚本在同源策略内加载，成员、异源和已撤销的管�
   expect(page.headers.get("content-security-policy")).toContain("connect-src 'self'");
   expect(html).toContain('<template id="project-workbench">');
   expect(html).toContain('id="task-search"');
+  expect(html).toContain('id="run-toggle"');
   expect(html).toContain('id="readiness"');
   const script = await (await fetch(origin + "/team-assets/admin.js")).text();
   expect(() => new Script(script)).not.toThrow();
   expect(script).not.toMatch(/innerHTML|insertAdjacentHTML|localStorage|sessionStorage/);
-  const endpoints = [["workbench", { project }], ["delivery", task], ["readiness", {}]] as const;
+  const endpoints = [["workbench", { project }], ["runs", { project, keys: [key] }], ["delivery", task], ["readiness", {}]] as const;
   for (const [path, input] of endpoints) {
-    expect(script).toContain(`post("${path}"`);
+    expect(script).toContain(path === "runs" ? 'fetch("/admin/runs"' : `post("${path}"`);
     expect((await fetch(origin + "/admin/" + path)).status).toBe(404);
     expect((await request(path, input, member)).status).toBe(401);
     expect((await request(path, input, admin, "https://other.example")).status).toBe(403);
@@ -60,6 +61,27 @@ it("工作台脚本在同源策略内加载，成员、异源和已撤销的管�
   expect(await post("readiness", {})).toMatchObject({ ready: true, backend: "sqlite" });
   service.adminRevoke();
   for (const [path, input] of endpoints) expect((await request(path, input)).status).toBe(401);
+});
+
+it("工作台按本页的任务查询运行摘要，不返回会话、运行 ID 和租约", async () => {
+  const input = { project, keys: [key] };
+  expect(await post("runs", input)).toMatchObject({ project, items: [] });
+  for (const keys of [[], Array(21).fill(key), [" "]]) {
+    expect((await request("runs", { project, keys })).status).toBe(400);
+  }
+  const session = "session-not-in-admin";
+  service.taskWrite(member, { ...task, action: "create", title: "库存", expectedRevision: 0 });
+  const { lease } = service.taskWrite(member, { ...task, action: "claim", session, expectedRevision: 1 });
+  const started = service.runReport(member, { ...task, action: "start", expectedRevision: 0, step: "test", lease });
+  const board = await post("workbench", { project });
+  const latest = await post("runs", input);
+  expect(latest.items).toEqual([board.items[0].run]);
+  expect(latest.items[0]).toMatchObject({ state: "running", member: "lin", revision: 1 });
+  for (const hidden of [session, started.runId, lease!]) expect(JSON.stringify([board, latest])).not.toContain(hidden);
+  expect((await post("runs", { project, keys: ["unrelated"] })).items).toEqual([]);
+  service.runReport(member, { ...task, lease, runId: started.runId, action: "fail", exitCode: 17 });
+  expect((await post("runs", input)).items).toMatchObject([{ state: "failed", exitCode: 17, revision: 2 }]);
+  expect((await post("workbench", { project })).items[0]).toMatchObject({ revision: 2, stage: "active" });
 });
 
 it("管理员从工作台核验当前任务，再按最新快照确认和撤销交付，历史与审计一致", async () => {

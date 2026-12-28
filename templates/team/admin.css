@@ -496,6 +496,11 @@ aside :focus-visible { outline-color: var(--bud); }
 .depends { margin-block: 6px; font-size: 14px; color: var(--muted); gap: 4px 10px; }
 .depends button { min-height: 32px; max-width: 100%; padding: 0; text-align: left; overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 4px; }
 .task-row details p { margin-top: 8px; }
+.run-summary:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; margin-block: 6px; }
+.run-summary strong:not(.blocked) { color: var(--ink); }
+#run-monitor { margin-top: 10px; }
+#run-monitor[hidden] { display: none; }
+#run-toggle[aria-pressed=true] { text-decoration: underline; text-underline-offset: 4px; }
 .task-row details input { margin-block: 10px; }
 .delivery-head { margin-block: 22px; }
 .delivery-head p { margin-top: 5px; }
