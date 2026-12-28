@@ -3,14 +3,14 @@
 [中文](#zh) · [English](#en) · [README](../README.md) · [English README](../README.en.md)
 
 <a id="zh"></a>
-## 中文 · v3.3.0 开发中
+## 中文 · v3.3.0
 
 Alice 在自己的机器上跑测试，Bob 用自己的身份查看测试是否还在运行。**只有主动用 `twig team run` 启动的那一次命令会自动上报。** 普通的 `npm test`、其他终端和未接入的 Agent 仍按原方式工作。团队服务不会远程启动、查看输出或停止本机进程。
 
 ### 1. 核对版本和身份
 
-- 使用同一开发版本的团队服务和 CLI。稳定版 v3.2.0 的 43 个远程工具及原有档案读写方式仍可用。新增的 `team_runs`、`team_run_report` 只在开发版服务上提供，重连远程 MCP 后应看到 45 个工具。旧版请继续[显式保存进度](TEAM-RESUME.md#zh)。
-- 有开发版源码时，在 twig 根目录用 Node.js 22 或更高版本执行 `npm ci && npm run build`。下文用 `twig` 代表开发版 CLI，可替换为 `node /绝对路径/twig/dist/cli.js`。请在**要执行命令的业务项目目录**运行。试用时选择独立测试服务和空白项目 `shop`，参阅[团队接入](TEAM.md#connect)。
+- 请管理员[部署 v3.3.0 团队服务](TEAM.md#deploy)，升级已有实例前先[停服备份](TEAM.md#upgrade)。重连远程 MCP 并刷新列表，确认 45 个工具中包含 `team_runs` 和 `team_run_report`。v3.2.0 服务仍可用原有工具[显式保存进度](TEAM-RESUME.md#zh)。
+- 本文的 `twig` 指 v3.3.0 CLI。可用 [macOS 应用](../README.md#macos)内置的 `/Applications/twig.app/Contents/Resources/twig-cli`。也可[检出源码](../README.md#install)，在 twig 根目录用 Node.js 22 或更高版本执行 `npm ci && npm run build`，再用 `node ~/projects/twig/dist/cli.js` 替代 `twig`。请在**要执行命令的业务项目目录**运行。试用时选择独立测试服务和空白项目 `shop`，参阅[团队接入](TEAM.md#connect)。
 - 两人分别在可信终端设置 `export TWIG_TEAM_URL=https://twig.example.com/mcp`（也可传 `--url`），用各自的凭据管理器注入 `TWIG_TEAM_TOKEN`。关闭命令跟踪。勿把令牌、租约放进命令参数、聊天、日志或档案。
 - Alice 通过 `twig team my-permissions --project shop` 确认自己是有 `tasks` 权限的编辑者。Bob 只需项目读者权限，查询无需租约。任务键、成员和会话名对项目可见，请使用可共享的标识。
 
@@ -37,7 +37,7 @@ twig team run --project shop --key api --step test -- npm test
 twig team run --project shop --key api --step test --lease-file "$work/api" -- npm test
 ```
 
-`--` 后为本机程序和参数，CLI 不额外启动 shell。可选的 `--step` 为 `plan`、`code`、`test`、`build`、`review` 或默认的 `other`。测试太快时，可以另跑下例，观察第 30 秒左右的心跳。
+`--` 后为本机程序和参数，CLI 不额外启动 shell。可选的 `--step` 为 `plan`、`code`、`test`、`build`、`review` 或默认的 `other`。上面的示例要求业务项目已配置 `npm test`，并且本机可执行 `npm`。测试太快时，可以另用本机的 `node` 跑下例，观察第 30 秒左右的心跳。
 
 ```sh
 twig team run --project shop --key api --step test --lease-file "$work/api" -- node -e 'setTimeout(() => {}, 45000)'
@@ -92,14 +92,14 @@ twig team runs --project shop --offset 0 --limit 10
 ---
 
 <a id="en"></a>
-## English · v3.3.0 in development
+## English · v3.3.0
 
 Alice runs tests on her machine. Bob checks their status with his own credentials. **Automatic reporting applies only to the command started with `twig team run`.** A plain `npm test`, other terminals and agents that have not opted in continue to work as before. The team server cannot launch or stop local processes or inspect their output.
 
 ### 1. Check versions and identities
 
-- Use matching development builds of the server and CLI. Stable v3.2.0 has 43 remote tools and supports the existing archive workflow. The development server adds `team_runs` and `team_run_report` for a total of 45. Reconnect to remote MCP and refresh the tool list. On earlier builds, [save progress explicitly](TEAM-RESUME.md#en).
-- From a development checkout of twig, use Node.js 22 or later and run `npm ci && npm run build`. Below, `twig` stands for the development CLI. Substitute `node /absolute/path/to/twig/dist/cli.js` as needed. Run commands **in the application working directory**. Try this with a separate test server and an empty project named `shop`. See [team setup](TEAM.en.md#connect).
+- Ask an administrator to [deploy the v3.3.0 team server](TEAM.en.md#deploy). [Stop and back up](TEAM.en.md#upgrade) before upgrading an existing instance. Reconnect to remote MCP and refresh the tool list. Look for `team_runs` and `team_run_report` among the 45 tools. On v3.2.0 servers, use the existing tools to [save progress explicitly](TEAM-RESUME.md#en).
+- Below, `twig` stands for the v3.3.0 CLI. Use `/Applications/twig.app/Contents/Resources/twig-cli` from the [macOS app](../README.en.md#macos). Alternatively, [check out the source](../README.en.md#install), run `npm ci && npm run build` from the twig root with Node.js 22 or later and substitute `node ~/projects/twig/dist/cli.js` for `twig`. Run commands **in the application working directory**. Try this with a separate test server and an empty project named `shop`. See [team setup](TEAM.en.md#connect).
 - Each member sets `export TWIG_TEAM_URL=https://twig.example.com/mcp` or passes `--url` in a trusted terminal. Inject each member’s own `TWIG_TEAM_TOKEN` through a credential manager. Disable shell tracing. Keep tokens and leases out of arguments, chat, logs and documents.
 - Alice checks `twig team my-permissions --project shop` for an editor role with `tasks` permission. Bob needs only reader access to the project. Queries require no lease. Use shareable task keys, member IDs and session names.
 
@@ -126,7 +126,7 @@ twig team run --project shop --key api --step test -- npm test
 twig team run --project shop --key api --step test --lease-file "$work/api" -- npm test
 ```
 
-The executable and its arguments go after `--`. The CLI starts it directly without an implicit shell. Optional `--step` accepts `plan`, `code`, `test`, `build`, `review` or the default `other`. If tests finish too quickly, use this separate example to observe a heartbeat at around 30 seconds.
+The executable and its arguments go after `--`. The CLI starts it directly without an implicit shell. Optional `--step` accepts `plan`, `code`, `test`, `build`, `review` or the default `other`. The test commands above require local `npm` and a project with an `npm test` script. If tests finish too quickly, use the following example with a local `node` executable to observe a heartbeat at around 30 seconds.
 
 ```sh
 twig team run --project shop --key api --step test --lease-file "$work/api" -- node -e 'setTimeout(() => {}, 45000)'

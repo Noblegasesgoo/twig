@@ -3,21 +3,21 @@
 [中文](#zh) · [English](#en) · [Linux](#linux) · [Docker](#docker) · [四机试点 / Pilot](#pilot) · [异机恢复 / Recovery](#recovery)
 
 <a id="zh"></a>
-## v3.2.0 稳定版
+## v3.3.0 稳定版
 
-请先[检出 v3.2.0](TEAM.md#deploy)，在含 `compose.yaml` 的根目录操作。v2.9.0 不支持新版诊断。先在隔离副本试点，服务与主机工具使用同一构建，**每套数据只允许一个正在服务的实例**。下面的新建示例使用默认 SQLite。已有部署须先核实实际后端、数据目录或卷、配置、凭据和恢复点，停写并[备份](TEAM-BACKUP.md#zh)。不要把运行服务或签发令牌当成探测手段，这些命令可能创建或升级团队库。
+请先[检出 v3.3.0](TEAM.md#deploy)，在含 `compose.yaml` 的根目录操作。v2.9.0 不支持新版诊断。先在隔离副本试点，服务与主机工具使用同一构建，**每套数据只允许一个正在服务的实例**。下面的新建示例使用默认 SQLite。已有部署须先核实实际后端、数据目录或卷、配置、凭据和恢复点，停写并[备份](TEAM-BACKUP.md#zh)。不要把运行服务或签发令牌当成探测手段，这些命令可能创建或升级团队库。
 
-- 从 v2.9.0、v3.0.0、v3.0.1 或 v3.1.0 升级到 v3.2.0 时沿用 SQLite 团队库 7、外部库 2。更早的库参照[升级说明](TEAM.md#upgrade)。MySQL、PostgreSQL 与密钥库按[专用连接和密钥文件](DATA-SOURCES.md)配置。部署、管理和恢复命令须沿用相同环境及叠加文件。不得通过移除连接配置来排障，这会切换到 SQLite。
+- 从 v2.9.0、v3.0.0、v3.0.1、v3.1.0 或 v3.2.0 升级到 v3.3.0 时沿用 SQLite 团队库 7、外部库 2。更早的库参照[升级说明](TEAM.md#upgrade)。MySQL、PostgreSQL 与密钥库按[专用连接和密钥文件](DATA-SOURCES.md)配置。部署、管理和恢复命令须沿用相同环境及叠加文件。不得通过移除连接配置来排障，这会切换到 SQLite。
 - `GET /healthz` 检查 HTTP 存活。`GET /readyz` 实际读取团队表，核对库版本、数据目录访问权限、卷可用空间和已有追加目录。匿名响应仅有 200 `{"ok":true}` 或 503 `{"ok":false}`，沿用 Host 和 Origin 校验。运行中若数据目录或 SQLite 文件被同名替换，就绪检查会失败。探针以进程启动时的设备和文件编号为准，不会试写、全量核验档案或验证解密。若启动前就挂错卷，新库也可能就绪。切换前必须核对已知项目和审计。
 - `team doctor` 并行匿名 GET 这两个路径，各限 5 秒。地址优先级为 `--url`、`TWIG_TEAM_URL`、本机 `127.0.0.1` 的 `TWIG_TEAM_PORT`（默认 8578）。接受 HTTPS 源或末尾带 `/mcp` 的地址，明文仅限回环。拒绝用户信息、查询参数、片段和跳转。无需令牌，不读取本地团队目录或打开库。`ok`、`live`、`ready` 全真时退出 0，否则退出非零。地址无效时在请求前拒绝。
 - 存活失败先核对服务、端口、证书、代理和响应时间。仅就绪失败时先在主机直连，排除旧版本或代理缺路由。用专用管理员令牌进入「部署健康」查看脱敏分项和建议。若数据库故障阻断鉴权，从主机检查挂载、空间、权限、数据库连接与证书。隔离写入后恢复原卷或同批次备份，再复查。切勿反复初始化或删除日志。
 
 <a id="en"></a>
-## v3.2.0 stable release
+## v3.3.0 stable release
 
-[Check out v3.2.0](TEAM.en.md#deploy) and run commands beside `compose.yaml`. The v2.9.0 release predates these diagnostics. Test an isolated copy first. Use matching host tools and **one active server per dataset**. Fresh examples below use SQLite. For existing deployments, confirm the actual database, directory or volume, configuration, credentials and recovery point. Stop writes and [back up](TEAM-BACKUP.md#en) first. Starting a server or issuing credentials may create or upgrade a database.
+[Check out v3.3.0](TEAM.en.md#deploy) and run commands beside `compose.yaml`. The v2.9.0 release predates these diagnostics. Test an isolated copy first. Use matching host tools and **one active server per dataset**. Fresh examples below use SQLite. For existing deployments, confirm the actual database, directory or volume, configuration, credentials and recovery point. Stop writes and [back up](TEAM-BACKUP.md#en) first. Starting a server or issuing credentials may create or upgrade a database.
 
-- Team SQLite schema 7 and external schema 2 are unchanged from v2.9.0, v3.0.0, v3.0.1 and v3.1.0. See [earlier upgrades](TEAM.en.md#upgrade). For MySQL, PostgreSQL or a vault, follow the [connection and key file guide](DATA-SOURCES.en.md). Keep the same environment and overlays for service and host commands. Removing the external database configuration would select SQLite.
+- Team SQLite schema 7 and external schema 2 are unchanged from v2.9.0, v3.0.0, v3.0.1, v3.1.0 and v3.2.0. See [earlier upgrades](TEAM.en.md#upgrade). For MySQL, PostgreSQL or a vault, follow the [connection and key file guide](DATA-SOURCES.en.md). Keep the same environment and overlays for service and host commands. Removing the external database configuration would select SQLite.
 - `GET /healthz` checks HTTP liveness. `GET /readyz` reads the team tables and checks the schema version, data directory access, free space and existing archive directories. It returns only 200 `{"ok":true}` or 503 `{"ok":false}` to valid anonymous requests. Host and Origin checks still apply. Replacing the data directory or SQLite file while the server is running fails readiness. The check compares device and inode numbers with those seen at startup. It does not test writes, verify all archives or decrypt credentials. An empty database on the wrong volume can still pass if mounted before startup. Verify known projects and audit records before cutover.
 - `team doctor` sends both anonymous GETs in parallel with a five-second timeout each. Precedence is `--url`, then `TWIG_TEAM_URL`, then `127.0.0.1` on `TWIG_TEAM_PORT` (default 8578). Supply an HTTPS origin or an address ending in `/mcp`. HTTP is restricted to loopback. User information, query strings, fragments and redirects are rejected. No token, team files or local database are needed. Exit 0 requires `ok`, `live` and `ready` all true. Invalid addresses fail before any request.
 - If liveness fails, check the process, port, certificate, proxy and latency. If only readiness fails, probe directly on the host to rule out an older server or missing proxy route. Use the admin-only deployment health view for redacted checks and remediation. If authentication also fails, check mounts, space, permissions, database connectivity and certificates from the host. Stop writes, recover the original volume or a matched snapshot, then retest. Avoid reinitializing storage or removing journals.
