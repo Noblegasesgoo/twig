@@ -171,6 +171,12 @@ try {
     documents: { checklist: "- [ ] 退款已验证" },
   });
   assert.equal(Object.keys(archive.documents).length, 6);
+  const startRun = { ...task, action: "start", step: "test", expectedRevision: 0 };
+  const running = await invoke(writer, "team_run_report", { ...startRun, lease: first.lease });
+  const finished = await invoke(writer, "team_run_report", { ...task, action: "succeed", exitCode: 0,
+    lease: first.lease, runId: running.runId });
+  assert.equal(finished.state, "succeeded");
+  assert.equal(finished.revision, 2);
   await writer.close();
 
   await start(true);
@@ -181,6 +187,8 @@ try {
   assert.deepEqual(await invoke(reader, "team_archive_read", task), archive);
   const context = await invoke(reader, "team_feature_context", task);
   assert.deepEqual(context.archive, archive);
+  assert.deepEqual(context.run, finished);
+  assert.deepEqual((await invoke(reader, "team_runs", task)).items, [finished]);
   assert.deepEqual(context.write, { mode: "read_only", expectedRevision: 1 });
   assert.equal(context.featureMemories.items[0].content, "七个工作日");
   assert.equal(context.handoff.content, "已联调，下一步补退款用例");
@@ -213,6 +221,11 @@ try {
   const second = await invoke(reader, "team_task_write", { ...claim, session: "second", expectedRevision: transfer.revision });
   const { write } = await invoke(reader, "team_feature_context", task);
   assert.equal(write.mode, "lease_required");
+  const oldReport = await reader.callTool({ name: "team_run_report", arguments: {
+    ...task, action: "heartbeat", lease: second.lease, runId: running.runId,
+  } });
+  assert.equal(oldReport.isError, true);
+  assert.equal(JSON.parse(oldReport.content[0].text).code, "conflict");
   const next = await invoke(reader, "team_archive_patch", { ...task, lease: second.lease,
     expectedRevision: write.expectedRevision, operations: [
       { op: "check", label: "退款已验证", checked: true },
@@ -312,6 +325,7 @@ try {
   assert.equal((await search()).isError, true);
   assert.equal((await reader.callTool({ name: "team_archive_read", arguments: task })).isError, true);
   assert.equal((await reader.callTool({ name: "team_feature_context", arguments: task })).isError, true);
+  assert.equal((await reader.callTool({ name: "team_runs", arguments: task })).isError, true);
   const denied = await reader.callTool({ name: "team_changes", arguments: { project: "atlas", after: before.changeCursor } });
   assert.equal(denied.isError, true);
   assert.equal(JSON.parse(denied.content[0].text).code, "forbidden");
@@ -319,7 +333,7 @@ try {
   await assert.rejects(reader.listTools(), /401|unauthorized/i);
   await reader.close();
   assert.ok(!existsSync(env.TWIG_HOME));
-  console.log("Team records, memory, tasks, changes, onboarding, console, audit and live revocation passed:", container ? "Compose" : backend ?? "CLI");
+  console.log("Team records, memory, tasks, runs, changes, onboarding, console, audit and live revocation passed:", container ? "Compose" : backend ?? "CLI");
 } finally {
   try { await stop(); }
   finally { rmSync(dir, { recursive: true, force: true }); }

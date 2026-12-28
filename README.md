@@ -20,9 +20,11 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 
 **团队统一托管 · [v3.2.0 接入指南](docs/TEAM-ARCHIVES.md#zh)**　公司只部署 twig，无需在服务器克隆业务仓库。成员的 Agent 通过远程 MCP 读取项目规范和开发索引，直接更新功能的六份 Markdown。这个流程无需在本机运行 `twig init`，也无需提交档案到 Git。已有本机档案不会自动迁移。
 
-**[v3.2.0 · 换人接手一个功能](docs/TEAM-RESUME.md#zh)**　用项目 ID 和功能键一次读出规范、档案、任务和交接，再查谁改过哪份文档，按原文局部更新。Agent 需要显式调用工具保存进度，twig 不会自动上报本机工作。这三个工具需要 v3.2.0 服务。v3.1.0 可继续使用[原有档案工具](docs/TEAM-ARCHIVES.md#zh)。
+**[v3.2.0 · 换人接手一个功能](docs/TEAM-RESUME.md#zh)**　用项目 ID 和功能键一次读出规范、档案、任务和交接，再查谁改过哪份文档，按原文局部更新。Agent 需要显式调用工具保存进度，v3.2.0 不会自动上报本机工作。这三个工具需要 v3.2.0 服务。v3.1.0 可继续使用[原有档案工具](docs/TEAM-ARCHIVES.md#zh)。
 
 **提交权归开发者。** twig 可按约定创建分支，Agent 可暂存修改。提交说明由开发者编写，提交、推送与合并均由开发者执行。
+
+**[开发中 · v3.3.0 运行状态](docs/TEAM-RUNS.md#zh)**　成员可用 `twig team run --project shop --key api --step test -- npm test` 在本机执行测试并自动上报状态。同项目成员用 `twig team runs --project shop` 查看各任务最近一次运行。下方 v3.2.0 下载不含这两个命令。
 
 **[四人协作](#team-v2) · [团队接入](#team) · [安装](#install) · [Linux 服务](#linux)** · **[快速上手](#quick-start)** · **[架构](#how-it-works)** · **[安全](#security)** · **[文档](#documentation)** · **[开发](#development)** · **[路线图](#roadmap)**
 
@@ -285,6 +287,7 @@ S1 跑通 5 个测试，交接时请 S2 补测午夜时段。S2 新增用例后�
 
 | 目标 | 入口 |
 | --- | --- |
+| 运行状态（v3.3.0 开发中） | [执行本机命令、查看心跳和排查失联](docs/TEAM-RUNS.md#zh) |
 | 远程接续（v3.2.0） | [一句话提示、双人编辑与冲突恢复](docs/TEAM-RESUME.md#zh) |
 | 团队档案 | [服务器托管、换机接手与冲突处理](docs/TEAM-ARCHIVES.md#zh) |
 | 团队平台 | [工作台与交付](docs/DELIVERY.md#zh) · [部署、诊断与异机恢复](docs/DEPLOYMENT.md#zh) |
@@ -452,10 +455,17 @@ npm run dev -- status   # tsx 直跑 CLI
 
 | 版本 | 状态 | 方向 |
 | --- | --- | --- |
+| v3.3.0 | 开发中 | [自动上报与进度监控](docs/TEAM-RUNS.md#zh) · 自愿上报单次命令状态，按任务查看最近运行 |
 | v3.2.0 | 已发布 | [远程 MCP 接续](docs/TEAM-RESUME.md#zh) · 按功能读取上下文、查看修订摘要、局部更新档案 |
 | v3.1.0 | 已发布 | [团队档案托管](docs/TEAM-ARCHIVES.md#zh) · 远程查询索引、读取历史版本、按版本更新六份档案 |
 | v3.0.1 | 已发布 | [Git 交接](#git-handoff) · 同步功能状态，提示旧库与档案的差异 |
 | v3.0.0 | 已发布 | 团队 AI 研发平台 · 项目工作台、验收与交付追溯、部署健康检查 |
+
+### 开发中 · v3.3.0 自动上报与进度监控
+
+开发版团队 MCP 从 43 个工具增至 45 个。持有本人有效任务租约和 `tasks` 权限的编辑者可用 `team_run_report` 上报状态。成员用 `team_runs` 查询，也可在 `team_feature_context.run` 查看最近运行。管理员可在工作台开启「自动刷新执行状态」。CLI 每 30 秒上报心跳，连续 90 秒无心跳或租约失效时，运行中的命令显示 `stale`，本机进程可能仍在执行。
+
+只共享结构化运行状态，命令、代码和输出留在本机。运行成功不会自动保存档案、更新任务或通过验收。[试跑双人示例](docs/TEAM-RUNS.md#zh)。
 
 ### 已发布 · v3.2.0 远程 MCP 接续
 

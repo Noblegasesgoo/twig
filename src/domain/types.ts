@@ -382,8 +382,29 @@ export interface TeamRecord extends Omit<TeamPublishInput, "expectedRevision"> {
 /** Reserved record types. Only reviewed knowledge and effective policy reach readers. */
 export type TeamLibraryKind = "knowledge" | "policy" | "proposal" | "gate" | "experience" | "governance" | "capture"
   | "message" | "receipt" | "unread" | "subscription" | "handoff_request" | "plan" | "permissions" | "delivery"
-  | "archive";
+  | "archive" | "run";
 export type TeamStoredRecord = Omit<TeamRecord, "kind"> & { kind: TeamKind | TeamLibraryKind };
+
+export interface TeamRun {
+  project: string;
+  key: string;
+  revision: number;
+  runId: string;
+  member: string;
+  session: string;
+  step: "plan" | "code" | "test" | "build" | "review" | "other";
+  state: "running" | "succeeded" | "failed" | "cancelled" | "stale";
+  startedAt: string;
+  updatedAt: string;
+  exitCode?: number;
+}
+
+export interface TeamRunPage {
+  project: string;
+  asOf: string;
+  items: TeamRun[];
+  nextOffset: number | null;
+}
 
 export interface TeamArchiveEntry {
   key: string;
@@ -420,6 +441,7 @@ export interface TeamFeatureContext extends Pick<TeamStart, "project" | "role" |
   policy: TeamPolicy;
   spec: TeamRecord | null;
   archive: TeamArchive | null;
+  run: TeamRun | null;
   task: TeamTask | null;
   progress: TeamRecord | null;
   handoff: TeamRecord | null;
@@ -782,6 +804,7 @@ export interface TeamStart extends TeamProject {
 }
 
 export type TeamAuditAction = "delivery.confirm" | "delivery.revoke"
+  | "run.start" | "run.succeed" | "run.fail" | "run.cancel"
   | "permissions.update" | "permissions.reset" | "permissions.tasks_revoked"
   | "admin.rotate" | "admin.revoke" | "project.add" | "member.add" | "member.rotate"
   | "member.revoke" | "grant" | "ungrant" | "invite.create" | "invite.revoke" | "invite.redeem"
@@ -912,6 +935,7 @@ export interface TeamWorkbenchPage {
   counts: Record<TeamWorkbenchStage, number>;
   pending: { proposals: number; experiences: number };
   items: (TeamAdminTask & {
+    run: Omit<TeamRun, "session" | "runId"> | null;
     stage: TeamWorkbenchStage;
     kind: "plan" | "task";
     scopeAllowed: boolean;

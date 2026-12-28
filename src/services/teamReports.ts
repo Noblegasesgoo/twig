@@ -7,6 +7,7 @@ import { id, parse, TeamError } from "./teamAdmin.js";
 const actions = [
   "project.add", "grant", "ungrant", "invite.create", "invite.revoke", "invite.redeem",
   "delivery.confirm", "delivery.revoke",
+  "run.start", "run.succeed", "run.fail", "run.cancel",
   "permissions.update", "permissions.reset", "permissions.tasks_revoked",
   "knowledge.import", "knowledge.retire", "policy.update", "spec.propose", "spec.approve", "spec.reject", "gate.review",
   "record.publish", "memory.write", "memory.invalidate",

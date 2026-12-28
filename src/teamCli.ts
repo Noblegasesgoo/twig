@@ -3,6 +3,7 @@ import { registerTeamBackup } from "./teamBackupCli.js";
 import { registerTeamReports } from "./teamReportsCli.js";
 import { integer, project as remoteProject, remote } from "./teamRemoteCli.js";
 import { registerTeamMessages } from "./teamMessagesCli.js";
+import { registerTeamRun } from "./teamRunCli.js";
 import { registerTeamWork } from "./teamWorkCli.js";
 import { registerBrief } from "./briefCli.js";
 import { registerTeamScan } from "./teamScanCli.js";
@@ -26,6 +27,7 @@ export function registerTeamCommands(program: Command): void {
   registerTeamWatch(team);
   registerTeamMessages(team);
   registerTeamWork(team);
+  registerTeamRun(team);
   registerTeamReports(team);
   registerTeamDoctor(team);
 

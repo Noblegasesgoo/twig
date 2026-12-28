@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { archiveInputs } from "../services/teamArchive.js";
+import { runInputs } from "../services/teamRuns.js";
 import { TeamError, teamInputs, type TeamService } from "../services/teamService.js";
 import { libraryInputs } from "../services/teamLibrary.js";
 import { experienceInputs } from "../services/teamGovernance.js";
@@ -52,6 +53,12 @@ function tool<T extends z.ZodObject>(
 
 // 团队接口独立于本地 MCP。项目是授权范围内的标识符，不接受仓库路径或身份参数。
 const tools = [
+  tool("team_runs", "只读查询项目各任务最近一次执行，可按 key 精确查询。用 nextOffset 续页。stale 仅表示 90 秒无上报或租约已失效，不证明进程已结束。执行结果不等同于验收。",
+    runInputs.list, (service, token, input) => service.runs(token, input)),
+  tool("team_run_report", "仅当前任务持有人用有效 lease 上报已获授权的本机执行。start 传 step 及 team_runs 的 revision 作为 expectedRevision（首次 0）。"
+    + "之后仅传 project、key、lease、runId 和 action，每 30 秒 heartbeat，结束 succeed 加 exitCode 0，fail 可加 1–255，cancel 不传退出码。"
+    + "不提交命令、输出、路径或环境，不会执行命令、续租、更新档案或完成任务。",
+    runInputs.report, (service, token, input) => service.runReport(token, input), false),
   tool("team_inbox_status",
     "只读查询本人在该项目的成员标识、角色、未读数和计数版本。轮询比较 revision，变动时用 team_messages 查询。不会确认已读。",
     messageInputs.status, (service, token, input) => service.inboxStatus(token, input)),

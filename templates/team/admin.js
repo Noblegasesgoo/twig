@@ -19,6 +19,7 @@
     "permissions.update": "调整操作权限", "permissions.reset": "恢复角色默认权限",
     "permissions.tasks_revoked": "收回任务权限",
     "delivery.confirm": "确认交付", "delivery.revoke": "撤销交付",
+    "run.start": "开始执行", "run.succeed": "执行成功", "run.fail": "执行失败", "run.cancel": "执行取消",
     permissions: "操作权限",
     "member.add": "创建成员", "member.rotate": "换发成员令牌", "member.revoke": "吊销成员令牌",
     grant: "设置权限", ungrant: "移除权限", "invite.create": "邀请成员", "invite.revoke": "撤销邀请",
@@ -46,6 +47,7 @@
   let request;
   let pending;
   let revealTimer;
+  let stopMonitor;
 
   function node(tag, text, className) {
     const item = document.createElement(tag);
@@ -67,6 +69,8 @@
   }
 
   function signOut(message = "") {
+    stopMonitor?.();
+    stopMonitor = undefined;
     request?.abort();
     request = data = library = governance = integrations = report = pending = undefined;
     workbench = delivery = health = undefined;
@@ -244,6 +248,8 @@
   }
 
   function render() {
+    stopMonitor?.();
+    stopMonitor = undefined;
     const current = data.projects.find(p => p.project === page.project);
     for (const tab of $("settings").children) {
       if (page.tab === tab.id) tab.setAttribute("aria-current", "page");
@@ -434,9 +440,84 @@
     reset.onclick = () => pick();
     if (!items.length) empty(!total(counts) ? "成员可通过 team_task_write 创建任务。"
       : workOffset ? "当前页已无任务，请返回上一页。" : "没有匹配的任务，请切换阶段或重置筛选。");
-    for (const task of items) renderWorkTask(task);
+    const rows = new Map(items.map(task => [task.key, renderWorkTask(task)]));
+    monitorRuns(project, rows);
     pager("tasks", workOffset / 20, nextOffset, forward =>
       load({ ...page, workOffset: forward ? nextOffset : workOffset - 20 }));
+  }
+
+  function paintRun(line, run) {
+    line.hidden = !run;
+    if (!run) return line.replaceChildren();
+    const steps = { plan: "规划", code: "编码", test: "测试", build: "构建", review: "审查", other: "其他" };
+    const states = { running: "执行中", succeeded: "成功", failed: "失败", cancelled: "已取消", stale: "已失联" };
+    const problem = run.state === "failed" || run.state === "stale";
+    const code = run.exitCode === undefined ? "" : " · 退出码 " + run.exitCode;
+    line.replaceChildren(node("strong", steps[run.step] + " · " + states[run.state], problem ? "blocked" : ""),
+      node("span", run.member + code + " · 最后上报 " + new Date(run.updatedAt).toLocaleString("zh-CN", { hour12: false })));
+    if (run.state === "stale") line.append(node("span", "租约失效或心跳超时，请向执行人确认"));
+  }
+
+  // Poll only the visible task keys. Keep the task snapshot, focus, filters and open reviews intact.
+  function monitorRuns(project, rows) {
+    $("run-monitor").hidden = !rows.size;
+    const toggle = $("run-toggle"), label = $("run-time");
+    let timer, active;
+    function pause() {
+      clearInterval(timer);
+      active?.abort();
+      active = timer = undefined;
+    }
+    function stop() {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      pause();
+      toggle.setAttribute("aria-pressed", "false");
+      toggle.textContent = "自动刷新执行状态";
+      label.textContent = "仅更新本页执行状态，每 30 秒一次";
+    }
+    function syncVisibility() {
+      // Invalidate any response captured before hiding, even when fetch has resolved.
+      pause();
+      if (document.hidden) return;
+      label.textContent = "正在核对执行状态…";
+      timer = setInterval(refresh, 30000);
+      refresh();
+    }
+    async function refresh() {
+      if (document.hidden || active || request || !token) return;
+      const controller = active = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      try {
+        const response = await fetch("/admin/runs", {
+          method: "POST", credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal,
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+          body: JSON.stringify({ project, keys: [...rows.keys()] }),
+        });
+        if (controller !== active) return;
+        if (response.status === 401) return signOut("管理员令牌已失效，请重新登录。");
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (controller !== active) return;
+        if (result.project !== project) throw new Error();
+        const latest = new Map(result.items.map(run => [run.key, run]));
+        for (const [key, line] of rows) paintRun(line, latest.get(key));
+        label.textContent = "执行状态更新于 " + new Date(result.asOf).toLocaleTimeString("zh-CN", { hour12: false })
+          + " · 任务和租约请点右上角刷新";
+      } catch {
+        if (controller === active) label.textContent = "更新失败，保留上次状态，30 秒后重试";
+      } finally {
+        clearTimeout(timeout);
+        if (controller === active) active = undefined;
+      }
+    }
+    stopMonitor = stop;
+    toggle.onclick = () => {
+      if (toggle.getAttribute("aria-pressed") === "true") return stop();
+      toggle.setAttribute("aria-pressed", "true");
+      toggle.textContent = "停止自动刷新";
+      document.addEventListener("visibilitychange", syncVisibility);
+      syncVisibility();
+    };
   }
 
   function renderWorkTask(task) {
@@ -451,6 +532,9 @@
       info.append(waiting);
     }
     if (task.scope) info.append(node("p", task.scope.join("、"), "muted"));
+    const run = node("div", undefined, "run-summary muted");
+    paintRun(run, task.run);
+    info.append(run);
     if (task.expiresAt) {
       const soon = Date.parse(task.expiresAt) - Date.parse(workbench.asOf) <= 300000;
       info.append(node("p", (soon ? "即将到期 " : "租约到期 ") + date(task.expiresAt), soon ? "blocked" : "muted"));
@@ -467,6 +551,7 @@
     inspect.setAttribute("aria-label", inspect.textContent + " " + task.title);
     row.append(node("span", stages[task.stage], "state " + task.stage), info, inspect);
     $("content").append(row);
+    return run;
   }
 
   function renderDelivery() {
