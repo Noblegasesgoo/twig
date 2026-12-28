@@ -3,14 +3,14 @@
 [中文](#zh) · [English](#en) · [README](../README.md) · [English README](../README.en.md)
 
 <a id="zh"></a>
-## 中文 · v3.3.0
+## 中文 · v3.4.0
 
 Alice 在自己的机器上跑测试，Bob 用自己的身份查看测试是否还在运行。**只有主动用 `twig team run` 启动的那一次命令会自动上报。** 普通的 `npm test`、其他终端和未接入的 Agent 仍按原方式工作。团队服务不会远程启动、查看输出或停止本机进程。
 
 ### 1. 核对版本和身份
 
-- 请管理员[部署 v3.3.0 团队服务](TEAM.md#deploy)，升级已有实例前先[停服备份](TEAM.md#upgrade)。重连远程 MCP 并刷新列表，确认 45 个工具中包含 `team_runs` 和 `team_run_report`。v3.2.0 服务仍可用原有工具[显式保存进度](TEAM-RESUME.md#zh)。
-- 本文的 `twig` 指 v3.3.0 CLI。可用 [macOS 应用](../README.md#macos)内置的 `/Applications/twig.app/Contents/Resources/twig-cli`。也可[检出源码](../README.md#install)，在 twig 根目录用 Node.js 22 或更高版本执行 `npm ci && npm run build`，再用 `node ~/projects/twig/dist/cli.js` 替代 `twig`。请在**要执行命令的业务项目目录**运行。试用时选择独立测试服务和空白项目 `shop`，参阅[团队接入](TEAM.md#connect)。
+- 请管理员[部署 v3.4.0 团队服务](TEAM.md#deploy)，升级已有实例前先[停服备份](TEAM.md#upgrade)。重连远程 MCP 并刷新列表，确认 45 个工具中包含 `team_runs` 和 `team_run_report`。v3.2.0 服务仍可用原有工具[显式保存进度](TEAM-RESUME.md#zh)。
+- 本文的 `twig` 指 v3.4.0 CLI。可用 [macOS 应用](../README.md#macos)内置的 `/Applications/twig.app/Contents/Resources/twig-cli`。也可[检出源码](../README.md#install)，在 twig 根目录用 Node.js 22 或更高版本执行 `npm ci && npm run build`，再用 `node ~/projects/twig/dist/cli.js` 替代 `twig`。请在**要执行命令的业务项目目录**运行。试用时选择独立测试服务和空白项目 `shop`，参阅[团队接入](TEAM.md#connect)。
 - 两人分别在可信终端设置 `export TWIG_TEAM_URL=https://twig.example.com/mcp`（也可传 `--url`），用各自的凭据管理器注入 `TWIG_TEAM_TOKEN`。关闭命令跟踪。勿把令牌、租约放进命令参数、聊天、日志或档案。
 - Alice 通过 `twig team my-permissions --project shop` 确认自己是有 `tasks` 权限的编辑者。Bob 只需项目读者权限，查询无需租约。任务键、成员和会话名对项目可见，请使用可共享的标识。
 
@@ -92,14 +92,14 @@ twig team runs --project shop --offset 0 --limit 10
 ---
 
 <a id="en"></a>
-## English · v3.3.0
+## English · v3.4.0
 
 Alice runs tests on her machine. Bob checks their status with his own credentials. **Automatic reporting applies only to the command started with `twig team run`.** A plain `npm test`, other terminals and agents that have not opted in continue to work as before. The team server cannot launch or stop local processes or inspect their output.
 
 ### 1. Check versions and identities
 
-- Ask an administrator to [deploy the v3.3.0 team server](TEAM.en.md#deploy). [Stop and back up](TEAM.en.md#upgrade) before upgrading an existing instance. Reconnect to remote MCP and refresh the tool list. Look for `team_runs` and `team_run_report` among the 45 tools. On v3.2.0 servers, use the existing tools to [save progress explicitly](TEAM-RESUME.md#en).
-- Below, `twig` stands for the v3.3.0 CLI. Use `/Applications/twig.app/Contents/Resources/twig-cli` from the [macOS app](../README.en.md#macos). Alternatively, [check out the source](../README.en.md#install), run `npm ci && npm run build` from the twig root with Node.js 22 or later and substitute `node ~/projects/twig/dist/cli.js` for `twig`. Run commands **in the application working directory**. Try this with a separate test server and an empty project named `shop`. See [team setup](TEAM.en.md#connect).
+- Ask an administrator to [deploy the v3.4.0 team server](TEAM.en.md#deploy). [Stop and back up](TEAM.en.md#upgrade) before upgrading an existing instance. Reconnect to remote MCP and refresh the tool list. Look for `team_runs` and `team_run_report` among the 45 tools. On v3.2.0 servers, use the existing tools to [save progress explicitly](TEAM-RESUME.md#en).
+- Below, `twig` stands for the v3.4.0 CLI. Use `/Applications/twig.app/Contents/Resources/twig-cli` from the [macOS app](../README.en.md#macos). Alternatively, [check out the source](../README.en.md#install), run `npm ci && npm run build` from the twig root with Node.js 22 or later and substitute `node ~/projects/twig/dist/cli.js` for `twig`. Run commands **in the application working directory**. Try this with a separate test server and an empty project named `shop`. See [team setup](TEAM.en.md#connect).
 - Each member sets `export TWIG_TEAM_URL=https://twig.example.com/mcp` or passes `--url` in a trusted terminal. Inject each member’s own `TWIG_TEAM_TOKEN` through a credential manager. Disable shell tracing. Keep tokens and leases out of arguments, chat, logs and documents.
 - Alice checks `twig team my-permissions --project shop` for an editor role with `tasks` permission. Bob needs only reader access to the project. Queries require no lease. Use shareable task keys, member IDs and session names.
 

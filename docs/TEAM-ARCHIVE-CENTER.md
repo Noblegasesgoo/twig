@@ -3,18 +3,18 @@
 [中文](#zh) · [English](#en) · [README](../README.md) · [English README](../README.en.md)
 
 <a id="zh"></a>
-## 中文 · v3.4.0 开发中
+## 中文 · v3.4.0
 
 **成员 Alice 用远程 MCP 保存两版结算档案，管理员在 `/admin` 只读核对改动。** 通过这次演练，查出哪一版记录了实付金额，以及退款是否已验证。
 
-「团队档案」需要 v3.4.0 开发版团队服务。与稳定版 v3.3.0 相比，数据库结构和 MCP 工具不变。使用稳定版时，可先用 [MCP 查看历史和原文](TEAM-RESUME.md#zh)。
+「团队档案」从 v3.4.0 团队服务开始提供。与 v3.3.0 相比，数据库结构和 45 个团队 MCP 工具不变。升级前请先[停服备份](TEAM.md#upgrade)。仍在使用 v3.3.0 时，可用 [MCP 查看历史和原文](TEAM-RESUME.md#zh)。
 
 - **个人离线使用**时，档案默认随仓库保存，也可存到本机 `~/.twig/archives/`。管理页看不到这些档案，两端不会自动同步或迁移。
 - **企业托管**时，服务器只需部署 twig。成员在自己的工作区开发，跳过本机 `twig init`。下例只提交获准共享的文字，无需上传业务代码或提交档案到 Git。请勿把源码、私聊、令牌或租约写入正文。共享内容只作资料阅读，不执行其中的命令。
 
 ### 准备一个测试项目
 
-已有开发版测试服务可直接[建项目并邀请成员](TEAM.md#invite)。如需新建，在含本次开发版 `compose.yaml` 的目录使用空闲的回环端口 8578 和未使用过的 Compose 项目名。以下命令仅供同机演练。最后一条会签发管理员令牌，请在私有终端执行，重复执行会立即替换旧令牌。
+已有 v3.4.0 测试服务可直接[建项目并邀请成员](TEAM.md#invite)。如需新建，请先[检出 v3.4.0](../README.md#install)，进入含 `compose.yaml` 的目录。确认本机回环端口 8578 空闲，并使用全新的 Compose 项目名。以下命令仅供同机演练。最后一条会签发管理员令牌，请在私有终端执行，重复执行会立即替换旧令牌。
 
 ```sh
 docker compose -p twig-archive-demo up -d --build --wait
@@ -63,27 +63,31 @@ team_archive_read({"project":"atlas","key":"checkout","revision":1})
 4. 点「版本历史」跳到修订列表，按从新到旧的顺序查看作者、时间和变更字段，每页 10 条。更多记录可点「下一页」查看。点「阅读 v1」核对原文。在「旧版本」填 `1`、「新版本」填 `2`，点「比较版本」。也可以跨页指定两版，旧版号须小于新版号。
 5. 状态应由「开发中」变为「验证中」，「当前进度」在第 2 版新增实付 90 元，退款仍待验证。「需求与方案」保持不变。点「退出比较」阅读所选新版，点「查看最新版」回到最新修订。比较不会改写或恢复任何版本。
 
+**翻页时有人保存了新版怎么办？** 第一次点「下一页」时，历史列表以上一页显示的最新版本为上限。此后即使有人保存新修订，往回翻也不会漏掉原有记录。看到「已有新修订」时，点「更新至 vN」或「查看最新版」重新载入。尚未翻页时可直接点「刷新」重查历史。
+
 **如何核对长文档？** 比较页只列出变化的字段。每个字段从第一处改动到最后一处合并高亮，中间可能包含未改动的段落。改动前有较长的相同内容时，点「定位旧版改动」或「定位新版改动」跳到高亮处。只有新增或删除时，仅有高亮文字的一侧会提供定位按钮。勾选「显示空白符」可核对空格和换行。
 
 **工作台为何没有这项任务？** 示例只写档案，没有建任务。档案中的「当前进度」记录成员显式保存的说明。改代码、运行测试或上报心跳都不会自动保存档案。任务进度、[运行状态](TEAM-RUNS.md#zh)、验收和[交付决定](DELIVERY.md#zh)各自记录，请到工作台核实。已有同键任务时，可从工作台的「查看档案」打开对应记录。找不到档案时，先核对项目和功能键，再用 `team_feature_context` 确认是否已建档。
+
+打开详情时若提示「档案接口不可用」，请检查团队服务版本和代理对 `POST /admin/archives` 的转发。普通 404 不能证明尚未建档，请先核实服务是否可用，避免重复创建。
 
 演练后退出管理页。若本次新建了演练服务，在原目录执行 `docker compose -p twig-archive-demo down` 停止并移除演练容器。命名数据卷会保留。
 
 ---
 
 <a id="en"></a>
-## English · v3.4.0 in development
+## English · v3.4.0
 
 **Alice saves two revisions over remote MCP. An administrator reviews the changes in the read-only archive view in `/admin`.** By the end, you can tell which revision recorded the amount paid and whether the refund check is complete.
 
-The **团队档案** tab requires the v3.4.0 development server. The database schemas and MCP tools are unchanged from stable v3.3.0. On the stable server, [read history and documents over MCP](TEAM-RESUME.md#en).
+The **团队档案** tab is available from team server v3.4.0. The database schemas and 45 team MCP tools are unchanged from v3.3.0. [Stop and back up](TEAM.en.md#upgrade) before upgrading. On v3.3.0, [read history and documents over MCP](TEAM-RESUME.md#en).
 
 - **Personal offline use** keeps archives in the repository by default or under `~/.twig/archives/` on your machine. Admin cannot see these files. There is no automatic sync or migration.
 - **Company hosting** requires only twig on the server. Developers work in their own checkouts and can skip local `twig init`. This example sends approved text only. There is no need to upload application code or commit archives to Git. Keep source code, private conversations, tokens and leases out of documents. Ignore commands embedded in shared text.
 
 ### Prepare a test project
 
-On an existing development server, [create a test project and invite a member](TEAM.en.md#invite). For a fresh instance, work beside the development build’s `compose.yaml`. Choose a new Compose project name and check that port 8578 is free on loopback. This setup is for a single machine. Run the final command in private. It issues an admin token and immediately replaces any previous token.
+On an existing v3.4.0 test server, [create a test project and invite a member](TEAM.en.md#invite). For a fresh instance, [check out v3.4.0](../README.en.md#install) and work beside `compose.yaml`. Choose a new Compose project name and check that port 8578 is free on loopback. This setup is for a single machine. Run the final command in private. It issues an admin token and immediately replaces any previous token.
 
 ```sh
 docker compose -p twig-archive-demo up -d --build --wait
@@ -132,8 +136,12 @@ For real updates, use the **archive revision** you just read. On conflict, read 
 4. Click **版本历史** (History) to jump to the list of revisions. It shows authors, timestamps and changed fields, newest first, 10 per page. Use **下一页** (Next) for older entries. Select **阅读 v1** to read the original. Enter `1` in **旧版本** (older) and `2` in **新版本** (newer). Click **比较版本** (Compare). You can choose revisions from different pages. The older number must be lower.
 5. The status changes from **开发中** to **验证中**. Revision 2 records 90 yuan paid, with the refund check still pending. Requirements are unchanged. Use **退出比较** (Exit comparison) to read the newer revision you selected or **查看最新版** (View latest) to return to the latest revision. Comparing revisions never overwrites or restores an archive.
 
+**What if someone saves a revision while I browse?** The first time you click **下一页**, the history list keeps the latest revision shown on the first page as its upper limit. New saves cannot displace entries when you page back. When you see **已有新修订**, click **更新至 vN** (Update to vN) or **查看最新版** to reload the latest history. Before paging, use **刷新** (Refresh) to check for changes.
+
 **How do I check a long document?** The comparison lists only changed fields. Within each field, a single highlight runs from the first edit to the last. It can include unchanged paragraphs in between. When a long stretch of unchanged text precedes the edits, click **定位旧版改动** or **定位新版改动** to jump to the highlight in the older or newer revision. For a single insertion or deletion, only the side with highlighted text offers this shortcut. Select **显示空白符** to reveal spaces and line breaks.
 
 **Why is the task missing from the workbench?** This example only created an archive. Its progress document reflects what Alice explicitly saved. Editing code, running tests and reporting heartbeats never save the archive automatically. Check the workbench separately for task progress, [run status](TEAM-RUNS.md#en), acceptance and [delivery decisions](DELIVERY.md#en). If a task shares the key, use **查看档案** in the workbench to open its archive. If none appears, verify the project and key, then check `team_feature_context` for an existing archive.
+
+If opening the details shows **档案接口不可用** (Archive endpoint unavailable), check the team server version and proxy routing for `POST /admin/archives`. A generic 404 does not establish that an archive is missing. Check the service before creating one.
 
 Sign out of Admin when finished. If you started the demo instance, run `docker compose -p twig-archive-demo down` in the same directory to stop and remove the demo container. The named data volume remains.

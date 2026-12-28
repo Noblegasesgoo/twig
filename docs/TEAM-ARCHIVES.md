@@ -3,9 +3,11 @@
 [中文](#zh) · [English](#en) · [README](../README.md) · [English README](../README.en.md)
 
 <a id="zh"></a>
-## 中文 · v3.3.0
+## 中文 · v3.4.0
 
 本页介绍从 v3.1.0 起可用的三个档案工具。使用 v3.2.0 或更高版本的服务时，可直接[按功能接手、查修订摘要并局部更新](TEAM-RESUME.md#zh)。
+
+管理员从 v3.4.0 起可在 [团队档案中心](TEAM-ARCHIVE-CENTER.md#zh) 按项目查阅规范、原文并对比两版档案。成员仍按下文用远程 MCP 读写。
 
 **公司只需部署 twig。** 服务器无需克隆业务仓库。开发者在自己的工作区改代码，Agent 通过公司提供的远程 MCP 读取规范、查询开发索引、维护功能档案。团队以服务器上的版本为准，无需在本机建档、复制 Markdown 或把档案提交到 Git。
 
@@ -13,7 +15,7 @@
 
 ### 1. 管理员部署，成员接入
 
-**新建示例。** 按[安装指南](../README.md#install)检出 twig v3.3.0，在含 `compose.yaml` 的目录运行。以下示例用独立的 Compose 项目和默认 SQLite，域名请替换为公司的 HTTPS 域名。已有实例请跳过示例，先[停服备份](TEAM-BACKUP.md#zh)，再[沿用原项目名、数据卷与配置升级](TEAM.md#upgrade)。
+**新建示例。** 按[安装指南](../README.md#install)检出 twig v3.4.0，在含 `compose.yaml` 的目录运行。以下示例用独立的 Compose 项目和默认 SQLite，域名请替换为公司的 HTTPS 域名。已有实例请跳过示例，先[停服备份](TEAM-BACKUP.md#zh)，再[沿用原项目名、数据卷与配置升级](TEAM.md#upgrade)。
 
 ```sh
 export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
@@ -115,9 +117,11 @@ team_archive_read({"project":"atlas","key":"checkout"})
 ---
 
 <a id="en"></a>
-## English · v3.3.0
+## English · v3.4.0
 
 This walkthrough uses the three archive tools available since v3.1.0. On server v3.2.0 or later, you can also [resume a feature, inspect revisions and patch documents](TEAM-RESUME.md#en).
+
+From v3.4.0, administrators can use the [Team Archive Center](TEAM-ARCHIVE-CENTER.md#en) to read project rules and compare two revisions. Members still read and write over remote MCP as described below.
 
 **Deploy twig on the company server.** Developers keep application repositories in their own workspaces. The server needs no application checkout. Agents use remote MCP to read project rules, browse the development index and maintain six Markdown documents per feature. The server holds the authoritative copy. Members can work without creating local archives or committing them to Git.
 
@@ -125,7 +129,7 @@ This walkthrough uses the three archive tools available since v3.1.0. On server 
 
 ### 1. Deploy the server and connect two members
 
-**New installation.** [Check out twig v3.3.0](../README.en.md#install) and work beside `compose.yaml`. This example uses a separate Compose project and the default SQLite backend. Substitute your company’s HTTPS domain. For an existing server, skip this example. [Stop and back up](TEAM-BACKUP.md#en), then [upgrade with the original project name, volume and settings](TEAM.en.md#upgrade).
+**New installation.** [Check out twig v3.4.0](../README.en.md#install) and work beside `compose.yaml`. This example uses a separate Compose project and the default SQLite backend. Substitute your company’s HTTPS domain. For an existing server, skip this example. [Stop and back up](TEAM-BACKUP.md#en), then [upgrade with the original project name, volume and settings](TEAM.en.md#upgrade).
 
 ```sh
 export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
