@@ -7,7 +7,9 @@ import type {
 } from "../domain/types.js";
 import type { TeamRepositories } from "../storage/repositories.js";
 import { currentTask } from "./teamTasks.js";
-import { StagedFiles } from "./stagedFiles.js";
+import type { StagedFiles } from "./stagedFiles.js";
+import type { TeamStorageIdentity } from "./teamReadiness.js";
+import { writeTeamFiles } from "./teamWrites.js";
 
 const messages = {
   not_found: "未找到该功能档案或指定修订版，请先用 team_archive_index 核对功能键与版本",
@@ -54,6 +56,12 @@ export function digest(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
+// 对比本次调用的真实凭据。共享内容可能是路径、散列或代码，不按普通字符串的长度猜测。
+export function rejectCredential(token: string, fields: unknown) {
+  const raw = JSON.stringify(fields);
+  if (raw.includes(token) || raw.toLowerCase().includes(digest(token))) throw new TeamError("invalid");
+}
+
 const inviteInput = z.strictObject({
   project: id, member: id, role: z.enum(["reader", "editor"]), ttlMinutes: z.int().min(1).max(10080),
 });
@@ -70,10 +78,14 @@ const querySchema = z.strictObject({
   project: id.optional(), actor: z.union([id, z.literal("@admin"), z.literal("@host")]).optional(),
   before: z.int().positive().optional(), taskOffset: z.int().nonnegative().optional(),
 });
+const grantSnapshot = {
+  expectedGrant: z.int().nonnegative().nullable().optional(),
+  expectedRole: z.enum(["reader", "editor"]).nullable().optional(),
+};
 const actionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("project.add"), project: id, name: key }),
-  z.strictObject({ action: z.literal("grant"), project: id, member: id, role: z.enum(["reader", "editor"]) }),
-  z.strictObject({ action: z.literal("ungrant"), project: id, member: id }),
+  z.strictObject({ action: z.literal("grant"), ...grantSnapshot, project: id, member: id, role: z.enum(["reader", "editor"]) }),
+  z.strictObject({ action: z.literal("ungrant"), ...grantSnapshot, project: id, member: id }),
   z.strictObject({ action: z.literal("member.revoke"), member: id }),
   inviteInput.extend({ action: z.literal("invite.create") }),
   z.strictObject({ action: z.literal("invite.revoke"), id: z.uuid() }),
@@ -87,22 +99,17 @@ type Mutation<T> = { result: T; audit: TeamAuditData };
 export abstract class TeamAdmin {
   protected abstract readonly repos: TeamRepositories;
   protected abstract readonly dir: string;
+  protected abstract readonly storageIdentity: TeamStorageIdentity;
 
-  // 所有业务文件和审计文件由同一次事务发布，提交失败也撤回本次文件。
+  protected privateWrite<T>(apply: (staged: StagedFiles) => T): T {
+    return safe(() => writeTeamFiles(this.repos, this.dir, this.storageIdentity, apply));
+  }
+
   protected audited<T>(apply: (staged: StagedFiles) => Mutation<T>): T {
-    return safe(() => {
-      const staged = new StagedFiles();
-      try {
-        return this.repos.write(() => {
-          const { result, audit } = apply(staged);
-          this.stageAudit(staged, audit);
-          staged.publish();
-          return result;
-        });
-      } catch (error) {
-        staged.rollback();
-        throw error;
-      }
+    return this.privateWrite(staged => {
+      const { result, audit } = apply(staged);
+      this.stageAudit(staged, audit);
+      return result;
     });
   }
 
@@ -114,7 +121,16 @@ export abstract class TeamAdmin {
 
   protected releaseAssignments(staged: StagedFiles, actor: Source["actor"], member: string, scope?: string) {
     const createdAt = new Date().toISOString();
-    for (const event of this.repos.clearAssignments(member, scope)) {
+    const cursors = new Map<string, number>();
+    const batch: { event: TeamTaskEvent; file: string; auditFile: string }[] = [];
+    const flush = () => {
+      if (!batch.length) return;
+      for (const { file_id, ...audit } of this.repos.appendReleases(batch)) {
+        staged.add(join(this.dir, "audit", file_id + ".json"), JSON.stringify(audit) + "\n");
+      }
+      batch.length = 0;
+    };
+    for (const { event, lastCursor } of this.repos.clearAssignments(member, scope)) {
       // 只有依赖已全部完成的任务才能被领取或交接。已过期的租约本来就可领取，不追加事件。
       const prior = currentTask({ event, assigned: true, blockers: [] }, createdAt);
       if (prior.state !== "active" && prior.state !== "handoff") continue;
@@ -122,12 +138,15 @@ export abstract class TeamAdmin {
       const revision = prior.revision + 1;
       const release: TeamTaskEvent = { project, key, title, dependsOn, progress, revision, author: actor, createdAt,
         state: "todo", blockedBy: [], action: "release", unblocked: [],
-        cursor: this.repos.nextTaskCursor(project) };
+        cursor: (cursors.get(project) ?? lastCursor) + 1 };
+      cursors.set(project, release.cursor);
       const file = randomUUID();
-      this.repos.appendTask(release, file, null);
+      batch.push({ event: release, file, auditFile: randomUUID() });
       staged.add(join(this.dir, "tasks", file + ".json"), JSON.stringify(release) + "\n");
-      this.stageAudit(staged, { actor, action: "task.release", project, target: key, revision });
+      // 兼容 SQLite 的参数上限及外部数据库的数据包大小，仍在同一个撤权事务内。
+      if (batch.length === 64) flush();
     }
+    flush();
   }
 
   adminRotate(): string {
@@ -163,7 +182,7 @@ export abstract class TeamAdmin {
       const { project, taskOffset = 0 } = query;
       const projects = this.repos.adminProjects(asOf);
       if (project && !projects.some(item => item.project === project)) throw new TeamError("invalid");
-      const { members, grants } = this.repos.access();
+      const { members, grants } = this.repos.access(true);
       const invitations = this.listInvitations(asOf);
       const tasks = project ? this.repos.taskHeads({ project }, taskOffset, 21) : [];
       const audit = this.repos.audit(query, 26);
@@ -188,6 +207,13 @@ export abstract class TeamAdmin {
       if (source.actor === "@admin") this.requireAdmin(source.token);
       const cmd = parse(actionSchema, input);
       const { action } = cmd;
+      // 网页按打开表单时的快照比较，首次授权要求明确声明当前无授权。主机 CLI 仍是显式命令。
+      if (actor === "@admin" && (action === "grant" || action === "ungrant")) {
+        const role = this.repos.role(cmd.project, cmd.member);
+        const version = role ? this.repos.grantVersion(cmd.project, cmd.member) : null;
+        if ((!role && action === "ungrant") || cmd.expectedRole !== (role ?? null) || cmd.expectedGrant !== version)
+          throw new TeamError("conflict");
+      }
       const result = { ok: true } as const;
       switch (cmd.action) {
         case "project.add":

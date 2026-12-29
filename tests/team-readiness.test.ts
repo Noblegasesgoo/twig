@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -161,3 +161,26 @@ it("doctor 只向已部署地址作匿名 GET，拒绝跳转、凭据和伪装�
     expect(seen).toEqual([]);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 }, 30000);
+
+it("替换同名目录后，公有与私有写事务不写入替代卷或旧库", () =>
+  deployed(async (service, _url, home) => {
+    const project = "demo", token = service.addMember("alice");
+    service.addProject(project, project);
+    service.addMember("bob");
+    service.grant(project, "alice", "editor");
+    service.grant(project, "bob", "editor");
+    const original = home + "-offline";
+    renameSync(home, original);
+    mkdirSync(home);
+    const before = readdirSync(original, { recursive: true }).sort();
+    expect(() => service.publish(token, { project, key: "a", kind: "spec", content: "test", expectedRevision: 0 }))
+      .toThrow(expect.objectContaining({ code: "internal" }));
+    expect(() => service.sendMessage(token, { project, to: "bob", content: "hello", requestId: "id" }))
+      .toThrow(expect.objectContaining({ code: "internal" }));
+    expect(readdirSync(home)).toEqual([]);
+    expect(readdirSync(original, { recursive: true }).sort()).toEqual(before);
+    rmSync(home, { recursive: true });
+    renameSync(original, home);
+    expect(service.context(token, { project }).items).toEqual([]);
+    expect(service.messages(token, { project, box: "sent" }).items).toEqual([]);
+  }));

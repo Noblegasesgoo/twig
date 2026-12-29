@@ -10,7 +10,7 @@ function sameScope(actual: unknown, expected: string[]) {
 }
 
 type Schedule = {
-  project: string; key: string; candidates: unknown; rulesChanged: boolean; hasUnscopedLeases: boolean;
+  project: string; key: string; planHash: string; candidates: unknown; rulesChanged: boolean; hasUnscopedLeases: boolean;
   tasks: { key: string; revision: number; advice: string; scope: string[]; blockedBy: string[]; conflicts: unknown[] }[];
 };
 
@@ -115,6 +115,7 @@ export function registerTeamWork(team: Command) {
         }
         const { editInputs } = await import("./services/teamEdit.js");
         const input = editInputs.autoClaim.safeParse({
+          plan: { key: opts.key, planHash: schedule?.planHash },
           project: opts.project, candidates: schedule?.candidates, session: opts.session, optIn: true,
         });
         if (!input.success || schedule.project !== opts.project || schedule.key !== opts.key ||

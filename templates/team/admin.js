@@ -46,6 +46,13 @@
   let inviteUrl = "";
   let request;
   let pending;
+  let policyDraft;
+  window.addEventListener("beforeunload", event => {
+    if (policyDraft) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
   let revealTimer;
   let stopMonitor;
 
@@ -74,6 +81,7 @@
     request?.abort();
     request = data = library = governance = integrations = report = pending = undefined;
     workbench = delivery = health = archives = undefined;
+    policyDraft = undefined;
     token = inviteUrl = "";
     page = firstPage;
     closeEditor();
@@ -162,6 +170,11 @@
 
   async function load(next = page, notice = "", refresh = false) {
     if (request || !token) return;
+    const leavingDraft = policyDraft && (next.project !== page.project || next.tab !== "govern");
+    if (leavingDraft && !window.confirm("项目规范尚未保存，放弃编辑并离开？")) {
+      $("project-select").value = page.project;
+      return;
+    }
     const loggingIn = !data;
     $("login").disabled = $("refresh").disabled = $("workspace").inert = true;
     $("auth-error").textContent = "";
@@ -220,6 +233,7 @@
       data = result;
       integrations = config;
       const pagingHistory = records?.archive && next.archiveCursors !== page.archiveCursors && next.archiveCursors;
+      if (leavingDraft) policyDraft = undefined;
       page = next;
       $("sign-in").hidden = true;
       $("workspace").hidden = $("session").hidden = false;
@@ -932,6 +946,7 @@
       const result = await post("library", body);
       if (!result || origin !== page) return;
       $("message").textContent = "";
+      if (command.action === "policy") policyDraft = undefined;
       if (typeof success === "function") success(result);
       else await load({ ...page, bookOffset: 0, proposalOffset: 0 }, success);
     } catch (e) {
@@ -1027,7 +1042,10 @@
         sync();
         filter.oninput();
         area.append(filter, list, count, compare, comparison);
-      } catch { area.textContent = "请选择有效的 twig team scan JSON 文件，大小不超过 16 MiB。"; }
+      } catch {
+        if (file.files[0] !== selected || !area.isConnected) return;
+        area.textContent = "请选择有效的 twig team scan JSON 文件，大小不超过 16 MiB。";
+      }
     };
     return box;
   }
@@ -1263,6 +1281,9 @@
     const p = library.policy;
     const panel = node("details", undefined, "review-panel");
     panel.open = !p.revision;
+    const edited = () => { policyDraft = panel; };
+    panel.addEventListener("input", edited);
+    panel.addEventListener("change", edited);
     panel.append(node("summary", "项目规范 · " + (p.requireScope ? "须声明范围" : "范围可选") + " · " +
       (p.requireReview ? "须审核" : "自由提交")));
     const base = node("textarea");
@@ -1281,14 +1302,14 @@
       extra.placeholder = "补充规范（可选）";
       extra.setAttribute("aria-label", extra.placeholder);
       extra.value = standard;
-      row.append(alias, extra, button("移除", () => row.remove(), "quiet danger"));
+      row.append(alias, extra, button("移除", () => { row.remove(); edited(); }, "quiet danger"));
       repos.append(row);
     }
     for (const name of p.repositories) addRepo(name, p.overrides.find(x => x.repo === name)?.standard);
     const scope = check("领取任务必须声明文件范围（至少登记一个仓库）", p.requireScope);
     const review = check("发布规范和完成任务前须由管理员审核", p.requireReview);
     panel.append(node("p", "项目基线对所有仓库生效。补充规范只能增加要求。变更策略将使旧的任务验收失效。"),
-      base, repos, button("添加仓库", () => addRepo(), "secondary"), scope, review,
+      base, repos, button("添加仓库", () => { addRepo(); edited(); }, "secondary"), scope, review,
       button("保存项目规范", () => {
         const entries = Array.from(repos.children, row => ({ repo: row.querySelector("input").value.trim(),
           standard: row.querySelector("textarea").value.trim() }));
@@ -1302,7 +1323,12 @@
           repositories: names, overrides: entries.filter(x => x.standard), requireScope: scope.firstChild.checked,
           requireReview: review.firstChild.checked }, "已保存规范，成员接续任务时可读取。");
       }, "primary"));
-    content.append(panel, node("h2", "待审核的规范"));
+    // Reuse the draft and its original expectedRevision during reviews and pagination.
+    if (policyDraft) content.append(node("p", "已保留未保存的规范草稿。保存时将核对原版本。"),
+      button("放弃草稿并刷新", () => {
+        if (window.confirm("放弃未保存的规范草稿？")) { policyDraft = undefined; load(page); }
+      }));
+    content.append(policyDraft ?? panel, node("h2", "待审核的规范"));
     if (!library.proposals.length) empty("暂无待审提案。编辑可用 team_propose 提交规范。");
     for (const proposal of library.proposals) {
       const { draft, prior, key, revision } = proposal;
@@ -1363,7 +1389,11 @@
   function dayBoundary(value, following = false) {
     if (!value) return;
     const day = new Date(value + "T00:00");
-    if (following) day.setDate(day.getDate() + 1);
+    if (following) {
+      const [year, month, date] = value.split("-").map(Number);
+      day.setFullYear(year, month - 1, date + 1);
+      day.setHours(0, 0, 0, 0);
+    }
     return day.toISOString();
   }
 
@@ -1876,6 +1906,8 @@
         } else {
           function updateRole() {
             const current = data.grants.find(g => g.project === project.value && g.member === member.value);
+            pending.expectedGrant = current?.grantVersion ?? null;
+            pending.expectedRole = current?.role ?? null;
             role.value = current?.role || "reader";
             $("instructions").textContent = current
               ? "当前角色为" + roles[current.role] + "。更改角色会保留单独收回的操作权限。"
@@ -1889,7 +1921,8 @@
         break;
       }
       case "ungrant":
-        pending = { action, project: item.project, member: item.member };
+        pending = { action, project: item.project, member: item.member,
+          expectedGrant: item.grantVersion, expectedRole: item.role };
         hint = "移除 " + item.member + " 在 " + item.project + " 的访问权限？其他项目的权限保留。";
         break;
       case "member.revoke":
@@ -1911,6 +1944,8 @@
     event.preventDefault();
     if (request || !pending || $("submit").hidden || $("submit").disabled) return;
     const input = { ...pending, ...Object.fromEntries(new FormData(event.target)) };
+    const enabled = Array.from(event.target.elements).filter(field => !field.disabled);
+    for (const field of enabled) field.disabled = true;
     if ("ttlMinutes" in input) input.ttlMinutes = Number(input.ttlMinutes);
     $("submit").disabled = $("cancel").disabled = true;
     $("action-error").textContent = "";
@@ -1975,6 +2010,7 @@
       if (pending?.action === "permissions" || pending?.action.startsWith("delivery.")) $("submit").hidden = true;
       $("action-error").textContent = error.message;
     } finally {
+      for (const field of enabled) field.disabled = false;
       $("submit").disabled = $("cancel").disabled = false;
     }
   });

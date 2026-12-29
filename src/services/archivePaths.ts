@@ -1,8 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import type { Repositories } from "../storage/repositories.js";
 import type { ArchiveLocation, Project } from "../domain/types.js";
+import { archiveTransaction, readOptional, type ArchiveWrites } from "./archiveTransaction.js";
+import { checkedPath } from "./dataPaths.js";
 import { twigHomePath } from "../storage/db.js";
 
 /**
@@ -78,7 +80,8 @@ export function planArchiveMigration(repos: Repositories, from: Project, to: Pro
   const baseline = repos.archiveCopies(from.id);
   const copies = new Map<string, string>();
   const writes = new Map<string, string>();
-  const hash = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+  const snapshots = new Map<string, string | undefined>();
+  const hash = (text: string) => createHash("sha256").update(text).digest("hex");
   function checkPath(base: string, path: string) {
     const parts = relative(base, path).split(sep);
     if (lstatSync(base, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`拒绝迁移链接目录：${base}`);
@@ -95,9 +98,14 @@ export function planArchiveMigration(repos: Repositories, from: Project, to: Pro
     checkPath(archiveBase(to), dst);
     if (!existsSync(src)) return;
     const key = archiveRel(to, dst);
-    const source = hash(src);
-    if (existsSync(dst)) {
-      const target = hash(dst);
+    const original = readOptional(src)!;
+    const before = readOptional(dst);
+    if (snapshots.has(dst)) throw new Error("档案迁移目标重复：" + dst);
+    snapshots.set(src, original);
+    snapshots.set(dst, before);
+    const source = hash(original);
+    if (before !== undefined) {
+      const target = hash(before);
       if (source === target) {
         copies.set(key, source);
         return;
@@ -115,6 +123,7 @@ export function planArchiveMigration(repos: Repositories, from: Project, to: Pro
     if (!existsSync(dir)) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
+      if (entry.isSymbolicLink()) throw new Error("拒绝迁移链接档案：" + path);
       if (entry.isDirectory()) visit(path);
       else if (entry.name.endsWith(".md") && path !== specFilePath(from)) {
         plan(path, join(archiveDir(to), relative(archiveDir(from), path)));
@@ -123,15 +132,22 @@ export function planArchiveMigration(repos: Repositories, from: Project, to: Pro
   }
   visit(archiveDir(from));
   plan(specFilePath(from), specFilePath(to));
-  return { writes, copies };
+  return { writes, copies, snapshots };
 }
 
-export function migrateArchive(repos: Repositories, from: Project, to: Project): number {
-  const { writes, copies } = planArchiveMigration(repos, from, to);
+export function migrateArchive(repos: Repositories, from: Project, to: Project, journal?: ArchiveWrites): number {
+  if (!journal) return archiveTransaction(repos, writes => migrateArchive(repos, from, to, writes)).result;
+  const { writes, copies, snapshots } = planArchiveMigration(repos, from, to);
+  const verify = (path: string) => {
+    if (readOptional(path) !== snapshots.get(path)) throw new Error("迁移期间档案已变化，请重新核对：" + path);
+  };
   for (const [dst, src] of writes) {
-    mkdirSync(dirname(dst), { recursive: true });
-    writeFileSync(dst, readFileSync(src));
+    verify(src);
+    const content = snapshots.get(src)!;
+    journal.write(dst, snapshots.get(dst), content);
+    snapshots.set(dst, content);
   }
+  for (const path of snapshots.keys()) verify(path);
   repos.recordArchiveCopies(from.id, copies);
   return writes.size;
 }
@@ -156,22 +172,31 @@ export interface ArchiveReconcile {
  * project 模式或无遗留目录返回 null。
  */
 export function oldArchiveDirs(project: Project): string[] {
-  const root = join(twigHomePath(), "archives");
+  const root = checkedPath(join(twigHomePath(), "archives"));
   if (!existsSync(root)) return [];
   return readdirSync(root)
     .filter(name => name.startsWith(`${project.id}-`) && name !== archiveSlug(project))
-    .filter(name => statSync(join(root, name)).isDirectory())
+    .filter(name => lstatSync(checkedPath(join(root, name))).isDirectory())
     .sort();
 }
 
 export function reconcileManagedArchives(project: Project): ArchiveReconcile | null {
   if (project.archiveLocation !== "twig") return null;
-  const archivesRoot = join(twigHomePath(), "archives");
+  const archivesRoot = checkedPath(join(twigHomePath(), "archives"));
   if (!existsSync(archivesRoot)) return null;
   const current = archiveSlug(project);
   const stale = oldArchiveDirs(project);
   if (stale.length === 0) return null;
   const currentDir = join(archivesRoot, current);
+  // 先核对所有源和目标，再移动第一份文件。目录重命名也不能带入链接。
+  const inspect = (path: string) => {
+    const st = lstatSync(checkedPath(path));
+    if (st.isDirectory()) {
+      for (const name of readdirSync(path)) inspect(join(path, name));
+    } else if (!st.isFile() || st.nlink !== 1) throw new Error("拒绝合并链接或非常规文件：" + path);
+  };
+  if (existsSync(checkedPath(currentDir))) inspect(currentDir);
+  for (const name of stale) inspect(join(archivesRoot, name));
   const result: ArchiveReconcile = { mergedFrom: [], moved: 0, leftBehind: 0 };
   // 不区分大小写的卷中两个拼写可能指向同一目录，禁止递归并入自身。
   if (existsSync(currentDir)) {
@@ -215,7 +240,7 @@ function mergeDir(src: string, dst: string, acc: ArchiveReconcile): void {
   for (const name of readdirSync(src)) {
     const s = join(src, name);
     const d = join(dst, name);
-    if (statSync(s).isDirectory()) {
+    if (lstatSync(checkedPath(s)).isDirectory()) {
       mergeDir(s, d, acc);
     } else if (existsSync(d)) {
       acc.leftBehind++;
@@ -230,7 +255,7 @@ function mergeDir(src: string, dst: string, acc: ArchiveReconcile): void {
 function pruneEmptyDirs(dir: string): void {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) pruneEmptyDirs(p);
+    if (lstatSync(checkedPath(p)).isDirectory()) pruneEmptyDirs(p);
   }
   try {
     rmdirSync(dir);
@@ -243,7 +268,7 @@ function countFiles(dir: string): number {
   let n = 0;
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
-    n += statSync(p).isDirectory() ? countFiles(p) : 1;
+    n += lstatSync(checkedPath(p)).isDirectory() ? countFiles(p) : 1;
   }
   return n;
 }

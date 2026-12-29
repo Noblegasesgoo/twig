@@ -41,7 +41,7 @@ export class HandoffService {
     this.staleLockHours = resolveStaleLockHours(staleLockHours);
   }
 
-  check(): HandoffReport {
+  check(qualityPassed = true): HandoffReport {
     const issues: HandoffIssue[] = [];
     const archive = new ArchiveService(this.project);
 
@@ -61,8 +61,10 @@ export class HandoffService {
     // 3. 规范升级只存项目决策，不要求六件套或索引行。暂存与漂移仍检查整份档案。
     const features = new Set(archive.listFeatureKeysOnDisk());
     features.delete(SPEC_UPGRADE_FEATURE_KEY);
+    const complete = new Set<string>();
     for (const key of features) {
       const status = archive.sixFileStatus(key);
+      if (SIX_FILES.every(name => status[name])) complete.add(key);
       for (const name of SIX_FILES) {
         if (!status[name]) {
           issues.push({ level: "error", check: "six-files", message: `六件套缺失：features/${key}/${name}` });
@@ -88,16 +90,19 @@ export class HandoffService {
 
     // 6. 档案 .md 暂存状态
     if (archive.isGitRepo()) {
-      const unstaged = archive.unstagedMarkdown();
-      for (const f of unstaged) {
-        issues.push({ level: "error", check: "git-staged", message: `档案未显式暂存：${f}` });
+      try {
+        for (const f of archive.unstagedMarkdown()) {
+          issues.push({ level: "error", check: "git-staged", message: `档案未显式暂存：${f}` });
+        }
+      } catch (error) {
+        issues.push({ level: "error", check: "git-staged", message: String(error) });
       }
     } else {
       issues.push({ level: "warn", check: "git-staged", message: "非 Git 仓库，跳过暂存状态检查" });
     }
 
     // 7. 验收清单启发式：已勾选 [x] 的条目不应含明显否定/待办措辞
-    for (const key of features) {
+    for (const key of complete) {
       const target = join(archive.featureDir(key), "验收清单.md");
       if (!existsSync(target)) continue;
       const lines = readFileSync(target, "utf8").split("\n");
@@ -161,9 +166,13 @@ export class HandoffService {
       }
     }
 
+    if (!qualityPassed && !issues.some(i => i.check === "quality" && i.level === "error")) {
+      issues.push({ level: "error", check: "quality", message: "本次质量执行未通过，请修复后重跑" });
+    }
+
     // 10. 验收清单闭环：任务级别 M/L（功能契约）存在未勾验收项=warn（完成度是启发式判断，
     //     对齐 drift/checklist-heuristic 的 warn 惯例，不阻断交接）；S 级与未知级别维持现状
-    for (const key of features) {
+    for (const key of complete) {
       const open = archive.checklistUnchecked(key).length;
       if (open === 0) continue;
       const level = archive.taskLevel(key);
@@ -181,13 +190,13 @@ export class HandoffService {
       issues.push({
         level: "warn",
         check: "stale-lock",
-        message: `主处理锁疑似僵尸锁：${l.key} 由持有 Session ${l.sessionId} 持有 ${formatHeldAge(l.heldMs)}（超过 ${this.staleLockHours} 小时未释放）。确认持有者失联后执行 twig lock release --force --key ${l.key}，并按规范在 决策记录.md 留痕说明理由`,
+        message: `主处理锁疑似僵尸锁：${l.key} 由持有 Session ${l.sessionId} 持有 ${formatHeldAge(l.heldMs)}（超过 ${this.staleLockHours} 小时未释放）。确认持有者失联后执行 twig lock release --force --key ${l.key} --session recovery，并按规范在 决策记录.md 留痕说明理由`,
       });
     }
 
     // 12. 仅比较明确记录的合法状态，不引入默认值或依赖推导的「排队中」。CI 空库只比较两份档案。
     const stored = new Map(this.repos.listFeatures(this.project.id).map(f => [f.key, f.status]));
-    for (const key of features) {
+    for (const key of complete) {
       const sources = [
         { label: "本地库", status: stored.get(key) },
         { label: "开发索引.md", status: indexed.get(key)?.status },

@@ -6,28 +6,32 @@ async function dashboard(features?: unknown[]) {
   function element() {
     return {
       style: {}, dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, focus: vi.fn(),
-      value: "", textContent: "", innerHTML: "", onclick: () => {}, onchange: (_: unknown) => {}, oninput: (_: unknown) => {},
+      value: "", textContent: "", innerHTML: "", onclick: (_?: unknown): unknown => {}, onchange: (_: unknown) => {}, oninput: (_: unknown) => {},
       parentElement: { classList: { toggle: vi.fn(), remove: vi.fn() } },
       querySelectorAll() { return []; }, querySelector: () => get("current-row"),
-      addEventListener(type: string, listener: () => void) { if (type === "change") this.onchange = listener; },
+      addEventListener(type: string, listener: () => void) {
+        if (type === "change") this.onchange = listener;
+        if (type === "click") this.onclick = listener;
+        if (type === "input") this.oninput = listener;
+      },
     };
   }
   let click: (event: unknown) => void;
   const nodes: Record<string, ReturnType<typeof element>> = {};
   const get = (id: string) => nodes[id] ??= element();
   const location = { hash: "" };
-  vi.stubGlobal("window", {});
+  vi.stubGlobal("window", { addEventListener: vi.fn(), confirm: vi.fn(() => false) });
   vi.stubGlobal("location", location);
   vi.stubGlobal("history", { replaceState(_a: unknown, _b: string, hash: string) { location.hash = hash; } });
   vi.stubGlobal("localStorage", { getItem() {}, setItem() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
-  vi.stubGlobal("document", { getElementById: get, documentElement: element(), querySelector: get,
+  vi.stubGlobal("document", { getElementById: get, documentElement: element(), querySelector: get, querySelectorAll: () => [],
     addEventListener(type: string, fn: typeof click) { if (type === "click") click = fn; } });
   const names = ["A", "B", "A B", "A  B"];
   const overview = () => Response.json({ projects: names.map(name => ({
     name, rootPath: "/" + name, ...(features ? { features: name === "A" ? features : [entry("other")] } : { error: "未初始化" }),
   })) });
-  const fetch = vi.fn(async (url: string) => url === "/api/overview" ? overview() :
+  const fetch = vi.fn(async (url: string, _options?: { body: string }) => url === "/api/overview" ? overview() :
     url === "/api/projects" ? Response.json({ projects: names.map(name => ({ name })) }) :
     Response.json({ files: [url.split("/").pop() + "/features/__files/记录.md"], warnings: [], items: [], runs: [] }));
   vi.stubGlobal("fetch", fetch);
@@ -41,6 +45,62 @@ async function dashboard(features?: unknown[]) {
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
+
+it("编辑中拒绝放弃时，重复选择、刷新、切换项目、返回看板均保留草稿", async () => {
+  const { get, fetch } = await dashboard();
+  get("tab-files").onclick();
+  await vi.waitFor(() => expect(get("file-tree").innerHTML).toContain("记录.md"));
+  const select = () => get("file-tree").onclick({ target: {
+    closest: (key: string) => key === "button.file" && { dataset: { path: "doc/note.md" } },
+  } });
+  fetch.mockResolvedValueOnce(Response.json({ content: "first", target: "binding" }));
+  select();
+  const editor = get("editor");
+  await vi.waitFor(() => expect(editor.value).toBe("first"));
+  editor.value = "draft";
+  editor.oninput({});
+  fetch.mockClear();
+  select();
+  get('[data-role="refresh"]').onclick();
+  get("file-project").value = "B";
+  await get("file-project").onchange({ target: get("file-project") });
+  get("tab-board").onclick();
+  expect(get("file-project").value).toBe("A");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(editor.value).toBe("draft");
+  expect(get("editor-status").textContent).toContain("未保存");
+  expect(location.hash).toBe("#files");
+
+  const slow = Promise.withResolvers<Response>();
+  fetch.mockImplementationOnce(() => slow.promise);
+  const saving = get("editor-save").onclick();
+  editor.value = "next";
+  slow.resolve(Response.json({ staged: true }));
+  await saving;
+  expect(get("editor-status").textContent).toContain("仍有未保存");
+  fetch.mockResolvedValueOnce(Response.json({ staged: null }));
+  await get("editor-save").onclick();
+  expect(get("editor-status").textContent).toContain("无需暂存");
+  expect(JSON.parse(fetch.mock.calls.at(-1)![1]!.body)).toMatchObject({ previous:"draft", content:"next", target:"binding" });
+});
+
+it("同一行编辑和原样保存保留 CR、CRLF 及混合换行", async () => {
+  const { withLineEndings } = await import("../templates/web/js/files.js");
+  expect(withLineEndings("x\r\n", "y\n")).toBe("y\r\n");
+  expect(withLineEndings("a\rb\nc", "a\nb\nc")).toBe("a\rb\nc");
+});
+
+it("主题存储不可用时仍能进入并切换主题", async () => {
+  const { get } = await dashboard();
+  const bad = () => { throw new Error("storage disabled"); };
+  vi.stubGlobal("localStorage", { getItem:bad, setItem:bad });
+  vi.resetModules();
+  const { initTheme, applyTheme, currentTheme } = await import("../templates/web/js/theme.js");
+  initTheme();
+  expect(get("theme-toggle").dataset.theme).toBe("dark");
+  applyTheme("light");
+  expect(currentTheme()).toBe("light");
+});
 
 it("项目选择器保留连续空格，避免浏览器从选项文本推导出另一个同名项目", async () => {
   const { get } = await dashboard();

@@ -71,11 +71,11 @@ export function fetchFile(project, path) {
   return getJSON(`/api/file/${encodeURIComponent(project)}?path=${encodeURIComponent(path)}`);
 }
 
-export async function saveFileContent(project, path, content, previous) {
+export async function saveFileContent(project, path, content, previous, target) {
   const res = await fetch(`/api/file/${encodeURIComponent(project)}?path=${encodeURIComponent(path)}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ path, content, previous }),
+    body: JSON.stringify({ path, content, previous, target }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);

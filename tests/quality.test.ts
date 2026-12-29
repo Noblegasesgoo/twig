@@ -119,7 +119,7 @@ describe("QualityService.run", () => {
     expect(r.ok).toBe(false);
     expect(r.results[0].timedOut).toBe(true);
     expect(r.results[0].exitCode).toBeNull();
-  });
+  }, 10000); // 命令限时 1 秒，进程组清理最多再等 5 秒。实际耗时仍须低于 8 秒。
 
   it("qualityCommands 未配置/为空：明确返回未配置，不报错、不入库", async () => {
     const r = await new QualityService(repos, project()).run();

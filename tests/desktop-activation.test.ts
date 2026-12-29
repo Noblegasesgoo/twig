@@ -79,6 +79,30 @@ describe("macOS 桌面窗口", () => {
     },
   );
 
+  it("重新开窗之前拒绝被别的服务占用的端口", async () => {
+    const response = { page };
+    const { app, windows, dialog } = launch(true, response);
+    await vi.runAllTimersAsync();
+    windows[0].emit("closed");
+    response.page = "not twig";
+    app.emit("activate");
+    await vi.runAllTimersAsync();
+    expect(windows).toHaveLength(0);
+    expect(dialog.showErrorBox).toHaveBeenCalled();
+  });
+
+  it("自启服务退出后，连续激活仅重建一个服务和窗口", async () => {
+    const { app, windows, child, spawn } = launch(false);
+    await vi.runAllTimersAsync();
+    windows[0].emit("closed");
+    child.emit("exit", 0);
+    app.emit("activate");
+    app.emit("second-instance");
+    await vi.runAllTimersAsync();
+    expect(windows).toHaveLength(1);
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
   it("启动子进程失败时报告错误，不能按超时兜底开窗", async () => {
     const { app, windows, dialog } = launch(false, { spawnError: true });
     await vi.runAllTimersAsync();
@@ -116,6 +140,8 @@ describe("macOS 桌面窗口", () => {
     app.emit("window-all-closed");
     expect(app.quit).not.toHaveBeenCalled();
     app.emit(event);
+    expect(windows).toHaveLength(0);
+    await vi.runAllTimersAsync();
     expect(windows).toHaveLength(1);
     const reopened = windows[0];
     expect(reopened).not.toBe(previous);

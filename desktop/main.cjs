@@ -15,7 +15,9 @@ const TWIG_ROOT = join(dirname(__dirname)); // <repo>/desktop/main.cjs → 仓�
 const CLI = join(TWIG_ROOT, "dist", "cli.js");
 
 let serverProcess = null; // 仅记录桌面端启动、退出时需回收的子进程
-let readyUrl = null; // 复用 CLI 服务时也有地址，启动完成前不创建窗口
+let readyPort = 8577;
+let opening = false;
+let quitting = false;
 let mainWindow = null;
 
 /** 探测静态首页，避免每次启动都扫描所有项目。能连接但不是看板时直接报告端口冲突。 */
@@ -81,6 +83,10 @@ function startServer() {
       }
     });
     child.on("exit", (code) => {
+      if (serverProcess === child) {
+        serverProcess = null;
+        readyPort = 8577;
+      }
       if (!settled) {
         settled = true;
         reject(new Error(`twig 服务进程退出（code=${code}）。请确认已执行 npm run build。`));
@@ -119,24 +125,30 @@ function createWindow(url) {
 }
 
 function showMainWindow() {
-  if (!readyUrl) return;
-  if (!mainWindow) return createWindow(readyUrl);
+  if (!mainWindow) return boot();
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.focus();
 }
 
 async function boot() {
+  if (opening || quitting || mainWindow) return;
+  opening = true;
   try {
-    // 已有 twig 服务在跑（如 CLI 起的看板）则直接复用，避免端口冲突
-    const reused = await waitForServer(8577, 800);
-    const port = reused ? 8577 : await startServer();
-    if (!reused && !(await waitForServer(port))) throw new Error("twig 服务启动超时");
-    readyUrl = `http://127.0.0.1:${port}`;
-    showMainWindow();
+    // Re-check even when restoring a window. The former CLI may no longer own the port.
+    const reused = await waitForServer(readyPort, 800);
+    if (quitting) return;
+    if (!reused) {
+      if (serverProcess) throw new Error("twig 服务没有响应，请重新启动。");
+      readyPort = await startServer();
+      if (!(await waitForServer(readyPort))) throw new Error("twig 服务启动超时");
+    }
+    if (!quitting) createWindow(`http://127.0.0.1:${readyPort}`);
   } catch (e) {
     const { dialog } = require("electron");
     await dialog.showErrorBox("twig 启动失败", e.message);
     app.quit();
+  } finally {
+    opening = false;
   }
 }
 
@@ -145,10 +157,11 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on("second-instance", showMainWindow);
-  app.on("activate", showMainWindow);
-
-  app.whenReady().then(boot);
+  app.whenReady().then(() => {
+    app.on("second-instance", showMainWindow);
+    app.on("activate", showMainWindow);
+    return boot();
+  });
 
   app.on("window-all-closed", () => {
     // 保持 macOS 惯例：关窗口不退出；真正退出在 will-quit 回收子进程
@@ -156,6 +169,7 @@ if (!gotLock) {
   });
 
   app.on("will-quit", () => {
+    quitting = true;
     if (serverProcess && !serverProcess.killed) serverProcess.kill("SIGTERM");
   });
 }

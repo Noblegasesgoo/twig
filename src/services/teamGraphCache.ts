@@ -12,7 +12,7 @@ import { checkedPath, pathKey } from "./dataPaths.js";
 import { scanRoots } from "./teamScan.js";
 
 // Bump for changes to extraction or the wire format. Linking and queries run afresh.
-const version = "graph-2/" + ts.version;
+const version = "graph-3/" + ts.version;
 const maxFile = 128 * 1024 * 1024, maxRecord = 4 * 1024 * 1024, maxEntries = 100_000;
 const headerSize = 36; // SHA-256 lookup digest and uint32 payload length
 const unsafe = "本地图谱缓存位置不安全或不可访问，请检查目录和权限";
@@ -48,11 +48,31 @@ function location(repos: string[], create: boolean) {
   } catch { throw new Error(unsafe); }
 }
 
+// A per-index exclusive file serializes only the final check and mutation.
+// Never remove another writer's lock on contention.
+function locked(file: string, mutate: () => boolean) {
+  const lock = file + ".lock";
+  let fd: number;
+  try { fd = openSync(lock, "wx", 0o600); }
+  catch { throw new Error("图谱索引被占用或无法锁定，请确认没有并发操作并检查 .idx.lock 文件"); }
+  try { return mutate(); }
+  finally {
+    try { closeSync(fd); }
+    finally { unlinkSync(lock); }
+  }
+}
+
 export function clearGraphCache(repos: string[]) {
   const path = location(repos, false);
   if (!path?.st) return false;
-  try { unlinkSync(path.file); return true; }
-  catch { throw new Error(unsafe); }
+  return locked(path.file, () => {
+    try {
+      const current = checkFile(path.file);
+      if (!current || current.ino !== path.st!.ino || current.dev !== path.st!.dev) return false;
+      unlinkSync(path.file);
+      return true;
+    } catch { throw new Error(unsafe); }
+  });
 }
 
 // Only JSON data is accepted. Symbol references are indices, never names (overloads,
@@ -64,7 +84,7 @@ const record = z.strictObject({
     repo: str, source: str, server: flag, path: str, method: str, symbol: str.optional(), downstream: str.optional(),
   })),
   facts: z.strictObject({
-    symbols: z.array(z.strictObject({ name: str, line: n, end: n, owner: str.optional(), exported: z.array(str).optional() })),
+    symbols: z.array(z.strictObject({ name: str, line: n, end: n, owner: str.optional(), nonVirtual: flag.optional(), exported: z.array(str).optional() })),
     calls: z.array(z.strictObject({ from: n, target: n.optional(), name: str, line: n, module: str.optional(), owner: str.optional() })),
     imports: z.array(z.strictObject({ module: str, line: n })),
     types: z.array(z.strictObject({ name: str, bases: z.array(str) })).optional(),
@@ -260,11 +280,13 @@ export class GraphCache {
     closeSync(output);
     this.output = undefined;
     const file = this.checkedFile();
-    if (!this.unchanged(file)) return false;
-    if (!this.temp || !checkFile(this.temp)) return false;
-    renameSync(this.temp, file);
-    this.temp = undefined;
-    return true;
+    return locked(file, () => {
+      if (!this.unchanged(this.checkedFile())) return false;
+      if (!this.temp || !checkFile(this.temp)) return false;
+      renameSync(this.temp, file);
+      this.temp = undefined;
+      return true;
+    });
   }
 
   finish(partial = false) {

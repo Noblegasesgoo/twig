@@ -21,10 +21,16 @@ export const archiveEdits = z.array(z.discriminatedUnion("op", [
 function setCheck(source: string, label: string, checked: boolean) {
   let position: number | undefined;
   let fence: string | undefined;
+  let htmlEnd: RegExp | undefined;
   let childIndent = 4;
   const target = label.trim();
   // Markdown lines end at CR or LF, not at Unicode separators in the middle of a label.
-  for (const { 0: line, index } of source.matchAll(/[^\r\n]+/g)) {
+  for (const { 0: raw, index } of source.matchAll(/[^\r\n]+/g)) {
+    const line = index === 0 ? raw.replace(/^\uFEFF/, "") : raw;
+    if (htmlEnd) {
+      if (htmlEnd.test(line)) htmlEnd = undefined;
+      continue;
+    }
     const marker = /^ {0,3}(\x60{3,}|~{3,})([^\r\n]*)$/.exec(line);
     if (fence) {
       if (marker && marker[1].startsWith(fence) && /^[ \t]*$/.test(marker[2])) fence = undefined;
@@ -35,6 +41,17 @@ function setCheck(source: string, label: string, checked: boolean) {
     childIndent = 4;
     if (marker && !(marker[1][0] === "\x60" && marker[2].includes("\x60"))) {
       fence = marker[1];
+      continue;
+    }
+    // HTML comments and raw blocks can contain fenced code or checkbox examples.
+    if (/^ {0,3}<!--/.test(line)) {
+      if (!line.includes("-->")) htmlEnd = /-->/;
+      continue;
+    }
+    const rawTag = /^ {0,3}<(pre|script|style|textarea)(?=[ \t>]|$)/i.exec(line);
+    if (rawTag) {
+      const end = new RegExp("</" + rawTag[1] + ">", "i");
+      if (!end.test(line)) htmlEnd = end;
       continue;
     }
     const item = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|$)/.exec(line);
@@ -48,7 +65,7 @@ function setCheck(source: string, label: string, checked: boolean) {
     const match = /^\[[ xX]\][ \t]+([^\r\n]+)$/.exec(line.slice(item[0].length));
     if (!match || match[1].trim() !== target) continue;
     if (position !== undefined) throw new TeamError("conflict");
-    position = index + item[0].length + 1;
+    position = index + (raw.length - line.length) + item[0].length + 1;
   }
   if (position === undefined) throw new TeamError("conflict");
   if ((source[position] !== " ") === checked) return source;

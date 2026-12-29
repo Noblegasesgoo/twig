@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -1038,3 +1038,128 @@ it.skipIf(!process.env.TWIG_TEST_POSTGRESQL_URL || process.env.TWIG_TEST_DISPOSA
       expect(probes).toBe(1);
     } finally { service.close(); }
   }, 30000);
+
+it("缺失授权表的 v5 迁移在首次打开即失败并回退版本及新对象", () => {
+  const file = join(dir, "team.db");
+  new TeamRepositories(file).close();
+  const old = new Database(file);
+  try {
+    old.exec("DROP TABLE team_grants; DROP TABLE team_integrations; DROP TRIGGER team_record_change;" +
+      "DROP TRIGGER team_memory_change; DROP TRIGGER team_task_change; DROP TABLE team_changes; PRAGMA user_version=5");
+    expect(() => new TeamRepositories(file)).toThrow(/结构不完整/);
+    expect(old.pragma("user_version", { simple: true })).toBe(5);
+    expect(old.prepare("SELECT name FROM sqlite_schema WHERE name IN ('team_changes','team_integrations')").all()).toEqual([]);
+  } finally { old.close(); }
+});
+
+for (const kind of ["mysql", "postgresql"] as const) {
+  const url = process.env[kind === "mysql" ? "TWIG_TEST_MYSQL_URL" : "TWIG_TEST_POSTGRESQL_URL"];
+  const test = it.skipIf(!url || process.env.TWIG_TEST_DISPOSABLE !== "1");
+
+  test(kind + " 提交丢应答后重连核对公有和私有档案，离线时保留清单供重启恢复", () => {
+    vi.stubEnv("TWIG_TEAM_DATABASE_URL", url);
+    const project = randomUUID(), one = randomUUID(), two = randomUUID();
+    const home = join(dir, "home");
+    let service = new TeamService(home);
+    try {
+      service.addProject(project, project);
+      const token = service.addMember(one), peer = service.addMember(two);
+      service.grant(project, one, "editor");
+      service.grant(project, two, "editor");
+      const execute = TeamConnection.prototype.execute;
+      let fail: "before" | "after" | "offline" | undefined, offline = false;
+      vi.spyOn(TeamConnection.prototype, "execute").mockImplementation(function(this: TeamConnection, sql, params, timeout) {
+        if (offline) throw new Error("unreachable");
+        if (sql === "COMMIT" && fail) {
+          if (fail !== "before") execute.call(this, sql, params, timeout);
+          offline = fail === "offline";
+          fail = undefined;
+          throw new Error("connection lost");
+        }
+        return execute.call(this, sql, params, timeout);
+      });
+      const files = () => readdirSync(home, { recursive: true }).filter(name => String(name).endsWith(".json")).sort();
+      const markers = () => readdirSync(home).filter(name => name.startsWith(".twig-commit-"));
+      const record = { project, key: "a", kind: "progress", content: "first", expectedRevision: 0 } as const;
+      const msg = { project, content: "private", requestId: "one", to: two };
+      renameSync(home, home + "-old");
+      mkdirSync(home);
+      expect(() => service.publish(token, record)).toThrow(/存储/);
+      expect(() => service.sendMessage(token, msg)).toThrow(/存储/);
+      expect(readdirSync(home)).toEqual([]);
+      rmSync(home, { recursive: true });
+      renameSync(home + "-old", home);
+      expect(files()).toHaveLength(5);
+      for (const attempt of [() => service.publish(token, record), () => service.sendMessage(token, msg)]) {
+        fail = "before";
+        expect(attempt).toThrow(/存储/);
+        expect(files()).toHaveLength(5);
+        expect(markers()).toEqual([]);
+      }
+      fail = "after";
+      const first = service.publish(token, record);
+      expect(files()).toHaveLength(7);
+      expect(service.context(peer, { project }).items).toEqual([first]);
+      fail = "after";
+      service.sendMessage(token, msg);
+      expect(files()).toHaveLength(9);
+      expect(service.inboxStatus(peer, { project }).unread).toBe(1);
+      expect(markers()).toEqual([]);
+      fail = "offline";
+      expect(() => service.publish(token, { ...record, expectedRevision: 1 })).toThrow(/存储/);
+      expect(markers()).toHaveLength(1);
+      const before = files();
+      expect(before).toHaveLength(11);
+      service.close();
+      offline = false;
+      service = new TeamService(home);
+      expect(markers()).toEqual([]);
+      expect(files()).toEqual(before);
+      expect(service.history(peer, { project, key: record.key, kind: record.kind }).items).toHaveLength(2);
+      const archives = readdirSync(join(home, "records")).map(name => JSON.parse(readFileSync(join(home, "records", name), "utf8")));
+      expect(archives.map(row => row.kind).sort()).toEqual(["message", "progress", "progress", "unread"]);
+    } finally { service.close(); }
+  }, 30000);
+
+  test(kind + " 大量待交接任务撤权按批次写入，模拟每次往返 50 ms", () => {
+    vi.stubEnv("TWIG_TEAM_DATABASE_URL", url);
+    const project = randomUUID(), owner = randomUUID(), member = randomUUID();
+    const service = new TeamService(dir);
+    const db = new TeamRepositories(teamDatabaseConfig()!);
+    try {
+      service.addProject(project, project);
+      const token = service.addMember(owner), recipient = service.addMember(member);
+      service.grant(project, owner, "editor");
+      service.grant(project, member, "editor");
+      const count = 130;
+      for (let i = 0; i < count; i++) {
+        const task = { project, key: String(i) };
+        service.taskWrite(token, { ...task, action: "create", expectedRevision: 0, title: task.key });
+        const { lease } = service.taskWrite(token, { ...task, action: "claim", session: "a", expectedRevision: 1 });
+        service.taskWrite(token, { ...task, action: "handoff", lease, to: member, progress: "ready", expectedRevision: 2 });
+      }
+      const execute = TeamConnection.prototype.execute, timer = new Int32Array(new SharedArrayBuffer(4));
+      const spy = vi.spyOn(TeamConnection.prototype, "execute").mockImplementation(function(this: TeamConnection, sql, params, timeout) {
+        const result = execute.call(this, sql, params, timeout);
+        Atomics.wait(timer, 0, 0, 50);
+        return result;
+      });
+      service.revoke(member);
+      expect(spy.mock.calls.length).toBeLessThan(32);
+      spy.mockRestore();
+      expect(service.authenticate(recipient)).toBeNull();
+      const events = db.taskEvents(project, count * 3, count + 1);
+      expect(events.map(row => row.cursor)).toEqual(Array.from({ length: count }, (_, i) => count * 3 + i + 1));
+      expect(events.every(row => row.action === "release" && row.state === "todo")).toBe(true);
+      expect(db.taskHeads({ project }, 0, count).every(row => !row.assigned && row.event.revision === 4)).toBe(true);
+      const audit = db.audit({ project }, count + 1).filter(row => row.action === "task.release");
+      expect(audit).toHaveLength(count);
+      const read = (folder: string) => readdirSync(join(dir, folder)).map(file =>
+        JSON.parse(readFileSync(join(dir, folder, file), "utf8")));
+      expect(read("audit").filter(row => row.action === "task.release").sort((a, b) => b.id - a.id)).toEqual(audit);
+      expect(read("tasks").filter(row => row.action === "release").sort((a, b) => a.cursor - b.cursor)).toEqual(events);
+      expect(db.changes(project, null, count * 4 + 1)?.filter(row => row.type === "task" && row.action === "release"))
+        .toHaveLength(count);
+    } finally { db.close(); service.close(); }
+  }, 90000);
+}

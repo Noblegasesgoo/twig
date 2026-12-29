@@ -41,19 +41,19 @@ function archives(folder: string) {
 }
 
 it("从库 5 升级保留原记录、任务游标与授权，不为旧事件推断跨表顺序", () => {
-  // 只运行到原有的 v5 迁移，再用原先的写入路径生成带文件的旧库。
-  const exec = Database.prototype.exec;
-  const stopAtFive = vi.spyOn(Database.prototype, "exec").mockImplementation(function(this: Database.Database, sql) {
-    return this.pragma("user_version", { simple: true }) === 5 ? this : exec.call(this, sql);
-  });
+  // 从完整的文件与库双写夹具还原 v5，避免绕过迁移提交前的结构校验。
   init();
-  stopAtFive.mockRestore();
   const spec = service.publish(alice, record);
   const note = service.memoryWrite(alice, memory);
   service.taskWrite(alice, task);
   service.close();
-  const legacy = new Database(file, { readonly: true });
-  try { expect(legacy.pragma("user_version", { simple: true })).toBe(5); }
+  const legacy = new Database(file);
+  try {
+    legacy.exec(`DROP TRIGGER team_record_change; DROP TRIGGER team_memory_change; DROP TRIGGER team_task_change;
+      DROP TABLE team_changes; DROP TABLE team_integrations; DROP INDEX team_tasks_assigned;
+      CREATE INDEX team_tasks_assigned ON team_tasks(assignee,project); PRAGMA user_version=5;`);
+    expect(legacy.pragma("user_version", { simple: true })).toBe(5);
+  }
   finally { legacy.close(); }
 
   repo = new TeamRepositories(file);

@@ -5,7 +5,8 @@ import type { BriefItem } from "../domain/brief.js";
 import { assertFeatureKey, SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
 import { schemaVersion } from "../storage/db.js";
 import type { Repositories } from "../storage/repositories.js";
-import { ArchiveService } from "./archiveService.js";
+import { pendingConflicts } from "./merge3.js";
+import { ArchiveService, parseIndexLine } from "./archiveService.js";
 import { BranchService } from "./branchService.js";
 import { briefTerm, packBrief } from "./brief.js";
 import { briefGraph } from "./briefGraph.js";
@@ -34,12 +35,24 @@ function safe(line: string) {
 // Keep physical line numbers for citations. A Markdown example cannot create
 // a task, a session or a pending check. Drop entire PEM blocks, not just markers.
 function* visibleLines(lines: string[]) {
-  let fence = "", privateKey = false;
-  for (const [i, line] of lines.entries()) {
+  let fence = "", privateKey = false, comment = false;
+  for (const [i, raw] of lines.entries()) {
+    let line = raw;
     if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i.test(line)) privateKey = true;
     if (privateKey) {
       if (/-----END [A-Z0-9 ]*PRIVATE KEY-----/i.test(line)) privateKey = false;
       continue;
+    }
+    if (!fence && (comment || line.includes("<!--"))) {
+      let visible = "", start = 0;
+      while (start < line.length) {
+        const next = line.indexOf(comment ? "-->" : "<!--", start);
+        if (!comment) visible += line.slice(start, next < 0 ? undefined : next);
+        if (next < 0) break;
+        start = next + (comment ? 3 : 4);
+        comment = !comment;
+      }
+      line = visible;
     }
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
     if (fence) {
@@ -115,17 +128,18 @@ function collect(repos: Repositories, { root, feature_key: key, query }: z.infer
   try { onDisk = archive.listFeatureKeysOnDisk().includes(key); }
   catch { unavailable = "功能目录路径不安全或无法读取"; }
   const index = `${dir}/开发索引.md`;
-  let row: string[] | undefined;
+  let row: ReturnType<typeof parseIndexLine>;
+  let indexLine = 0;
   if (!feature) {
-    for (const { line } of visibleLines(read(index, false, true).split(/\r?\n/))) {
-      const cols = line.split("|", 4);
-      if (line.startsWith("|") && cols[2]?.trim() === `features/${key}/`) { row = cols; break; }
+    for (const { line, index: i } of visibleLines(read(index, false, true).split(/\r?\n/))) {
+      const candidate = parseIndexLine(line);
+      if (candidate?.key === key) { row = candidate; indexLine = i + 1; break; }
     }
   }
   if (!feature && !onDisk && !row) throw new Error("功能尚未登记或建档，请核对功能标识");
-  const title = feature?.title || row?.[1]?.trim() || key;
+  const title = feature?.title || row?.title || key;
   const blocked = new BranchService(repos, project).blockedBy(key, feature?.dependsOn ?? []);
-  const status = blocked.length ? "排队中" : feature?.status || row?.[3]?.trim() || (onDisk ? "待澄清" : "未建档");
+  const status = blocked.length ? "排队中" : feature?.status || row?.status || (onDisk ? "待澄清" : "未建档");
   // These fields are independent. Free-form titles cannot displace state or
   // turn the rest of the header into a fenced code block.
   const details = [title];
@@ -135,7 +149,7 @@ function collect(repos: Repositories, { root, feature_key: key, query }: z.infer
   const state = safe(status) ? status : "状态待核对";
   const partial = fields.length !== details.length || state !== status;
   truncated ||= partial;
-  items.push({ kind: "feature", key, source: feature ? "sqlite:features" : row ? index : folder,
+  items.push({ kind: "feature", key, source: feature ? "sqlite:features" : row ? index + ":" + indexLine : folder,
     text: [state, ...fields].join("\n"), ...(partial && { excerpt: true }) });
 
   // A read must not refresh the registration or migrate managed archives.
@@ -152,7 +166,11 @@ function collect(repos: Repositories, { root, feature_key: key, query }: z.infer
   }
   const snapshot = repos.latestSpec(project.id);
   const template = snapshot?.template ? new Set(snapshot.template.split(/\r?\n/).map(s => s.trim())) : undefined;
-  add("spec", "开发规范", spec, read(spec, true), true, template);
+  const rules = read(spec, true);
+  if (pendingConflicts(rules.replace(/^\uFEFF/, ""))) {
+    truncated = true;
+    warn(spec, "开发规范存在未裁决冲突，已跳过摘录，请先核对原文", true);
+  } else add("spec", "开发规范", spec, rules, true, template);
   const convention = `${dir}/项目约定.md`;
   add("convention", "项目约定", convention, read(convention, true, true), true);
   // Match directory spelling exactly even on a case-insensitive volume.
@@ -195,14 +213,17 @@ function collect(repos: Repositories, { root, feature_key: key, query }: z.infer
   const sessions = `${folder}/会话记录.md`;
   const log = onDisk ? read(sessions, false, true).split(/\r?\n/) : [];
   let last: { seq: number; index: number } | undefined;
-  for (const { line, index } of visibleLines(log)) {
+  const visible = Array.from(visibleLines(log));
+  for (const { line, index } of visible) {
     const heading = line.match(/^ {0,3}#{2,3}\s+S-(\d+)(?:[：:\s]|$)/i);
     if (!heading) continue;
     const seq = Number(heading[1]);
     if (Number.isSafeInteger(seq) && seq > 0) last = { seq, index };
   }
   if (last && last.seq >= (latest?.seq ?? 0) && last.seq !== handoffSeq) {
-    add("session", `S-${last.seq}`, `${sessions}:${last.index + 1}`, log.slice(last.index).join("\n"));
+    const { seq, index } = last;
+    add("session", `S-${seq}`, `${sessions}:${index + 1}`,
+      visible.filter(l => l.index >= index).map(l => l.line).join("\n"));
   } else if (latest && latest.seq !== handoffSeq) {
     add("session", `S-${latest.seq}`, "sqlite:sessions", latest.title + "\n" + latest.content);
   }

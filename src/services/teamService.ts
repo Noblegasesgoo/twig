@@ -21,10 +21,11 @@ import { claimable, currentTask, validTaskCommand, verifiedLease, writeTask } fr
 import { teamDatabaseConfig } from "../storage/teamConnection.js";
 import { TeamRepositories, TeamUpgradeRequired } from "../storage/repositories.js";
 import { checkedPath } from "./dataPaths.js";
-import { TeamError, safe, parse, id, key, nonblank, digest } from "./teamAdmin.js";
+import { TeamError, safe, parse, id, key, nonblank, digest, rejectCredential } from "./teamAdmin.js";
 import { TeamWorkbench } from "./teamWorkbench.js";
 import { latestRuns, reportRun, runInputs } from "./teamRuns.js";
 import type { TeamRun, TeamRunPage } from "../domain/types.js";
+import { recoverTeamFiles } from "./teamWrites.js";
 import { teamReadiness, type TeamStorageIdentity } from "./teamReadiness.js";
 
 export { TeamError };
@@ -66,8 +67,12 @@ export const teamInputs = {
     : value.content !== undefined && value.source !== undefined),
   memorySearch: z.strictObject({
     project: id, scope: scope.optional(), feature, query: nonblank(256).optional(),
+    before: z.strictObject({ key, revision: z.int().positive() }).optional()
+      .describe("同一项目或功能范围内从上一页末条的 key 和 revision 继续，不能与 offset 同用"),
     includeInactive: z.boolean().optional().describe("同时返回已过期和已作废的最新版本"), ...page,
-  }).refine(value => !value.feature || !value.scope || value.scope === "feature"),
+  }).refine(value => !value.feature || !value.scope || value.scope === "feature")
+    .refine(value => !value.before || (value.offset === undefined &&
+      (value.scope === "project" || (value.scope === "feature" && !!value.feature)))),
   memoryHistory: z.strictObject({ ...memoryKey, ...page }).refine(validScope),
   ...editInputs,
   taskCheck: z.strictObject({ project: id, key, scope: taskScope.optional() }),
@@ -104,7 +109,7 @@ function memoryRecord({ invalidated, ...event }: TeamMemoryEvent, now: string): 
 }
 
 export class TeamService extends TeamWorkbench {
-  private readonly storageIdentity: TeamStorageIdentity;
+  protected readonly storageIdentity: TeamStorageIdentity;
 
   readiness() { return teamReadiness(this.repos, this.dir, this.storageIdentity); }
 
@@ -130,7 +135,12 @@ export class TeamService extends TeamWorkbench {
     });
     this.repos = safe(() => {
       if (config) {
-        try { return new TeamRepositories(config); }
+        try {
+          const repos = new TeamRepositories(config);
+          try { recoverTeamFiles(repos, this.dir, this.storageIdentity); }
+          catch (error) { repos.close(); throw error; }
+          return repos;
+        }
         catch (error) {
           if (error instanceof TeamUpgradeRequired) throw new TeamError("upgrade_required");
           throw error;
@@ -394,7 +404,9 @@ export class TeamService extends TeamWorkbench {
 
   publish(token: string, input: TeamPublishInput): TeamRecord {
     return this.appendFile(token, "records", (author, fileId) => {
-      const { project, kind, key, content, expectedRevision } = parse(teamInputs.publish, input);
+      const value = parse(teamInputs.publish, input);
+      rejectCredential(token, value);
+      const { project, kind, key, content, expectedRevision } = value;
       requirePermission(this.repos, project, author, "records");
       if (kind === "spec" && this.policy(project).requireReview) throw new TeamError("review_required");
       if (this.repos.revision(project, kind, key) !== expectedRevision) throw new TeamError("conflict");
@@ -430,6 +442,7 @@ export class TeamService extends TeamWorkbench {
   memoryWrite(token: string, input: TeamMemoryWriteInput): TeamMemoryRecord {
     return this.appendFile(token, "memories", (author, fileId) => {
       const value = parse(teamInputs.memoryWrite, input);
+      rejectCredential(token, value);
       const { project, scope, feature, key, expectedRevision, reason, invalidate = false } = value;
       requirePermission(this.repos, project, author, "memory");
       const createdAt = new Date().toISOString();
@@ -446,6 +459,7 @@ export class TeamService extends TeamWorkbench {
         ...identity, content, source, ...(expiresAt && { expiresAt }), ...(reason && { reason }),
         revision: expectedRevision + 1, author, createdAt, invalidated: invalidate,
       };
+      rejectCredential(token, event);
       this.repos.appendMemory(event, fileId);
       return memoryRecord(event, createdAt);
     });
@@ -522,13 +536,18 @@ export class TeamService extends TeamWorkbench {
       let query: TeamTaskWriteInput;
       if ("candidates" in input) {
         const policy = this.policy(input.project);
+        this.checkScheduledClaim(input, policy.revision);
         query = selectClaim(this.repos, input, token, author, scope => this.allowedScope(policy, scope));
-      } else query = input;
+      } else {
+        rejectCredential(token, input);
+        query = input;
+      }
       if (query.to && !permitted(this.repos, input.project, query.to, "tasks")) throw new TeamError("invalid");
       this.checkGate(query);
       this.checkCapture(query, author);
       const change = writeTask(this.repos, query, author, fileId);
       if (typeof change === "string") throw new TeamError(change);
+      rejectCredential(token, change.event);
       lease = change.lease;
       return change.event;
     });

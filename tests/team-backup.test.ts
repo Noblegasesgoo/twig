@@ -331,3 +331,25 @@ it("恢复后保留交付决定和审计，成员仍无法读取管理员备注"
   expect(JSON.stringify(service.delivery(token, task))).not.toContain(note);
   expect(JSON.stringify(service.adminReports(admin, { project }))).toContain("delivery.confirm");
 });
+
+it.each(["record", "memory", "personal", "private", "invitation"])("备份拒绝来源不一致的变更或缺失创建事件 %s", mode => {
+  service.addProject("other", "另一个项目");
+  service.memoryWrite(token, { project, key: "m", scope: "project", source: "docs", content: "one", expectedRevision: 0 });
+  service.memoryWrite(token, { project, key: "m", scope: "personal", source: "docs", content: "two", expectedRevision: 0 });
+  service.hostPermissions({ project, member, action: "update", denied: ["records"], expectedRevision: 0 });
+  service.inviteCreate({ project, member: "new", role: "reader", ttlMinutes: 10 });
+  const db = new Database(join(home, "team.db"));
+  try {
+    if (mode === "invitation") {
+      db.exec("DELETE FROM team_invitation_events WHERE action='create'");
+      unlinkSync(first(home, "invitations"));
+    } else if (mode === "private") {
+      db.exec("UPDATE team_changes SET record_id=(SELECT id FROM team_records WHERE kind='permissions') WHERE record_id IS NOT NULL");
+    } else if (mode === "personal") {
+      db.exec("UPDATE team_changes SET memory_id=(SELECT id FROM team_memories WHERE scope='personal') WHERE memory_id IS NOT NULL");
+    } else db.exec("UPDATE team_changes SET project='other' WHERE " + mode + "_id IS NOT NULL");
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally { db.close(); }
+  expect(() => backupTeam(home, backup)).toThrow();
+  expect(existsSync(backup)).toBe(false);
+});

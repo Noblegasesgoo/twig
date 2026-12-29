@@ -120,3 +120,23 @@ it("交接响应成员不在名单时拒绝报成功，提示查询真实任务�
   expect(result).toMatchObject({ code: 1, out: "", err: expect.stringMatching(/交接响应异常/) });
   expect(team.taskList(owner, { project, key: task }).items).toMatchObject([{ state: "handoff", to: "peer" }]);
 }, 20000);
+
+it.each(["rulesChanged", "hasUnscopedLeases"])("调度后领取前出现 %s 时写锁内暂停，显式领取仍可用", async flag => {
+  apply();
+  const schedule = team.schedule(owner, root);
+  const original = team.autoClaim.bind(team);
+  vi.spyOn(team, "autoClaim").mockImplementationOnce((token, input) => {
+    if (flag === "rulesChanged") team.publish(peer, { project, key: "new", content: "更新", kind: "spec", expectedRevision: 0 });
+    else {
+      team.taskWrite(peer, { project, key: "other", action: "create", title: "其他", expectedRevision: 0 });
+      team.taskWrite(peer, { project, key: "other", action: "claim", session: "peer", expectedRevision: 1 });
+    }
+    return original(token, input);
+  });
+  expect(await claim()).toMatchObject({ code: 1, out: "" });
+  expect(existsSync(file)).toBe(false);
+  expect(team.schedule(owner, root)[flag]).toBe(true);
+  const { candidates } = schedule;
+  expect(team.taskEvents(owner, { project }).items.filter(row => row.key === candidates[0].key)).toHaveLength(1);
+  expect(team.autoClaim(owner, { project, candidates, optIn: true, session }).revision).toBe(2);
+}, 20000);

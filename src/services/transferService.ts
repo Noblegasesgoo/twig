@@ -75,6 +75,7 @@ export function handoff(repos: Repositories, root: string | undefined, key: stri
   let undo: (() => void) | undefined;
   try {
     return repos.transaction(() => {
+      archive.assertFeatureDir(key);
       const lock = repos.getLock(project.id, key);
       if (session && lock && session !== lock.sessionId) throw new Error(`主处理锁被 ${lock.sessionId} 持有，请只读旁观`);
       if (revision !== undefined) new Collaboration(repos, project).verify(key, session ?? "", revision);
@@ -197,7 +198,7 @@ function read(repos: Repositories, root: string | undefined, key: string, legacy
 
 export function resume(root: string | undefined, key: string, active?: Repositories) {
   validate(key);
-  if (active) return read(active, root, key, active.version === 6);
+  if (active) return active.read(() => read(active, root, key, active.version === 6));
   return withSnapshot((db, version) => {
     if (version > schemaVersion || version < 6) {
       throw new Error(`数据库 v${version} 无法只读恢复，请运行 twig doctor 核对版本（未迁移）`);

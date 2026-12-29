@@ -91,31 +91,38 @@ export class QualityService {
       const detached = process.platform !== "win32";
       let timedOut = false;
       let killer: ReturnType<typeof setTimeout> | undefined;
-      const out = { text: "" };
-      const err = { text: "" };
+      let output = "";
       const child = spawn(command, [], {
         cwd: this.project.rootPath,
         shell: true,
         detached,
         stdio: "pipe",
       });
-      const MAX_OUTPUT = 10 * 1024 * 1024; // 与原 exec maxBuffer 同量级，防输出撑爆内存
-      const collect = (buf: { text: string }) => (chunk: unknown) => {
-        const s = String(chunk);
-        if (buf.text.length < MAX_OUTPUT) buf.text += s;
-      };
-      child.stdout.on("data", collect(out));
-      child.stderr.on("data", collect(err));
+      // 让各管道的 StringDecoder 处理跨块 UTF-8，只保留足以提取末尾摘要的窗口。
+      const collect = (chunk: string) => { output = (output + chunk).slice(-64 * 1024); };
+      child.stdout.setEncoding("utf8").on("data", collect);
+      child.stderr.setEncoding("utf8").on("data", collect);
+      let closed: { code: number | null } | undefined;
       const finish = (wasTimedOut: boolean, exitCode: number | null) => {
         clearTimeout(timer);
-        if (killer) clearTimeout(killer);
+        if (killer) {
+          if (detached && child.pid) {
+            try {
+              process.kill(-child.pid, 0);
+              // shell 已退出但同组仍有进程。等兜底完成，避免 CLI 先退出。
+              closed = { code: exitCode };
+              return;
+            } catch { /* 进程组已退出 */ }
+          }
+          clearTimeout(killer);
+        }
         resolve({
           name,
           command,
           timedOut: wasTimedOut,
           durationMs: Date.now() - started,
           exitCode,
-          outputTail: tail(`${out.text}\n${err.text}`),
+          outputTail: tail(output),
         });
       };
       child.on("error", () => finish(false, null)); // 进程未能启动（command 不可执行等）
@@ -132,7 +139,11 @@ export class QualityService {
         timedOut = true;
         killGroup("SIGTERM");
         // 宽限 5s 后兜底 SIGKILL：防忽略 TERM 的进程（如陷在 native 调用里的 JVM）残留
-        killer = setTimeout(() => killGroup("SIGKILL"), 5000);
+        killer = setTimeout(() => {
+          killer = undefined;
+          killGroup("SIGKILL");
+          if (closed) finish(true, closed.code);
+        }, 5000);
       }, timeoutMs);
     });
   }
@@ -140,7 +151,7 @@ export class QualityService {
 
 /** 输出尾部摘要：取最后若干行并截断，作为失败定位证据。 */
 function tail(output: string): string {
-  const lines = output.replace(/\s+$/, "").split("\n").filter((l) => l.trim() !== "");
+  const lines = output.trimEnd().split("\n").filter((l) => l.trim() !== "");
   let text = lines.slice(-OUTPUT_TAIL_LINES).join("\n").trim();
   if (text.length > OUTPUT_TAIL_MAX_CHARS) text = "…" + text.slice(-OUTPUT_TAIL_MAX_CHARS);
   return text;

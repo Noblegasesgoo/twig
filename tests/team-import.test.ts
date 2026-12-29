@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, writeFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -282,4 +282,25 @@ it("提案已提交但 HTTP 连接中断，提示先核对且不会重复提交"
     expect(drafts).toHaveLength(1);
     expect(JSON.parse(drafts[0].content).content).toEqual(workflow());
   } finally { await new Promise<void>(resolve => proxy.close(() => resolve())); }
+}, 30000);
+
+it("导入 BOM、CRLF 后 write 和 patch 对齐进度页首、索引和档案", async () => {
+  const text = "\uFEFF# 当前进度\r\n\r\n- 当前状态：验证中\r\n\r\n## 历史\r\n- 当前状态：验证中\r\n";
+  writeFileSync(document("当前进度"), text);
+  await success(await plan(archive), editor);
+  team.archiveWrite(editor, { ...feature, expectedRevision: 1, status: "已完成" });
+  const verify = (status: string, revision: number) => {
+    const progress = text.replace("验证中", status);
+    expect(team.archiveRead(reader, feature)).toMatchObject({ revision, status, documents: { progress } });
+    const record = records().find(row => row.revision === revision);
+    expect(JSON.parse(record.content)).toMatchObject({ status, documents: { progress } });
+  };
+  verify("已完成", 2);
+  expect(() => team.archivePatch(editor, { ...feature, expectedRevision: 2, status: "验证中", operations: [
+    { op: "replace", document: "progress", before: "已完成", after: "不一致" },
+  ] })).toThrow(expect.objectContaining({ code: "invalid" }));
+  team.archivePatch(editor, { ...feature, expectedRevision: 2, status: "验证中", operations: [
+    { op: "append", document: "sessions", text: "重新验证" },
+  ] });
+  verify("验证中", 3);
 }, 30000);

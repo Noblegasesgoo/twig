@@ -55,10 +55,10 @@ function digest(data: unknown) {
 export class Collaboration {
   constructor(private repos: Repositories, private project: Project) {}
 
-  private revision(key: string, lock: ReturnType<Repositories["scopedLocks"]>[number] | undefined, blockedBy?: string[]) {
+  private revision(key: string, lock: ReturnType<Repositories["scopedLocks"]>[number] | undefined, blockedBy?: string[], index?: ReturnType<ArchiveService["indexRows"]>) {
     const id = this.project.id;
     const feature = this.repos.getFeature(id, key);
-    const registration = feature ?? new ArchiveService(this.project).indexRow(key);
+    const registration = feature ?? (index ?? new ArchiveService(this.project).indexRows()).get(key);
     return digest([this.project, key, lock, registration, feature?.dependsOn.map(d => this.repos.getFeature(id, d)?.status),
       blockedBy ?? new BranchService(this.repos, this.project).blockedBy(key, feature?.dependsOn ?? []), this.repos.latestSessionId(id, key)]);
   }
@@ -116,7 +116,8 @@ export class Collaboration {
     const rows = this.repos.listFeatures(p.id);
     const trace = dependencyTrace(rows);
     const service = new FeatureService(this.repos, p, staleLockHours);
-    const states = service.listSummaries(rows);
+    const index = new ArchiveService(p).indexRows();
+    const states = service.listSummaries(rows, index);
     const waiting = new Map<string, string[]>();
     for (const f of states) {
       for (const dep of new Set(f.blockedBy)) {
@@ -126,7 +127,7 @@ export class Collaboration {
     }
     const details = (f: typeof states[number], session?: string) => ({
       ...recommend(f, session), waitingOnMe: waiting.get(f.key) ?? [], trace: trace(f.key, f.blockedBy),
-      revision: this.revision(f.key, byKey.get(f.key), f.blockedBy),
+      revision: this.revision(f.key, byKey.get(f.key), f.blockedBy, index),
     });
     const warning = file.name !== p.name || file.archiveRoot !== p.archiveRoot || file.specFile !== p.specFile ||
       file.archiveLocation !== p.archiveLocation ? "配置与登记不同，按登记读取。请先运行 twig doctor 核对后再初始化" : undefined;

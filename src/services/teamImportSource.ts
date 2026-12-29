@@ -3,7 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { assertFeatureKey, FEATURE_STATUSES, SPEC_UPGRADE_FEATURE_KEY, type Project, type SixFile, type TeamArchive } from "../domain/types.js";
 import { twigHomePath } from "../storage/db.js";
-import { ArchiveService, syncProgressStatus } from "./archiveService.js";
+import { ArchiveService, progressStatusFields } from "./archiveService.js";
 import { checkManaged, dataFile, within } from "./backupService.js";
 import { checkedPath, configuredPath, pathKey, readText, snapshotRead } from "./dataPaths.js";
 import { pendingConflicts } from "./merge3.js";
@@ -124,23 +124,6 @@ function indexEntry(index: string, key: string) {
   return entry;
 }
 
-// 与团队同步逻辑一致：可选的一级标题之后，只取第一组列表元数据，正文中的示例和历史不参与。
-function progressStatus(progress: string) {
-  let first = true, status: string | undefined;
-  for (const line of progress.replace(/^\uFEFF/, "").split(/\r\n?|\n/)) {
-    if (!line.trim()) continue;
-    const heading = first && /^ {0,3}#[ \t]/.test(line);
-    first = false;
-    if (heading) continue;
-    const field = line.match(/^ {0,3}[-*][ \t]+([^:： \t][^:：]*)[:：][ \t]*([^\r\n]*)$/);
-    if (!field) break;
-    if (field[1].trim() !== "当前状态") continue;
-    if (status !== undefined) return undefined;
-    status = field[2];
-  }
-  return status;
-}
-
 export function readImportSource(root: string, selection: z.infer<typeof select>): Source {
   try {
     const input = select.parse(selection);
@@ -154,7 +137,8 @@ export function readImportSource(root: string, selection: z.infer<typeof select>
     if (!readdirSync(checkedPath(archive.featuresDir)).includes(key)) throw new SourceError("未找到同名功能目录");
     const file = (name: SixFile) => read(join(archive.featureDir(key), name));
     const progress = file("当前进度.md");
-    if (progressStatus(progress) !== status || progress !== syncProgressStatus(progress, status) ||
+    const fields = progressStatusFields(progress);
+    if (fields.length !== 1 || fields[0].value !== status ||
         (registeredStatus !== undefined && registeredStatus !== status)) {
       throw new SourceError("请核对开发索引、当前进度页首和本机登记的功能状态");
     }

@@ -109,7 +109,7 @@ export function doctor(root: string) {
     for (const lock of locks) {
       const age = Date.now() - lockTimestamp(lock.acquiredAt);
       if (!lock.sessionId || !Number.isFinite(age) || age < 0 || age > hours * 3600000) {
-        warn(`异常锁 ${lock.featureKey}（${lock.sessionId}，${lock.acquiredAt}），确认持有者失联后才执行 twig lock release --force --key ${lock.featureKey}`);
+        warn(`异常锁 ${lock.featureKey}（${lock.sessionId}，${lock.acquiredAt}），确认持有者失联后才执行 twig lock release --force --key ${lock.featureKey} --session recovery`);
       }
     }
   }

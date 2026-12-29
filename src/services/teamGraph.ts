@@ -39,19 +39,19 @@ function resolveModule(files: Map<string, Unit>, file: GraphNode, specifier: str
   const base = file.repo + "/" + path;
   const choices = [base];
   if (/\.jsx?$/.test(base)) choices.push(base.replace(/\.jsx?$/, ".ts"), base.replace(/\.jsx?$/, ".tsx"));
-  if (!posix.extname(path)) {
+  if (!/\.(?:[jt]sx?|vue)$/i.test(path)) {
     for (const suffix of [".ts", ".tsx", ".js", ".jsx", ".vue"]) choices.push(base + suffix, base + "/index" + suffix);
   }
   const present = choices.filter(name => files.has(name));
   return present.length === 1 ? files.get(present[0]) : undefined;
 }
 
-function endpoints(repo: string, source: string, body: string, mappingBases?: GraphUnit["mappingBases"]) {
+function endpoints(repo: string, source: string, body: string, input: ReturnType<typeof webGraphInput>) {
   const budget = new IndexBudget();
   budget.remaining = 1000;
   budget.final = true;
   const index = new KnowledgeIndex(budget, () => {}, safeScanText, kind => kind === "api");
-  const complete = index.inspect(repo, source, body, true, mappingBases).next().value;
+  const complete = index.inspect(repo, source, body, true, input).next().value;
   return { routes: index.fileLinks().routes, complete: complete === true };
 }
 
@@ -87,9 +87,10 @@ export function codeGraph(raw: unknown, updateIndex = false) {
 }
 
 function extract(repo: string, source: string, body: string, java: boolean): GraphFacts {
-  const { facts, routeText } = java ? { facts: javaFacts(source, body), routeText: body } : webGraphInput(source, body);
+  const input = java ? { facts: javaFacts(source, body), requests: [] } : webGraphInput(source, body);
+  const { facts } = input;
   if (facts.skipped) return { facts, routes: [], complete: true };
-  return { facts, ...endpoints(repo, source, routeText, facts.mappingBases) };
+  return { facts, ...endpoints(repo, source, body, input) };
 }
 
 class CodeGraph {
@@ -102,7 +103,8 @@ class CodeGraph {
   private implementations = new Map<string, string | null>();
   private declarations = new Map<string, string | null>();
   private servers: Index = new Map();
-  private ids = new Set<string>();
+  private ids = new Map<string, number>();
+  private nonVirtual = new Set<GraphNode>();
   private remaining: number;
   constructor(private readonly limits: typeof standard, private readonly cache?: GraphCache) { this.remaining = limits.facts; }
   missedFiles = false;
@@ -113,8 +115,9 @@ class CodeGraph {
   private node(kind: GraphNode["kind"], repo: string, source: string, line: number, name: string) {
     const file = repo + "/" + source;
     const base = kind === "file" ? file : file + ":" + line + "#" + name;
-    const id = this.ids.has(base) ? base + "~" + this.nodes.length : base;
-    this.ids.add(id);
+    const ordinal = this.ids.get(base) ?? 0;
+    this.ids.set(base, ordinal + 1);
+    const id = ordinal ? base + "~" + ordinal : base;
     const node = { id, kind, repo, source, line, name };
     this.nodes.push(node);
     return node;
@@ -166,6 +169,7 @@ class CodeGraph {
       this.symbols.set(symbol, node);
       for (const alias of symbol.exported ?? []) register(this.exports, file.id + "#" + alias, node);
       const owner = java ? repo + "/" + symbol.owner : file.id + "/" + (symbol.owner ?? "");
+      if (symbol.nonVirtual) this.nonVirtual.add(node);
       register(this.methods, owner + "#" + symbol.name, node);
     }
     for (const endpoint of routes) {
@@ -196,14 +200,16 @@ class CodeGraph {
 
   private javaTarget(repo: string, owner: string, name: string): Target | undefined {
     const key = repo + "/" + owner;
+    const node = this.methods.get(key + "#" + name);
+    if (this.declarations.get(key) === null || node === null) return;
+    if (node && this.nonVirtual.has(node)) return { node, evidence: "type" };
     const impl = this.implementations.get(key);
-    if (this.declarations.get(key) === null || impl === null) return;
+    if (impl === null) return;
     if (impl && this.declarations.get(impl)) {
       const target = this.methods.get(impl + "#" + name);
       if (target === null) return;
       if (target) return { node: target, evidence: "implementation" };
     }
-    const node = this.methods.get(key + "#" + name);
     if (node) return { node, evidence: "type" };
   }
 
@@ -265,6 +271,7 @@ class CodeGraph {
     this.implementations.clear();
     this.servers.clear();
     this.ids.clear();
+    this.nonVirtual.clear();
     const page = queryGraph(this.nodes, this.edges, options);
     return { ...page, truncated: page.truncated || this.incomplete,
       stats: { files, nodes: this.nodes.length, edges: this.edges.length,

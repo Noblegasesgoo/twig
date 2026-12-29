@@ -20,8 +20,8 @@ it("tracks Spring handlers, explicit receivers and calls through final fields de
   ].join("\r\n"));
   expect(facts.symbols).toEqual([
     { owner: "Controller", name: "create", line: 5, end: 10 },
-    { owner: "Controller", name: "check", line: 11, end: 11 },
-    { owner: "Controller", name: "clean", line: 12, end: 12 },
+    { owner: "Controller", name: "check", line: 11, end: 11, nonVirtual: true },
+    { owner: "Controller", name: "clean", line: 12, end: 12, nonVirtual: true },
   ]);
   expect(facts.calls.map(({ owner, name, line }) => [owner, name, line])).toEqual([
     ["Controller", "check", 7], ["OrderService", "save", 9], ["Controller", "clean", 9],

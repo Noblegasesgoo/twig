@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { backup } from "./services/backupService.js";
@@ -12,10 +12,11 @@ import { formatHandoff, formatResume } from "./transferFormat.js";
 import { plannedUpgrade } from "./services/upgradeService.js";
 import { Collaboration, readLocal } from "./services/collaboration.js";
 import { actionLabels } from "./services/nextActions.js";
-import { acquireProjectLock } from "./services/lockService.js";
+import { acquireProjectLock, releaseProjectLock } from "./services/lockService.js";
 import { openDb } from "./storage/db.js";
 import { Repositories } from "./storage/repositories.js";
-import { ProjectResolver, readProjectFile } from "./services/projectResolver.js";
+import { checkedPath, readText } from "./services/dataPaths.js";
+import { ProjectResolver, readProjectFile, validateProjectFile, assertProjectCurrent } from "./services/projectResolver.js";
 import { SpecService } from "./services/specService.js";
 import { FeatureService } from "./services/featureService.js";
 import { HandoffService } from "./services/handoffService.js";
@@ -28,7 +29,7 @@ import { formatHeldAge } from "./services/featureService.js";
 import { registerTeamCommands } from "./teamCli.js";
 import { packageVersion } from "./version.js";
 import type { ProjectFile, QualityRunReport } from "./domain/types.js";
-import { assertArchiveLocation, checkSession } from "./domain/types.js";
+import { assertArchiveLocation, assertWorkKey, checkSession } from "./domain/types.js";
 import { archiveDirFor, archiveRel } from "./services/archivePaths.js";
 
 let active: Repositories | undefined;
@@ -141,44 +142,51 @@ program
   .option("--no-agents-md", "不修改 AGENTS.md")
   .option("--hook", "同时安装 post-commit 自动同步钩子（等价 twig hook install）")
   .action((opts) => {
-    const repos = writable();
-    const root = resolve(opts.root);
-    mkdirSync(root, { recursive: true });
-    // 旧配置文件迁移：.devguard.json → .twig.json（存在 .twig.json 时不动作）
-    const configPath = join(root, ".twig.json");
+    const root = existsSync(opts.root) ? realpathSync(opts.root) : resolve(opts.root);
+    const configPath = checkedPath(join(root, ".twig.json"));
     const legacyConfig = join(root, ".devguard.json");
-    let migrated = false;
-    if (!existsSync(configPath) && existsSync(legacyConfig)) {
-      renameSync(legacyConfig, configPath);
-      migrated = true;
-    }
-    // 既有配置整体保留（质量命令等自定义字段不丢）；存储位置未显式指定时沿用既有值
-    const existing: Partial<ProjectFile> = existsSync(configPath)
-      ? (JSON.parse(readFileSync(configPath, "utf8")) as Partial<ProjectFile>)
-      : {};
-    const archiveRoot = opts.archiveRoot ?? existing.archiveRoot ?? "doc/development";
-    const specFile = opts.specFile ?? existing.specFile ?? `${archiveRoot}/通用开发工作流规范.md`;
-    const name = opts.name ?? existing.name ?? basename(root);
-    const archiveLocation = assertArchiveLocation(opts.archiveLocation ?? existing.archiveLocation ?? "project");
-    const file: ProjectFile = { ...existing, name, archiveRoot, specFile, archiveLocation };
+    const migrated = !existsSync(configPath) && existsSync(checkedPath(legacyConfig));
+    const existing: Partial<ProjectFile> = migrated || existsSync(configPath)
+      ? JSON.parse(readText(migrated ? legacyConfig : configPath)) : {};
+    if (!existing || Array.isArray(existing) || typeof existing !== "object") throw new Error("项目配置必须是 JSON 对象");
+    // 打开可写库前先校验原始路径与参数。缺失字段再从该根目录的登记补齐。
+    const defaults = { name: basename(root), archiveRoot: "doc/development", specFile: "doc/development/通用开发工作流规范.md" };
+    const configured = (registered?: ProjectFile) => {
+      const archiveRoot = opts.archiveRoot ?? existing.archiveRoot ?? registered?.archiveRoot ?? defaults.archiveRoot;
+      const specFile = opts.specFile ?? existing.specFile ?? registered?.specFile ?? `${archiveRoot}/通用开发工作流规范.md`;
+      const name = opts.name ?? existing.name ?? registered?.name ?? defaults.name;
+      const archiveLocation = assertArchiveLocation(opts.archiveLocation ?? existing.archiveLocation ?? registered?.archiveLocation ?? "project");
+      return { ...existing, name, archiveRoot, specFile, archiveLocation };
+    };
+    validateProjectFile({ ...defaults, ...existing });
+    validateProjectFile(configured());
+    const repos = writable();
+    const file = configured(repos.getProjectByRoot(root));
+    validateProjectFile(file);
+    const { archiveRoot, name, archiveLocation } = file;
+    mkdirSync(root, { recursive: true });
     const resolver = new ProjectResolver(repos);
     const project = resolver.register(root, file, existing);
     const copied = resolver.copied;
+    if (migrated) renameSync(legacyConfig, configPath);
     writeFileSync(configPath, JSON.stringify(file, null, 2) + "\n");
 
     const archive = new ArchiveService(project);
     // 播种规范并物化到档案载体（project 模式 = 仓库文件；twig 模式 = ~/.twig/archives/ 下文件）
     const spec = new SpecService(repos);
     const version = spec.seedFor(project);
-    if (!existsSync(archive.specPath)) {
+    const created: string[] = [];
+    if (!archive.existingSpecPath()) {
       mkdirSync(dirname(archive.specPath), { recursive: true });
-      writeFileSync(archive.specPath, spec.getSpec(project).content);
+      writeFileSync(archive.specPath, spec.getSpec(project).content, { flag: "wx" });
+      created.push(archive.specPath);
     }
     if (!repos.getFileHash(project.id, archiveRel(project, archive.specPath))) {
       new SyncService(repos, project).recordFile(archive.specPath);
     }
+    if (!existsSync(checkedPath(archive.indexFile))) created.push(archive.indexFile);
     archive.ensureIndex();
-    archive.gitAdd([archive.specPath, archive.indexFile]);
+    archive.gitAdd(created);
 
     // 换机状态重建：db 无记录的功能 key 从 features/ 目录与开发索引回写（db 为准，幂等）
     const rebuild = new FeatureService(repos, project).rebuildFromArchive();
@@ -187,11 +195,11 @@ program
       for (const r of rebuild.restored) {
         console.log(`  - ${r.key} [${r.status}]${r.title !== r.key ? ` ${r.title}` : ""}`);
       }
-      for (const n of rebuild.notes) console.log(`  注：${n}`);
     } else {
       console.log("✔ 状态重建：无（功能均已有 db 记录，db 为准）");
     }
 
+    for (const n of rebuild.notes) console.log(`  注：${n}`);
     let agentsMd = "（跳过 --no-agents-md）";
     const dgPath = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
     if (opts.agentsMd) agentsMd = writeAgentsEntry(root, archive.baseDir, dgPath);
@@ -254,11 +262,13 @@ program
   .action(async (opts) => {
     const repos = writable();
     const { project, file } = new ProjectResolver(repos).resolve(opts.root);
+    let qualityPassed = true;
     if (opts.withQuality) {
       const q = await new QualityService(repos, project).run();
+      qualityPassed = q.ok;
       console.log(formatQualityReport(q));
     }
-    const report = new HandoffService(repos, project, file.staleLockHours).check();
+    const report = new HandoffService(repos, project, file.staleLockHours).check(qualityPassed);
     if (report.evidence?.state === "current") console.log(report.evidence.message);
     for (const i of report.issues) {
       console.log(`${i.level === "error" ? "[FAIL]" : "[WARN]"} [${i.check}] ${i.message}`);
@@ -293,6 +303,7 @@ program
   .option("--append <text>", "追加新验收项（未勾选状态，可重复）", collect, [] as string[])
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    assertWorkKey(opts.key);
     const repos = writable();
     if (opts.check.length + opts.uncheck.length + opts.append.length === 0) {
       console.error("错误：至少提供一个 --check / --uncheck / --append");
@@ -397,7 +408,7 @@ program
   .action((opts) => {
     console.log(readLocal(r => {
       const project = new ProjectResolver(r).lookup(opts.root);
-      readProjectFile(project);
+      assertProjectCurrent(project, true);
       return new SpecService(r).getSpec(project).content;
     }));
   });
@@ -413,6 +424,7 @@ program
   .option("--depends-on <keys>", "依赖的功能 key，逗号分隔", (v: string) => v.split(",").map((s) => s.trim()).filter(Boolean), [] as string[])
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    assertWorkKey(opts.key);
     const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const r = new BranchService(repos, project).startFeature(opts.key, opts.type, opts.session, opts.title, opts.dependsOn, opts.base);
@@ -429,6 +441,7 @@ program
   .option("--title <title>")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    assertWorkKey(opts.key);
     const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const f = new FeatureService(repos, project).updateStatus(opts.key, opts.status, opts.session, opts.title);
@@ -445,6 +458,7 @@ program
   .option("--ended-at <time>")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    assertWorkKey(opts.key);
     const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const r = new FeatureService(repos, project).appendSession(opts.key, opts.title, opts.content, opts.startedAt, opts.endedAt ?? null);
@@ -459,6 +473,7 @@ program
   .requiredOption("--body <body>", "背景/选项/决策与理由/影响/确认依据")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
+    assertWorkKey(opts.key);
     const repos = writable();
     const { project } = new ProjectResolver(repos).resolve(opts.root);
     const r = new FeatureService(repos, project).appendDecision(opts.key, opts.title, opts.body);
@@ -485,14 +500,14 @@ program
       console.log(JSON.stringify(r));
       process.exit(r.acquired ? 0 : 1);
     }
-    const { project } = new ProjectResolver(repos).resolve(opts.root);
-    const svc = new FeatureService(repos, project);
     checkSession(opts.key, opts.session);
     if (opts.revision !== undefined) {
-      const released = new Collaboration(repos, project).release(opts.key, opts.session, opts.revision);
+      const released = releaseProjectLock(repos, opts.root, opts.key, opts.session, opts.revision);
       console.log(JSON.stringify({ released, forced: false }));
       process.exit(released ? 0 : 1);
     }
+    const { project } = new ProjectResolver(repos).resolve(opts.root);
+    const svc = new FeatureService(repos, project);
     if (opts.force) {
       svc.forceReleaseLock(opts.key);
       console.log(JSON.stringify({ released: true, forced: true }));
@@ -505,12 +520,19 @@ program
 
 program
   .command("sync")
+  .option("--committed", "只同步本次 Git 提交中的档案，供 post-commit 钩子使用")
   .description("反向同步：扫描仓库档案文件，建立/更新哈希基线（人工改过档案后执行；check 的漂移检测以此为依据）")
   .option("--root <path>", "仓库根目录", process.cwd())
   .action((opts) => {
     const repos = writable();
-    const { project } = new ProjectResolver(repos).resolve(opts.root);
-    const r = new SyncService(repos, project).scan();
+    const resolver = new ProjectResolver(repos);
+    const project = opts.committed ? resolver.lookup(opts.root) : resolver.resolve(opts.root).project;
+    if (opts.committed) {
+      if (realpathSync(opts.root) !== realpathSync(project.rootPath)) throw new Error("钩子目录未登记");
+      assertProjectCurrent(project);
+    }
+    const sync = new SyncService(repos, project);
+    const r = opts.committed ? sync.scanCommitted() : sync.scan();
     console.log(`扫描 ${r.scanned} 个档案文件：${r.changed} 个更新基线，${r.unchanged} 个无变化`);
   });
 
@@ -636,7 +658,7 @@ program
     const { startWebServer } = await import("./web/server.js");
     try {
       const handle = await startWebServer(undefined, Number(opts.port), opts.host);
-      console.log(`✔ twig 看板已启动: http://${handle.host}:${handle.port}`);
+      console.log(`✔ twig 看板已启动: http://${handle.host.includes(":") ? `[${handle.host}]` : handle.host}:${handle.port}`);
       console.log("  按 Ctrl+C 停止");
     } catch (e) {
       console.error(`✗ 看板启动失败：${e instanceof Error ? e.message : e}`);

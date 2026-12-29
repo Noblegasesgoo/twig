@@ -1,6 +1,8 @@
 import { createServer, type Server as HttpServer, type IncomingMessage } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import type { Project } from "../domain/types.js";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Collaboration } from "../services/collaboration.js";
 import { IncompatibleSchemaError, openSnapshot, openDb, schemaVersion } from "../storage/db.js";
@@ -11,7 +13,7 @@ import { formatChanges, formatResume } from "../transferFormat.js";
 import { Repositories } from "../storage/repositories.js";
 import { QualityService } from "../services/qualityService.js";
 import { INITIAL_SPEC_VERSION, SpecService } from "../services/specService.js";
-import { FeatureService } from "../services/featureService.js";
+import { ArchiveConflictError, FeatureService } from "../services/featureService.js";
 import { HandoffService } from "../services/handoffService.js";
 import { SyncService } from "../services/syncService.js";
 import { ArchiveService } from "../services/archiveService.js";
@@ -44,7 +46,7 @@ function serveStatic(res: import("node:http").ServerResponse, pathname: string):
   const rel = pathname.replace(/^\/+/, "");
   if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(rel) || !/\.(css|js)$/.test(rel)) return false;
   const file = join(webDir(), rel);
-  if (!file.startsWith(webDir() + "/")) return false;
+  if (!file.startsWith(webDir() + sep)) return false;
   let content: string;
   try {
     content = readFileSync(file, "utf8");
@@ -106,32 +108,51 @@ function fieldStringArray(payload: Record<string, unknown>, name: string, maxIte
  * 放行规则：头缺失（curl/MCP 等非浏览器客户端）直接放行；
  * 存在则必须是本服务自身——回环主机（127.0.0.1/localhost/::1）且端口与监听端口一致，否则 403。
  */
-function isWriteOriginAllowed(req: IncomingMessage, port: number): boolean {
+export function isWriteOriginAllowed(req: IncomingMessage, port: number): boolean {
   const raw = req.headers.origin ?? req.headers.referer;
   if (!raw) return true; // 非浏览器客户端没有 Origin，不拦
   try {
     const u = new URL(raw);
     const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1" || u.hostname === "[::1]";
-    return loopback && u.port === String(port);
+    return loopback && u.protocol === "http:" && (u.port || "80") === String(port);
   } catch {
     return false; // Origin 存在但无法解析（如 "null"）一律拒绝
   }
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+class BadRequest extends Error {}
+class TooLarge extends BadRequest {}
+
+function fileTarget(p: Project, path: string): string {
+  return createHash("sha256").update(JSON.stringify([p.id, p.rootPath, p.name, p.archiveLocation,
+    p.archiveRoot, p.specFile, path])).digest("hex");
+}
+
+function historyLimit(url: URL) {
+  const limit = Number(url.searchParams.get("limit")) || 50;
+  return Math.max(1, Math.min(Math.trunc(limit), 200));
+}
+
+function readBody(req: IncomingMessage, limit = 2 * 1024 * 1024): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (c: Buffer) => {
       size += c.length;
-      if (size > 2 * 1024 * 1024) {
-        reject(new Error("请求体超过 2MB"));
-        req.destroy();
-        return;
+      if (size > limit) {
+        if (size - c.length <= limit) {
+          chunks.length = 0;
+          reject(new TooLarge("请求体超过允许大小"));
+        }
+        return; // keep draining so clients can read the error response
       }
       chunks.push(c);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => {
+      if (size > limit) return;
+      try { resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
+      catch { reject(new BadRequest("请求体不是有效的 UTF-8")); }
+    });
     req.on("error", reject);
   });
 }
@@ -148,10 +169,11 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
     let db: ReturnType<typeof openDb> | undefined;
     res.setHeader("cache-control", "no-store");
     res.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
-    const url = new URL(req.url ?? "/", `http://${host}`);
-    const route = (req.method ?? "GET") + " " + url.pathname;
-
     try {
+      let url: URL;
+      try { url = new URL(req.url ?? "/", "http://localhost"); }
+      catch { throw new BadRequest("请求路径无效"); }
+      const route = (req.method ?? "GET") + " " + url.pathname;
       // 写路由统一 CSRF 防护：恶意网页 Origin/Referer 一律 403，curl（无头）放行
       if ((req.method === "POST" || req.method === "PUT") && !isWriteOriginAllowed(req, actualPort)) {
         json(res, 403, { error: "拒绝跨站写请求：Origin/Referer 与本服务不一致" });
@@ -185,6 +207,19 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
       if (!reading && !writing) {
         if (projectsRoute || overviewRoute || match || fileMatch) return json(res, 405, { error: "操作不支持" });
         return json(res, 404, { error: "not found", route });
+      }
+      let force = false;
+      if (upgradeMatch || upgradeAll) {
+        const raw = await readBody(req);
+        if (raw.length) {
+          let data;
+          try { data = JSON.parse(raw); } catch { throw new BadRequest("升级请求必须是 JSON 对象"); }
+          if (!data || typeof data !== "object" || Array.isArray(data) ||
+              Object.keys(data).some(k => k !== "force") || ("force" in data && typeof data.force !== "boolean")) {
+            throw new BadRequest("升级请求只接受布尔字段 force");
+          }
+          force = data.force === true;
+        }
       }
       if (!injected) db = reading ? openSnapshot(true) : openDb(undefined, minReadVersion);
       const repos = injected ?? new Repositories(db!);
@@ -330,24 +365,15 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
       }
 
       // 规范升级可选请求体：{ "force": true } 表示放弃三方合并、直接采用模板内容覆盖（决策记录正文留痕）
-      const upgradeForce = async (): Promise<boolean> => {
-        const raw = await readBody(req);
-        if (!raw.trim()) return false;
-        try {
-          return (JSON.parse(raw) as { force?: unknown }).force === true;
-        } catch {
-          return false;
-        }
-      };
       if (upgradeMatch) {
         const p = lookup(decodeURIComponent(upgradeMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
-        json(res, 200, new SpecService(repos).upgrade(p, { force: await upgradeForce() }));
+        json(res, 200, new SpecService(repos).upgrade(p, { force }));
         return;
       }
 
       if (upgradeAll) {
-        json(res, 200, { results: new SpecService(repos).upgradeAll({ force: await upgradeForce() }) });
+        json(res, 200, { results: new SpecService(repos).upgradeAll({ force }) });
         return;
       }
 
@@ -355,7 +381,7 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
       if (route.startsWith("GET ") && historyMatch) {
         const p = lookup(decodeURIComponent(historyMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
-        const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200));
+        const limit = historyLimit(url);
         const runs = repos
           .listHandoffRuns(p.id, limit)
           .reverse() // 时间正序，便于趋势图从左到右绘制
@@ -380,7 +406,7 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
       if (route.startsWith("GET ") && qualityHistoryMatch) {
         const p = lookup(decodeURIComponent(qualityHistoryMatch[1]));
         if (!p) return json(res, 404, { error: "项目未找到" });
-        const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? "50") || 50, 200));
+        const limit = historyLimit(url);
         const runs = repos
           .listQualityRuns(p.id, limit)
           .reverse() // 时间正序，便于趋势图从左到右绘制
@@ -417,14 +443,17 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
         if (req.method === "GET") {
           const p = lookup(name);
           if (!p) return json(res, 404, { error: "项目未找到" });
-          const content = new ArchiveService(p).readArchiveFile(rel ?? "");
+          let content;
+          try { content = new ArchiveService(p).readArchiveFile(rel ?? ""); }
+          catch { throw new BadRequest("不能无损读取此档案，请检查文件与 UTF-8 编码"); }
           if (content === null) return json(res, 400, { error: "文件不存在或路径非法" });
-          json(res, 200, { path: rel, content });
+          json(res, 200, { path: rel, content, target: fileTarget(p, rel!) });
           return;
         }
         if (req.method === "PUT") {
-          const body = await readBody(req);
-          let payload: { path?: string; content?: string; previous?: string };
+          // Both versions may contain 1 MiB of characters escaped as six-byte JSON sequences.
+          const body = await readBody(req, 12 * 1024 * 1024 + 65536);
+          let payload: { path?: string; content?: string; previous?: string; target?: string };
           try {
             payload = JSON.parse(body);
           } catch {
@@ -436,18 +465,26 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
           }
           const path = rel ?? payload.path;
           if (!path || typeof path !== "string") return json(res, 400, { error: "缺少档案路径" });
-          const p = lookup(name);
+          if (Buffer.byteLength(payload.content) > 1024 * 1024) throw new TooLarge("档案正文超过 1 MiB");
+          if ((payload.target !== undefined || payload.previous !== undefined) && typeof payload.previous !== "string") throw new BadRequest("原文必须为字符串");
+          const p = repos.getProjectByName(name);
           if (!p) return json(res, 404, { error: "项目未找到" });
-          const archive = new ArchiveService(p);
-          try {
-            if (payload.previous !== undefined && archive.readArchiveFile(path) !== payload.previous) {
-              return json(res, 409, { error: "档案已变化，保留本次编辑，请先复制内容并重新核对" });
+          // Legacy single-path writes have no read snapshot. Never migrate a project on save.
+          const expected = payload.target ?? (payload.previous === undefined ? fileTarget(p, path) : null);
+          const verifyTarget = () => {
+            const now = repos.getProjectByName(name);
+            const cfg = now && readProjectFile(now);
+            if (!now || !cfg || expected !== fileTarget(now, path) || expected !== fileTarget(p, path) ||
+              cfg.archiveLocation !== now.archiveLocation || cfg.archiveRoot !== now.archiveRoot ||
+              cfg.specFile !== now.specFile || cfg.name !== now.name) {
+              throw new ArchiveConflictError("项目或档案位置已变化，请保留编辑后重新打开核对");
             }
-            const abs = archive.writeArchiveFile(path, payload.content);
-            new SyncService(repos, p).recordFile(abs); // 经 twig 写入即刷新基线，不产生漂移
-            json(res, 200, { ok: true, path });
+          };
+          try {
+            const { staged } = new FeatureService(repos, p).saveArchiveFile(path, payload.content, payload.previous, verifyTarget);
+            json(res, 200, { ok: true, path, staged });
           } catch (e) {
-            json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+            json(res, e instanceof ArchiveConflictError ? 409 : 400, { error: e instanceof Error ? e.message : String(e) });
           }
           return;
         }
@@ -455,6 +492,7 @@ export function startWebServer(injected: Repositories | undefined, port = 0, hos
 
       json(res, 404, { error: "not found", route });
     } catch (e) {
+      if (e instanceof BadRequest) return json(res, e instanceof TooLarge ? 413 : 400, { error: e.message });
       if (e instanceof IncompatibleSchemaError) return json(res, 409, schemaConflict(e.version));
       json(res, 500, { error: e instanceof Error ? e.message : String(e) });
     } finally {

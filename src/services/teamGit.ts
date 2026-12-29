@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { delimiter, isAbsolute } from "node:path";
 import type { GitPosition, GitSummary } from "../domain/teamGit.js";
@@ -25,6 +26,11 @@ function git(repo: string, args: string[], allowMissing = false) {
   return result.stdout.toString("utf8").replace(/\n$/, "");
 }
 
+function requireRoot(repo: string) {
+  const root = git(repo, ["rev-parse", "--show-toplevel"]);
+  if (!root || realpathSync(root) !== realpathSync(repo)) throw new Error("请指定 Git 仓库根目录，不能使用子目录");
+}
+
 function provider(repo: string): GitSummary["provider"] {
   // 仅让 Git 返回匹配的配置项名称，避免读取带凭据的远端地址。
   for (const [name, host] of [["github", "github[.]com"], ["codeup", "codeup[.]aliyun[.]com"]] as const) {
@@ -36,6 +42,7 @@ function provider(repo: string): GitSummary["provider"] {
 }
 
 export function gitPosition(repo: string): GitPosition {
+  requireRoot(repo);
   const branch = git(repo, ["symbolic-ref", "-q", "HEAD"], true);
   if (!branch.startsWith("refs/heads/")) throw new Error("自动关联需位于本地分支");
   // 解析刚才读取的分支，避免切换期间把另一个分支的 HEAD 记到旧分支。
@@ -60,6 +67,7 @@ export function pendingCommits(repo: string, start: GitPosition, end: GitPositio
 export function gitSummary(repo: string, ref = "HEAD", repository?: string, scope?: string[]): GitSummary {
   if (ref !== "HEAD" && !hash.test(ref)) throw new Error("仅接受 HEAD 或完整小写提交哈希");
   if (repository !== undefined && !/^[a-z0-9_-]{1,64}$/.test(repository)) throw new Error("无效的仓库别名");
+  requireRoot(repo);
   const [commit, parent] = git(repo, ["rev-list", "--parents", "-1", ref, "--"]).split(" ");
   if (!hash.test(commit) || (ref !== "HEAD" && commit !== ref) || (parent && !hash.test(parent))) {
     throw new Error("提交无效");
@@ -94,6 +102,11 @@ export async function linkCommit(call: CallTeam, task: TeamTask, summary: GitSum
   if (task.progress?.split("\n").includes(line)) return task;
   const progress = task.progress ? task.progress + "\n" + line : line;
   if (progress.length > 4096) throw new Error("任务进度将超过 4096 字，请先整理进度");
-  return call<TeamTask>("team_task_write", { key: task.key, action: "progress",
+  const result = await call<TeamTask>("team_task_write", { key: task.key, action: "progress",
     expectedRevision: task.revision, lease: credential("TWIG_TEAM_LEASE"), progress });
+  if (result?.project !== task.project || result.key !== task.key || result.revision !== task.revision + 1 ||
+    typeof result.progress !== "string" || !result.progress.split("\n").includes(line)) {
+    throw new Error("团队任务回执与提交摘要不符，请核对进度后重试");
+  }
+  return result;
 }

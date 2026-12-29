@@ -1,7 +1,9 @@
+import { assertProjectCurrent } from "./projectResolver.js";
+import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
 import { execFileSync } from "node:child_process";
 import type { Feature, Project } from "../domain/types.js";
-import { assertTaskType, assertFeatureKey, checkSession } from "../domain/types.js";
+import { assertTaskType, assertWorkKey, checkSession } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 
 export interface StartFeatureResult {
@@ -95,18 +97,20 @@ export class BranchService {
   startFeature(key: string, taskType: string, sessionId: string, title?: string, dependsOn: string[] = [], base?: string): StartFeatureResult {
     checkSession(key, sessionId);
     return this.repos.transaction(() => {
+      new ArchiveService(this.project).assertFeatureDir(key);
       const holder = this.repos.getLock(this.project.id, key);
       if (holder && holder.sessionId !== sessionId) throw new Error(`主处理锁被 ${holder.sessionId} 持有，无法开工，请先协调`);
       const existing = dependsOn.length ? undefined : this.repos.getFeature(this.project.id, key);
       const deps = existing?.dependsOn ?? dependsOn;
-      for (const dep of deps) assertFeatureKey(dep);
+      for (const dep of deps) assertWorkKey(dep);
       const blockers = this.blockedBy(key, deps);
       const retain = existing?.status === "排队中" || blockers.length > 0;
       const result = this.start(key, taskType, sessionId, title, retain ? deps : dependsOn, blockers, base);
       // 排队不会切换工作分支，也不得改变暂存区。
       const feature = this.repos.getFeature(this.project.id, key)!;
       try {
-        new SyncService(this.repos, this.project).writeFeature(feature, !result.queued);
+        if (result.base) assertProjectCurrent(this.project);
+        new SyncService(this.repos, this.project).writeFeature(feature, !result.queued, title !== undefined);
       } catch (err) {
         if (!result.base) throw err;
         // Git 已切换分支，不能因数据库回滚而静默删除工作分支。
@@ -120,7 +124,7 @@ export class BranchService {
     // 0. 入口枚举校验：错字/任意类型直接报错（首尾空白宽容剔除），防止静默落入"复用当前分支"
     const type = taskType.trim();
     assertTaskType(type);
-    assertFeatureKey(key); // 防路径穿越：非新需求类型不拼分支名，原有 check-ref-format 覆盖不到
+    assertWorkKey(key); // 防路径穿越：非新需求类型不拼分支名，原有 check-ref-format 覆盖不到
     // 1. 依赖排队检查：任一依赖未「已完成」→ 排队，不拉分支
     if (blockers.length > 0) {
       this.repos.upsertFeature(this.project.id, key, {

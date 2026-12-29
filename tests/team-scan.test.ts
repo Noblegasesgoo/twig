@@ -86,3 +86,17 @@ it("recognizes the current status used by twig progress archives", () => {
   writeFileSync(join(dir, "ui/docs/features/当前进度.md"), "# 功能进度\n- 当前状态：验证中\n## 剩余事项");
   expect(scanTeam(repos, { kind: "archive" }).items).toMatchObject([{ summary: "验证中 · 剩余事项" }]);
 });
+
+it("keeps a queued status above history and closes a fence only with a bare matching marker", () => {
+  vi.stubEnv("TWIG_HOME", join(dir, "home"));
+  try {
+    writeFileSync(join(dir, "ui/docs/features/当前进度.md"), "# 功能进度\n- 当前状态：排队中\n## 历史\n- 当前状态：已完成");
+    writeFileSync(join(dir, "ui/README.md"), [
+      "# Project", "````markdown", "````js", "禁止将范例写入", "状态：已完成", "`````  ", "状态：开发中",
+    ].join("\n"));
+    for (const mode of [{}, { full: true }, { incremental: true }, { incremental: true }]) {
+      const report = scanTeam(repos, { kind: "archive,rule", ...mode });
+      expect(report.items.map(i => [i.kind, i.summary])).toEqual([["archive", "开发中"], ["archive", "排队中 · 历史"]]);
+    }
+  } finally { vi.unstubAllEnvs(); }
+});

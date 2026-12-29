@@ -97,6 +97,11 @@ export function assertFeatureKey(key: string): void {
   }
 }
 
+export function assertWorkKey(key: string): void {
+  assertFeatureKey(key);
+  if (key === SPEC_UPGRADE_FEATURE_KEY) throw new Error("规范升级是项目决策保留键，不可用作功能 key");
+}
+
 export interface SessionEntry {
   id: number;
   projectId: number;
@@ -318,7 +323,7 @@ export type ProjectRecords = {
 export type DecisionQuery = { key?: string; id?: string; search?: string };
 
 export function checkSession(key: string, session: string) {
-  assertFeatureKey(key);
+  assertWorkKey(key);
   assertSessionId(session);
 }
 
@@ -510,6 +515,7 @@ export interface TeamMemorySearchInput {
   feature?: string;
   query?: string;
   includeInactive?: boolean;
+  before?: { key: string; revision: number };
   offset?: number;
   limit?: number;
 }
@@ -603,6 +609,7 @@ export interface TeamAutoClaimInput {
   project: string;
   session: string;
   optIn: true;
+  plan?: { key: string; planHash: string };
   candidates: { key: string; expectedRevision: number; scope: string[] }[];
   ttlSeconds?: number;
 }
@@ -852,7 +859,8 @@ export interface TeamAdminProject extends TeamProject {
 export type TeamAdminTask = Pick<TeamTask,
   "key" | "title" | "revision" | "state" | "owner" | "scope" | "expiresAt" | "progressRevision" | "to" | "blockedBy" | "progress" | "author" | "createdAt">;
 
-export interface TeamAdminOverview extends Omit<TeamAccess, "projects"> {
+export interface TeamAdminOverview extends Omit<TeamAccess, "projects" | "grants"> {
+  grants: (TeamAccess["grants"][number] & { grantVersion: number })[];
   asOf: string;
   projects: TeamAdminProject[];
   invitations: TeamInvitationSummary[];

@@ -1,6 +1,6 @@
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { BASELINE_MIGRATION, HANDOFF_MIGRATION, SCOPE_MIGRATION } from "./repositories.js";
 import { snapshotBytes } from "./snapshot.js";
 import Database from "better-sqlite3";
@@ -133,7 +133,20 @@ function migrateLegacyDb(target: string): void {
   if (existsSync(target)) return;
   const legacy = join(homedir(), ".devguard", "devguard.db");
   if (existsSync(legacy)) {
-    copyFileSync(legacy, target);
+    // Only publish a complete image. A concurrent opener must never replace the winner.
+    const dir = mkdtempSync(join(dirname(target), ".legacy-"));
+    try {
+      const image = join(dir, "snapshot");
+      writeFileSync(image, snapshotBytes(legacy), { mode: 0o600, flush: true });
+      try {
+        linkSync(image, target);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST" && existsSync(target)) return;
+        throw error;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
     console.error("[twig] 已把旧版本地库 ~/.devguard/devguard.db 自动迁移到 ~/.twig/twig.db（旧文件保留未动，确认无误后可自行删除 ~/.devguard）。");
   }
 }
@@ -163,7 +176,7 @@ export function openDb(file?: string, minVersion = 0): Database.Database {
   };
   try {
     // Web 的旧页面可能仍会提交写请求。先检查兼容性，避免切换不兼容库的日志模式。
-    if (minVersion) checkedVersion();
+    checkedVersion();
     db.pragma("journal_mode = WAL");
     db.pragma("foreign_keys = ON");
     // 在写锁内重读版本，避免两个首次写入者重复执行 ALTER TABLE。

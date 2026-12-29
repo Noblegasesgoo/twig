@@ -21,6 +21,8 @@ describe("团队管理 CLI", () => {
   it("帮助与非法选项不会建库或启动服务", () => {
     expect(run(["--help"])).toContain("member");
     run(["serve", "--port", "1e3"], 1);
+    run(["serve", "--host", "invalid.host"], 1);
+    run(["serve", "--public-url", "http://example.com"], 1);
     run(["grant", "demo", "dev", "owner"], 1);
     run(["--data-dir", " ", "access"], 1);
     expect(existsSync(join(home, "shared"))).toBe(false);
@@ -47,3 +49,15 @@ describe("团队管理 CLI", () => {
     expect(existsSync(join(home, "personal"))).toBe(false);
   }, 30000);
 });
+
+it("团队子命令解析时报错不回显误传的令牌和租约", () => {
+  for (const args of [["mail", "list"], ["handoff", "list"], ["auto-claim"]]) {
+    for (const option of ["--lease", "--token"]) {
+      const secret = "secret-should-not-leak";
+      const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "team", ...args,
+        "--project", "demo", option + "=" + secret], { timeout: 10000, encoding: "utf8" });
+      expect(result.status).toBe(1);
+      expect(result.stdout + result.stderr).not.toContain(secret);
+    }
+  }
+}, 30000);

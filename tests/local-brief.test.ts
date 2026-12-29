@@ -242,3 +242,31 @@ it("skips long encoded runs without dropping a relevant long line", () => {
   expect(progress?.text).toContain("复核账单");
   expect(progress?.excerpt).toBe(true);
 });
+
+it("skips both sides of an unresolved short spec even at maximum budget", () => {
+  const base = setup();
+  writeFileSync(join(base, "workflow.md"), "<<<<<<< disk\n必须开放\n=======\n禁止开放\n>>>>>>> template");
+  const result = localBrief({ ...args(), budget: 32768 });
+  expect(result).toMatchObject({ incompleteRules: true, truncated: true });
+  expect(JSON.stringify(result)).toContain("未裁决冲突");
+  expect(JSON.stringify(result)).not.toMatch(/必须开放|禁止开放/);
+});
+
+it("uses the legacy index title and status and excludes fenced and commented examples from citations", () => {
+  const base = setup();
+  const folder = join(base, "notes/features/legacy");
+  mkdirSync(folder);
+  writeFileSync(join(base, "notes/开发索引.md"), [
+    "<!--", "| legacy（作废） | features/legacy/ | 阻塞 |", "-->",
+    "~~~", "| legacy（示例） | features/legacy/ | 阻塞 |", "~~~",
+    "| legacy（核对） | `features/legacy/` | 已完成 | 无 |",
+  ].join("\n"));
+  writeFileSync(join(folder, "会话记录.md"), "\n## S-1：复核\n已验收<!-- 作废 -->\n<!--\n## S-99：作废\n-->");
+  writeFileSync(join(folder, "验收清单.md"), "<!--\n- [ ] 作废\n-->\n- [ ] 复核");
+  const result = localBrief({ ...args(), feature_key: "legacy" });
+  expect(result.items.find(i => i.kind === "feature")).toMatchObject({ text: "已完成\n核对", source: "notes/开发索引.md:7" });
+  expect(result.items.find(i => i.kind === "session")).toMatchObject({ key: "S-1", text: expect.stringContaining("已验收"),
+    source: expect.stringContaining("会话记录.md:2") });
+  expect(result.items.find(i => i.kind === "checklist")?.source).toContain("验收清单.md:4");
+  expect(JSON.stringify(result)).not.toMatch(/作废|示例/);
+});

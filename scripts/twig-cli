@@ -4,4 +4,4 @@
 # 原理：ELECTRON_RUN_AS_NODE 让 app 内的 electron 二进制充当 node 执行 CLI，
 # 因此桌面端用户无需安装 Node.js。
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ELECTRON_RUN_AS_NODE=1 "$HERE/../MacOS/twig" "$HERE/app/dist/cli.js" "$@"
+ELECTRON_RUN_AS_NODE=1 exec "$HERE/../MacOS/twig" "$HERE/app/dist/cli.js" "$@"

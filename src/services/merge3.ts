@@ -6,7 +6,7 @@
 
 /** 升级、诊断与交接使用同一标准。仅剩单侧标记也不能视为已裁决。 */
 export function pendingConflicts(text: string): number {
-  return Math.max(text.match(/^<<<<<<<(?: |$)/gm)?.length ?? 0, text.match(/^>>>>>>>(?: |$)/gm)?.length ?? 0);
+  return Math.max(text.match(/^<{7,}(?:[ \t]|$)/gm)?.length ?? 0, text.match(/^>{7,}(?:[ \t]|$)/gm)?.length ?? 0);
 }
 
 export interface MergeHunk {

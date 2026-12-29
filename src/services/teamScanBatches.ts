@@ -65,7 +65,7 @@ export class ScanBatches {
     this.slots.remaining = scanLimits.knowledge;
     if (mode !== "full") {
       // Bump the format on parser, safety-filter or serialization changes.
-      const identity = hash("sha256", JSON.stringify(["twig-scan-v3", roots, options.kind, options.repo, options.query]));
+      const identity = hash("sha256", JSON.stringify(["twig-scan-v4", roots, options.kind, options.repo, options.query]));
       this.cache = openScanCache(roots.map(r => r.root), identity, mode === "resume");
     }
     try {

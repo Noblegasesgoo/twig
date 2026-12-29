@@ -26,7 +26,7 @@
 
 预览中的 `dependencies` 列出外部依赖版本和完成状态。`scope` 是计划范围，`activeScope` 是当前实际占用，`verify_lease` 提示先验证租约。
 
-**自动领取暂停条件。** `rulesChanged` 表示建计划后策略或规范有更新，`hasUnscopedLeases` 表示有活跃租约未声明范围。任一为真，`schedule --claim` 会停止。MCP 客户端也应先暂停，重新阅读规范或与持有人确认。核对任务版本和范围后，可通过 [auto-claim](WORK.md#zh) 明确指定已确认的候选。
+**自动领取暂停条件。** `rulesChanged` 表示建计划后策略或规范有更新，`hasUnscopedLeases` 表示有活跃租约未声明范围。任一为真，`schedule --claim` 会停止。CLI 会把调度结果中的 `key` 和 `planHash` 放入 `team_auto_claim` 的 `plan` 对象，服务在领取事务内再次检查两项暂停条件。自行接入 MCP 并按调度领取时也请传这两个字段。遇到冲突请暂停，重新阅读规范或与持有人确认。核对任务版本和范围后，可通过 [auto-claim](WORK.md#zh) 明确指定已确认的候选。
 
 **权限和限制**
 
@@ -60,7 +60,7 @@
 
 The preview lists external revisions and completion in `dependencies`. Compare the planned `scope` with the current `activeScope`. Check the lease first when you see `verify_lease`.
 
-**When automatic claiming stops.** The CLI stops `schedule --claim` if policy or specs changed since planning (`rulesChanged`) or a lease has no declared scope (`hasUnscopedLeases`). MCP clients should pause too. Read the updated rules or coordinate with the holder, then check the task revision and scope and explicitly select reviewed candidates with [auto-claim](WORK.md#en).
+**When automatic claiming stops.** The CLI stops `schedule --claim` if policy or specs changed since planning (`rulesChanged`) or a lease has no declared scope (`hasUnscopedLeases`). The CLI passes the schedule’s `key` and `planHash` in the `plan` object of `team_auto_claim`. Send both fields when following a schedule via MCP so the server can recheck both conditions in the claim transaction. Pause on conflict. Read the updated rules or coordinate with the holder, then check the task revision and scope and explicitly select reviewed candidates with [auto-claim](WORK.md#en).
 
 **Access and limits**
 

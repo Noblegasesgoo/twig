@@ -1,7 +1,7 @@
 import { requirePermission } from "./teamPermissions.js";
 import { z } from "zod";
 import type { TeamMessage, TeamMessagePage } from "../domain/types.js";
-import { StagedFiles } from "./stagedFiles.js";
+import type { StagedFiles } from "./stagedFiles.js";
 import { TeamError, digest, id, key, parse, safe } from "./teamAdmin.js";
 import { TeamGovernance } from "./teamGovernance.js";
 import { libraryText } from "./teamLibrary.js";
@@ -41,23 +41,6 @@ export function checkPrivateText(credentials: string | string[], ...values: (str
 }
 
 export abstract class TeamMessages extends TeamGovernance {
-  // 私有记录本身保留作者和时间。公共审计中不写入成员的通信或订阅活动。
-  protected privateWrite<T>(apply: (staged: StagedFiles) => T): T {
-    return safe(() => {
-      const staged = new StagedFiles();
-      try {
-        return this.repos.write(() => {
-          const result = apply(staged);
-          staged.publish();
-          return result;
-        });
-      } catch (error) {
-        staged.rollback();
-        throw error;
-      }
-    });
-  }
-
   // 一次成功的首次投递或确认才会追加计数。team_start 无需逐条解析项目历史消息。
   private unreadState(project: string, member: string) {
     const [row] = this.repos.library(project, "unread", { key: member });

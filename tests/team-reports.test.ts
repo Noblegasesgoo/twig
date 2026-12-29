@@ -108,7 +108,7 @@ it("仅管理令牌可看管理端报表，严格验证动作、游标、时间�
   service = new TeamService(dir);
   const project = "atlas", token = service.addMember("alice"), admin = service.adminRotate();
   service.addProject(project, project);
-  service.adminAction(admin, { action: "grant", project, member: "alice", role: "editor" });
+  service.adminAction(admin, { action: "grant", project, member: "alice", role: "editor", expectedGrant: null, expectedRole: null });
   const files = () => readdirSync(dir, { recursive: true }).sort();
   const before = files();
   const bytes = readFileSync(join(dir, "team.db"));

@@ -1,5 +1,5 @@
 import ts from "typescript";
-import type { GraphCall, GraphSymbol, GraphUnit } from "../domain/teamGraph.js";
+import type { GraphCall, GraphSymbol, GraphUnit, WebRequest } from "../domain/teamGraph.js";
 
 type Reference = Pick<GraphCall, "name" | "target" | "owner" | "module">;
 const local = (target: GraphSymbol): Reference =>
@@ -40,8 +40,53 @@ function unwrap(expr: ts.Expression): ts.Expression {
   return expr;
 }
 
-type Mask = (start: number, end: number) => void;
-function script(unit: GraphUnit, text: string, ext: string, offset: number, mask?: Mask) {
+function fetchMethod(options?: ts.Expression) {
+  if (!options) return "GET";
+  const value = unwrap(options);
+  if (!ts.isObjectLiteralExpression(value)) return;
+  let method = "GET";
+  for (const prop of value.properties) {
+    if (!prop.name || ts.isComputedPropertyName(prop.name)) return;
+    if (!(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) || prop.name.text !== "method") continue;
+    if (!ts.isPropertyAssignment(prop)) return;
+    const verb = unwrap(prop.initializer);
+    if (!ts.isStringLiteralLike(verb) || !/^(GET|POST|PUT|PATCH|DELETE)$/i.test(verb.text)) return;
+    method = verb.text.toUpperCase();
+  }
+  return method;
+}
+
+// Use the actual first argument and its lexical bindings. A non-literal base
+// is unknown, while a later identifier can represent a route parameter.
+function requestPath(arg: ts.Expression | undefined, declaration: NonNullable<ReturnType<typeof bind>>,
+  mutated: Set<ts.Declaration>) {
+  if (!arg) return;
+  let path = unwrap(arg);
+  if (ts.isCallExpression(path) && ts.isIdentifier(path.expression) && path.arguments.length === 1) {
+    path = unwrap(path.arguments[0]);
+  }
+  if (path.end - path.getStart() > 202) return;
+  let value: string;
+  if (ts.isStringLiteralLike(path)) value = path.text;
+  else if (ts.isTemplateExpression(path)) {
+    value = path.head.text;
+    for (const span of path.templateSpans) {
+      if (/[?#]/.test(value)) break;
+      if (!ts.isIdentifier(span.expression)) return;
+      const decl = declaration(span.expression);
+      const init = decl && !mutated.has(decl) && ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) &&
+        (decl.parent.flags & ts.NodeFlags.Const) && decl.initializer ? unwrap(decl.initializer) : undefined;
+      if (init && ts.isStringLiteralLike(init) && /^\/[\w./-]{0,142}$/.test(init.text)) value += init.text;
+      else if (value) value += "{id}";
+      else return;
+      value += span.literal.text;
+    }
+  } else return;
+  const clean = value.split(/[?#]/, 1)[0];
+  if (clean.startsWith("/") && !clean.startsWith("//")) return clean;
+}
+
+function script(unit: GraphUnit, text: string, ext: string, offset: number, requests?: WebRequest[]) {
   const file = ts.createSourceFile("unit." + ext, text, ts.ScriptTarget.Latest, true);
   const declaration = bind(file);
   if (!declaration) { unit.skipped = true; return; }
@@ -216,24 +261,22 @@ function script(unit: GraphUnit, text: string, ext: string, offset: number, mask
   let top = unit.symbols.find(s => s.name === "<module>");
   if (top) top.end = line(file.end);
   for (const [node, from] of calls) {
-    // Match route facts to a real call expression on its physical line.
-    // A template, comment or different function on that line is not a caller.
     const expr = node.expression;
-    if ((ts.isIdentifier(expr) && expr.text === "fetch") ||
-        (ts.isPropertyAccessExpression(expr) && /^(fetch|get|post|put|patch|delete)$/i.test(expr.name.text))) {
-      // Let the line-based route reader see the runtime call. Only remove
-      // syntax identified by the compiler, never comparisons or option values.
-      if (node.typeArguments && text[node.arguments.pos - 1] === "(") {
-        mask?.(expr.end, node.arguments.pos - 1);
-      }
-      if (node.arguments.length === 1 && node.arguments.hasTrailingComma) {
-        mask?.(node.arguments[0].end, node.arguments.end);
-      }
+    const verb = ts.isIdentifier(expr) && /^fetch$/i.test(expr.text) ? "fetch" :
+      ts.isPropertyAccessExpression(expr) ? expr.name.text.toLowerCase() : "";
+    if (/^(fetch|get|post|put|patch|delete)$/.test(verb)) {
       const sites = unit.httpSites ??= new Map();
       const at = start(expr);
       const last = node.arguments.at(-1);
       const handler = last && ts.isIdentifier(last) ? resolve(last)?.target : undefined;
       sites.set(at, sites.has(at) ? null : { from: from ?? undefined, handler });
+      if (requests) {
+        const method = verb === "fetch" ? fetchMethod(node.arguments[1]) : verb.toUpperCase();
+        const path = requestPath(node.arguments[0], declaration, mutated);
+        const server = verb !== "fetch" && ts.isPropertyAccessExpression(expr) &&
+          ts.isIdentifier(expr.expression) && /^(app|router|server)$/i.test(expr.expression.text);
+        if (path && method) requests.push({ line: at, method, path, server, symbol: from?.name });
+      }
     }
     if (from === null) continue;
     const ref = resolve(node.expression);
@@ -250,7 +293,7 @@ function script(unit: GraphUnit, text: string, ext: string, offset: number, mask
 
 // Keep script and setup scopes separate. Skip examples in templates, comments
 // and styles, and never load a script's src attribute.
-function vue(unit: GraphUnit, body: string, mask?: Mask) {
+function vue(unit: GraphUnit, body: string, requests?: WebRequest[]) {
   const tags = /<!--|<(\/?)(template|script|style)(?=[\s/>])/gi;
   // A quoted generic constraint can contain ">". Consume entire attributes
   // so neither that character nor a data-src attribute changes script scope.
@@ -292,28 +335,22 @@ function vue(unit: GraphUnit, body: string, mask?: Mask) {
     if (++count > 2) { unit.skipped = true; return; }
     const offset = body.slice(0, end + 1).split(/\r\n?|[\n\u2028\u2029]/).length - 1;
     const begin = end + 1;
-    script(unit, body.slice(begin, stop.index), lang, offset,
-      mask && ((a, b) => mask(begin + a, begin + b)));
+    script(unit, body.slice(begin, stop.index), lang, offset, requests);
   }
 }
 
 export function webGraphInput(source: string, body: string) {
-  // Keep the route reader and TypeScript on the same physical line numbers.
-  const text = body.replace(/\r\n?|[\u2028\u2029]/g, "\n");
-  let masked: string[] | undefined;
-  const facts = webFacts(source, text, (a, b) => {
-    masked ??= text.split("");
-    for (let i = a; i < b; i++) if (text[i] !== "\n") masked[i] = " ";
-  });
-  return { facts, routeText: masked?.join("") ?? text };
+  const requests: WebRequest[] = [];
+  const facts = webFacts(source, body, requests);
+  return { facts, requests: facts.skipped ? [] : requests };
 }
 
-export function webFacts(source: string, body: string, mask?: Mask): GraphUnit {
+export function webFacts(source: string, body: string, requests?: WebRequest[]): GraphUnit {
   const unit: GraphUnit = { symbols: [], calls: [], imports: [] };
   try {
     const ext = source.split(".").at(-1)!.toLowerCase();
-    if (ext === "vue") vue(unit, body, mask);
-    else script(unit, body, ext, 0, mask);
+    if (ext === "vue") vue(unit, body, requests);
+    else script(unit, body, ext, 0, requests);
   } catch (error) {
     // Compiler recursion limits and hostile nesting must not abort a scan.
     if (error instanceof RangeError) unit.truncated = true;

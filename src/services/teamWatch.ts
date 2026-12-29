@@ -43,6 +43,12 @@ async function latest(call: CallTeam, change: TeamChange) {
   return (await call<TeamPage>("team_context", { key, kind })).items[0] ?? null;
 }
 
+function memoryAnchor(items: unknown[]) {
+  const last = items.at(-1) as TeamMemoryPage["items"][number] | undefined;
+  if (!last?.key || !Number.isSafeInteger(last.revision) || last.revision < 1) throw new Error("记忆分页位置无效");
+  return { key: last.key, revision: last.revision };
+}
+
 async function snapshot(start: TeamStart, opts: WatchOptions, emit: Emit) {
   const sections = [
     ["archives", "team_archive_index", {}],
@@ -62,7 +68,9 @@ async function snapshot(start: TeamStart, opts: WatchOptions, emit: Emit) {
     if (!page) return [];
     const mine = "nextBefore" in page;
     const pos = mine ? page.nextBefore : page.nextOffset;
-    return pos == null ? [] : [{ section, tool, filters, mine, pos }];
+    if (pos == null) return [];
+    const anchor = tool === "team_memory_search" ? memoryAnchor(page.items) : undefined;
+    return [{ section, tool, filters, mine, pos, anchor }];
   });
   await emit({ type: "context", data: start, more: more.map(item => item.section),
     ...(more.length && !opts.full ? { resume: "--full" } : {}) });
@@ -74,16 +82,28 @@ type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 // 重连只更新身份与时钟，保留已输出的首页游标和未完成的翻页位置。
 async function resumeSnapshot(call: CallTeam, pending: Snapshot, emit: Emit, signal: AbortSignal) {
   while (pending.pages.length && !signal.aborted) {
-    const { section, tool, filters, mine, pos } = pending.pages[0];
+    const { section, tool, filters, mine, pos, anchor } = pending.pages[0];
     const page = await call<{ items: unknown[]; nextBefore: number | null; nextOffset: number | null }>(tool,
-      { ...filters, ...(mine ? { before: pos } : { offset: pos }), limit: 20 });
-    const next = mine ? page.nextBefore : page.nextOffset;
+      { ...filters, ...(anchor || mine ? { before: anchor ?? pos } : { offset: pos }), limit: 20 });
+    let next = mine ? page.nextBefore : page.nextOffset;
+    // A memory page starts below the previous event, independent of live-list offsets.
+    // Retain the cumulative count in the public JSONL output.
+    const last = anchor && next !== null ? memoryAnchor(page.items) : undefined;
+    if (anchor && last && next !== null) {
+      if (next !== page.items.length || (last.key === anchor.key && last.revision === anchor.revision)) {
+        throw new Error("记忆分页位置未正常推进");
+      }
+      next += pos;
+    }
     if (next !== null && (!Number.isSafeInteger(next) || (mine ? next >= pos : next <= pos))) {
       throw new Error("团队上下文分页位置无效");
     }
     await emit({ type: "context-page", section, items: page.items, next });
     if (next === null) pending.pages.shift();
-    else pending.pages[0].pos = next;
+    else {
+      pending.pages[0].pos = next;
+      pending.pages[0].anchor = last;
+    }
   }
 }
 
@@ -101,14 +121,19 @@ function gitBatch(opts: WatchOptions, task: TeamTask, state: State, lease: strin
 
 async function updateTask(call: CallTeam, opts: WatchOptions, state: State, now: () => number, emit: Emit, signal: AbortSignal) {
   if (!opts.feature || !(opts.renew || opts.syncGit)) return;
-  let task = await activeTask(call, opts.feature);
+  let task = await activeTask(call, opts.feature, opts.project);
   if (signal.aborted) return;
   const lease = credential("TWIG_TEAM_LEASE");
   // 两个开关同时启用时，先检查工作分支，避免已切换任务仍写入续租事件。
   const batch = opts.syncGit ? gitBatch(opts, task, state, lease) : undefined;
   if (opts.renew && Date.parse(task.expiresAt!) - now() <= 300_000) {
-    task = await call<TeamTask>("team_task_write", { action: "renew", key: task.key,
+    const renewed = await call<TeamTask>("team_task_write", { action: "renew", key: task.key,
       expectedRevision: task.revision, lease, ttlSeconds: 900 });
+    if (renewed?.project !== task.project || renewed.key !== task.key || renewed.revision !== task.revision + 1 ||
+      renewed.state !== "active" || !renewed.expiresAt || !Number.isFinite(Date.parse(renewed.expiresAt))) {
+      throw new Error("团队任务续租回执无效，请核对任务后重试");
+    }
+    task = renewed;
     await emit({ type: "renewed", revision: task.revision, expiresAt: task.expiresAt });
   }
   if (!batch || signal.aborted) return;

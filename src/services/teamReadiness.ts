@@ -16,6 +16,13 @@ function accessible(path: string, type: "file" | "dir", expected?: Identity) {
   return true;
 }
 
+export function requireTeamStorage(dir: string, original: TeamStorageIdentity) {
+  if (!accessible(dir, "dir", original.directory) ||
+      (original.database && !accessible(join(dir, "team.db"), "file", original.database))) {
+    throw new Error("团队数据目录或数据库已被替换");
+  }
+}
+
 /** Live, read-only checks. No directory creation, archive listing, test writes or raw errors. */
 export function teamReadiness(repos: TeamRepositories, dir: string, original: TeamStorageIdentity) {
   const backend = repos.storageKind();
