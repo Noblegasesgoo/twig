@@ -20,6 +20,8 @@ twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人
 
 **团队统一托管 · [v3.4.0 接入指南](docs/TEAM-ARCHIVES.md#zh)**　公司只部署 twig，无需在服务器克隆业务仓库。成员的 Agent 通过远程 MCP 读取项目规范和开发索引，直接更新功能的六份 Markdown。这个流程无需在本机运行 `twig init`，也无需提交档案到 Git。已有本机档案不会自动迁移。
 
+**[v3.5.0 开发中 · 导入已有档案](docs/TEAM-IMPORT.md#zh)**　用开发版 CLI 离线查看导入清单，选择一份项目规范或一个功能的六份档案。确认可共享后，用预览返回的 `planHash` 将这一项导入团队。原件保留，已有团队档案不会被覆盖。
+
 **[v3.4.0 · 团队档案中心](docs/TEAM-ARCHIVE-CENTER.md#zh)**　管理员在 `/admin` 选择项目，打开「团队档案」，即可查看当前规范、搜索开发索引、对比两版档案。此页面只读，成员仍通过远程 MCP 保存修改。
 
 **[v3.2.0 · 换人接手一个功能](docs/TEAM-RESUME.md#zh)**　用项目 ID 和功能键一次读出规范、档案、任务和交接，再查谁改过哪份文档，按原文局部更新。Agent 需要显式调用工具保存进度。这三个工具需要 v3.2.0 或更高版本的服务。v3.1.0 可继续使用[原有档案工具](docs/TEAM-ARCHIVES.md#zh)。
@@ -294,6 +296,7 @@ S1 跑通 5 个测试，交接时请 S2 补测午夜时段。S2 新增用例后�
 | 运行状态（v3.3.0） | [执行本机命令、查看心跳和排查失联](docs/TEAM-RUNS.md#zh) |
 | 远程接续（v3.2.0） | [一句话提示、双人编辑与冲突恢复](docs/TEAM-RESUME.md#zh) |
 | 团队档案 | [服务器托管、换机接手与冲突处理](docs/TEAM-ARCHIVES.md#zh) |
+| 导入已有档案（开发中） | [从 Git 或本机托管目录预览、确认并核验导入结果](docs/TEAM-IMPORT.md#zh) |
 | 团队平台 | [工作台与交付](docs/DELIVERY.md#zh) · [部署、诊断与异机恢复](docs/DEPLOYMENT.md#zh) |
 | 团队治理 | [成员操作权限](docs/TEAM-PERMISSIONS.md) · [审计与统计](docs/TEAM-REPORTS.md) · [备份与恢复](docs/TEAM-BACKUP.md#zh) |
 | Agent 自动协作 | [规划、调度和定向交接](docs/AUTOMATION.md#zh) · [临时项目示例](docs/AUTOMATION.md#demo) · [远程 MCP](docs/AUTOMATION.md#mcp) |
@@ -459,6 +462,7 @@ npm run dev -- status   # tsx 直跑 CLI
 
 | 版本 | 状态 | 方向 |
 | --- | --- | --- |
+| v3.5.0 | 开发中 | [导入已有规范与功能档案](docs/TEAM-IMPORT.md#zh) · 逐项预览，确认后新建档案或依项目策略发布规范、提交审核 |
 | v3.4.0 | 已发布 | [团队档案中心](docs/TEAM-ARCHIVE-CENTER.md#zh) · 管理员按功能键或标题搜索、按状态筛选、查看六份原文并对比修订 |
 | v3.3.0 | 已发布 | [自动上报与进度监控](docs/TEAM-RUNS.md#zh) · 自愿上报单次命令状态，按任务查看最近运行 |
 | v3.2.0 | 已发布 | [远程 MCP 接续](docs/TEAM-RESUME.md#zh) · 按功能读取上下文、查看修订摘要、局部更新档案 |

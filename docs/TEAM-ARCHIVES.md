@@ -13,6 +13,8 @@
 
 **先选定档案位置。** 本教程采用远程团队模式，跳过本机 `twig init`。个人离线使用时，可在仓库根目录运行 `twig init --archive-location twig --no-agents-md`。这会将规范、索引和功能档案放在本机 `~/.twig/archives/` 下，仍会写入仓库的 `.twig.json`，跳过修改 `AGENTS.md`。两个模式不会自动迁移或同步。已有档案请先核对内容和共享范围，再决定哪些要手动录入，避免同时维护两份。
 
+使用 v3.5.0 开发版 CLI 时，可[逐项预览并导入已有规范或功能档案](TEAM-IMPORT.md#zh)。v3.4.0 安装包不含这条命令。若已导入下例的规范或 `checkout`，请跳过对应的创建步骤，从服务器读取最新修订后继续。
+
 ### 1. 管理员部署，成员接入
 
 **新建示例。** 按[安装指南](../README.md#install)检出 twig v3.4.0，在含 `compose.yaml` 的目录运行。以下示例用独立的 Compose 项目和默认 SQLite，域名请替换为公司的 HTTPS 域名。已有实例请跳过示例，先[停服备份](TEAM-BACKUP.md#zh)，再[沿用原项目名、数据卷与配置升级](TEAM.md#upgrade)。
@@ -126,6 +128,8 @@ From v3.4.0, administrators can use the [Team Archive Center](TEAM-ARCHIVE-CENTE
 **Deploy twig on the company server.** Developers keep application repositories in their own workspaces. The server needs no application checkout. Agents use remote MCP to read project rules, browse the development index and maintain six Markdown documents per feature. The server holds the authoritative copy. Members can work without creating local archives or committing them to Git.
 
 **Choose one archive location.** Skip local `twig init` for this walkthrough. For personal offline use, run `twig init --archive-location twig --no-agents-md` at the repository root. This puts the spec, index and feature documents under `~/.twig/archives/` on that machine. It still writes `.twig.json` in the repository and leaves `AGENTS.md` untouched. There is no automatic migration or sync between modes. Review existing material for sharing permissions before copying selected content manually. Avoid maintaining two copies.
+
+With the v3.5.0 development CLI, you can [preview and import an existing spec or feature](TEAM-IMPORT.md#en). The v3.4.0 packages lack this command. If you already imported the spec or `checkout`, skip the corresponding creation step below and read the latest revision from the server.
 
 ### 1. Deploy the server and connect two members
 
