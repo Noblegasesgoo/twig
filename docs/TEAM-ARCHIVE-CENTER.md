@@ -3,7 +3,7 @@
 [中文](#zh) · [English](#en) · [README](../README.md) · [English README](../README.en.md)
 
 <a id="zh"></a>
-## 中文 · v3.5.0
+## 中文 · v3.5.1
 
 **成员 Alice 用远程 MCP 保存两版结算档案，管理员在 `/admin` 只读核对改动。** 通过这次演练，查出哪一版记录了实付金额，以及退款是否已验证。
 
@@ -14,7 +14,7 @@
 
 ### 准备一个测试项目
 
-已有 v3.4.0 或 v3.5.0 测试服务可直接[建项目并邀请成员](TEAM.md#invite)。如需新建，请先[检出 v3.5.0](../README.md#install)，进入含 `compose.yaml` 的目录。确认本机回环端口 8578 空闲，并使用全新的 Compose 项目名。以下命令仅供同机演练。最后一条会签发管理员令牌，请在私有终端执行，重复执行会立即替换旧令牌。
+已有 v3.4.0、v3.5.0 或 v3.5.1 测试服务可直接[建项目并邀请成员](TEAM.md#invite)。如需新建，请先[检出 v3.5.1](../README.md#install)，进入含 `compose.yaml` 的目录。确认本机回环端口 8578 空闲，并使用全新的 Compose 项目名。以下命令仅供同机演练。最后一条会签发管理员令牌，请在私有终端执行，重复执行会立即替换旧令牌。
 
 ```sh
 docker compose -p twig-archive-demo up -d --build --wait
@@ -76,7 +76,7 @@ team_archive_read({"project":"atlas","key":"checkout","revision":1})
 ---
 
 <a id="en"></a>
-## English · v3.5.0
+## English · v3.5.1
 
 **Alice saves two revisions over remote MCP. An administrator reviews the changes in the read-only archive view in `/admin`.** By the end, you can tell which revision recorded the amount paid and whether the refund check is complete.
 
@@ -87,7 +87,7 @@ The **团队档案** tab is available from team server v3.4.0. The database sche
 
 ### Prepare a test project
 
-On an existing v3.4.0 or v3.5.0 test server, [create a test project and invite a member](TEAM.en.md#invite). For a fresh instance, [check out v3.5.0](../README.en.md#install) and work beside `compose.yaml`. Choose a new Compose project name and check that port 8578 is free on loopback. This setup is for a single machine. Run the final command in private. It issues an admin token and immediately replaces any previous token.
+On an existing v3.4.0, v3.5.0 or v3.5.1 test server, [create a test project and invite a member](TEAM.en.md#invite). For a fresh instance, [check out v3.5.1](../README.en.md#install) and work beside `compose.yaml`. Choose a new Compose project name and check that port 8578 is free on loopback. This setup is for a single machine. Run the final command in private. It issues an admin token and immediately replaces any previous token.
 
 ```sh
 docker compose -p twig-archive-demo up -d --build --wait
