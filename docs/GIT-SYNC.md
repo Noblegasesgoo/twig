@@ -1,6 +1,6 @@
 # 关联本地 Git 提交与持续接续团队项目
 
-此页适用于 [v3.5.0](TEAM-V2.md)。下文用 `twig` 代表 CLI。使用[源码构建](../README.md#install)时，在 twig 仓库根目录用 `node dist/cli.js` 替代。使用 [macOS 桌面端](../README.md#macos)时，可用 `/Applications/twig.app/Contents/Resources/twig-cli` 替代。只读取团队上下文无需 Git，也无需在目标项目初始化 twig。
+此页适用于 [v3.5.1](TEAM-V2.md)。下文用 `twig` 代表 CLI。使用[源码构建](../README.md#install)时，在 twig 仓库根目录用 `node dist/cli.js` 替代。使用 [macOS 桌面端](../README.md#macos)时，可用 `/Applications/twig.app/Contents/Resources/twig-cli` 替代。只读取团队上下文无需 Git，也无需在目标项目初始化 twig。
 
 ## 一句话接入
 
@@ -16,7 +16,7 @@
 twig team git --repo ../app --repo-id app
 ```
 
-默认只读本地 HEAD。用 `--commit` 传完整的 40 或 64 位小写提交哈希可选择指定提交。示例预览如下。
+`team git` 和 `team watch --sync-git` 的 `--repo` 必须指向本机 Git 仓库根目录。传子目录时会停止，避免误用上层仓库的提交。默认只读本地 HEAD。用 `--commit` 传完整的 40 或 64 位小写提交哈希可选择指定提交。示例预览如下。
 
 ```json
 {"provider":"codeup","repository":"app","commit":"0123456789abcdef0123456789abcdef01234567","added":1,"modified":3,"deleted":0}
@@ -51,6 +51,8 @@ twig team watch --url https://twig.example.com/mcp --project shop --agent laptop
 | `offline` | 连接异常时等待 1、2、4 秒逐步退避，最多 60 秒。恢复后从原位置继续。授权失败、版本冲突或无效游标会退出。 |
 
 `--feature` 只聚焦启动时的任务、进度、交接和功能记忆。本人任务与变更流仍覆盖整个项目。变更流不含个人记忆、自然到期事件和聊天记录。应按过期时间刷新状态，在修改前重新核对租约。加 `--once` 读完当前变更后退出，连接失败直接报错。
+
+`team watch --full` 跨页读取共享记忆时，需要服务端支持 `team_memory_search.before`。遇到协议不兼容时，请先升级服务端，沿用原消费端标识重试，勿手动推进游标。
 
 [自动记忆](GOVERNANCE.md#zh)默认关闭。启用后，启动快照包含 `experiences`。加 `--full` 可继续翻页。治理记录不进入 `team_changes`，轮询与断线重连不会通知经验发布或撤回。复用前用 `team_start` 或 `team_experiences` 刷新。
 

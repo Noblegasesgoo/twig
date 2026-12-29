@@ -3,7 +3,7 @@
 [中文](#zh) · [English](#en) · [README](../README.md) · [English README](../README.en.md)
 
 <a id="zh"></a>
-## 中文 · v3.5.0
+## 中文 · v3.5.1
 
 本页介绍从 v3.1.0 起可用的三个档案工具。使用 v3.2.0 或更高版本的服务时，可直接[按功能接手、查修订摘要并局部更新](TEAM-RESUME.md#zh)。
 
@@ -13,11 +13,11 @@
 
 **先选定档案位置。** 本教程采用远程团队模式，跳过本机 `twig init`。个人离线使用时，可在仓库根目录运行 `twig init --archive-location twig --no-agents-md`。这会将规范、索引和功能档案放在本机 `~/.twig/archives/` 下，仍会写入仓库的 `.twig.json`，跳过修改 `AGENTS.md`。两个模式不会自动迁移或同步。已有档案请先核对内容和共享范围，再决定哪些要导入，避免同时维护两份。
 
-使用 v3.5.0 CLI 可[逐项预览并导入已有规范或功能档案](TEAM-IMPORT.md#zh)。可沿用 v3.4.0 团队服务。若已导入下例的规范或 `checkout`，请跳过对应的创建步骤，从服务器读取最新修订后继续。
+使用 v3.5.1 CLI 可[逐项预览并导入已有规范或功能档案](TEAM-IMPORT.md#zh)。若已导入下例的规范或 `checkout`，请跳过对应的创建步骤，从服务器读取最新修订后继续。
 
 ### 1. 管理员部署，成员接入
 
-**新建示例。** 按[安装指南](../README.md#install)检出 twig v3.5.0，在含 `compose.yaml` 的目录运行。以下示例用独立的 Compose 项目和默认 SQLite，域名请替换为公司的 HTTPS 域名。已有实例请跳过示例，先[停服备份](TEAM-BACKUP.md#zh)，再[沿用原项目名、数据卷与配置升级](TEAM.md#upgrade)。
+**新建示例。** 按[安装指南](../README.md#install)检出 twig v3.5.1，在含 `compose.yaml` 的目录运行。以下示例用独立的 Compose 项目和默认 SQLite，域名请替换为公司的 HTTPS 域名。已有实例请跳过示例，先[停服备份](TEAM-BACKUP.md#zh)，再[沿用原项目名、数据卷与配置升级](TEAM.md#upgrade)。
 
 ```sh
 export TWIG_TEAM_PUBLIC_URL=https://twig.example.com
@@ -119,7 +119,7 @@ team_archive_read({"project":"atlas","key":"checkout"})
 ---
 
 <a id="en"></a>
-## English · v3.5.0
+## English · v3.5.1
 
 This walkthrough uses the three archive tools available since v3.1.0. On server v3.2.0 or later, you can also [resume a feature, inspect revisions and patch documents](TEAM-RESUME.md#en).
 
@@ -129,11 +129,11 @@ From v3.4.0, administrators can use the [Team Archive Center](TEAM-ARCHIVE-CENTE
 
 **Choose one archive location.** Skip local `twig init` for this walkthrough. For personal offline use, run `twig init --archive-location twig --no-agents-md` at the repository root. This puts the spec, index and feature documents under `~/.twig/archives/` on that machine. It still writes `.twig.json` in the repository and leaves `AGENTS.md` untouched. There is no automatic migration or sync between modes. Review existing material for sharing permissions before importing selected content. Avoid maintaining two copies.
 
-With the v3.5.0 CLI, you can [preview and import an existing spec or feature](TEAM-IMPORT.md#en). You can keep your v3.4.0 team server. If you already imported the spec or `checkout`, skip the corresponding creation step below and read the latest revision from the server.
+With the v3.5.1 CLI, you can [preview and import an existing spec or feature](TEAM-IMPORT.md#en). If you already imported the spec or `checkout`, skip the corresponding creation step below and read the latest revision from the server.
 
 ### 1. Deploy the server and connect two members
 
-**New installation.** [Check out twig v3.5.0](../README.en.md#install) and work beside `compose.yaml`. This example uses a separate Compose project and the default SQLite backend. Substitute your company’s HTTPS domain. For an existing server, skip this example. [Stop and back up](TEAM-BACKUP.md#en), then [upgrade with the original project name, volume and settings](TEAM.en.md#upgrade).
+**New installation.** [Check out twig v3.5.1](../README.en.md#install) and work beside `compose.yaml`. This example uses a separate Compose project and the default SQLite backend. Substitute your company’s HTTPS domain. For an existing server, skip this example. [Stop and back up](TEAM-BACKUP.md#en), then [upgrade with the original project name, volume and settings](TEAM.en.md#upgrade).
 
 ```sh
 export TWIG_TEAM_PUBLIC_URL=https://twig.example.com

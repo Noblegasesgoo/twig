@@ -3,13 +3,13 @@
 [中文](#zh) · [English](#en) · [README](../README.md) · [English README](../README.en.md)
 
 <a id="zh"></a>
-## 中文 · v3.5.0
+## 中文 · v3.5.1
 
 用 `twig team import` 把已有的 `checkout` 功能或 `workflow` 项目规范复制到团队项目 `atlas`。每次只处理一项，保留本机原件，拒绝覆盖服务器已有内容。两次操作各自生效，后续修改不会自动同步。
 
-**只需在导入端使用 v3.5.0 CLI。** 可连接 v3.4.0 或 v3.5.0 团队服务。v3.4.0 CLI 没有导入命令。导入沿用现有的 45 个团队 MCP 工具，无需迁移数据库。若同时升级团队服务，请先[停服备份](TEAM.md#upgrade)。
+**以下示例使用 v3.5.1 CLI 和团队服务。** 导入命令从 v3.5.0 CLI 起提供，该版 CLI 支持向 v3.4.0 团队服务导入。导入沿用现有的 45 个团队 MCP 工具，无需迁移数据库。若同时升级团队服务，请先[停服备份](TEAM.md#upgrade)。
 
-在同一个 Bash 终端完成各步。从源码运行时，请[检出 v3.5.0](../README.md#install)，在 twig 源码根目录用 Node.js 22 或更高版本执行下列命令。使用 [macOS 应用](../README.md#macos)时可跳过构建，从第 1 步开始，将后文的 `node "$cli"` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`。
+在同一个 Bash 终端完成各步。从源码运行时，请[检出 v3.5.1](../README.md#install)，在 twig 源码根目录用 Node.js 22 或更高版本执行下列命令。使用 [macOS 应用](../README.md#macos)时可跳过构建，从第 1 步开始，将后文的 `node "$cli"` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`。
 
 ```sh
 npm ci
@@ -105,13 +105,13 @@ team_archive_read({"project":"atlas","key":"checkout","revision":1})
 ---
 
 <a id="en"></a>
-## English · v3.5.0
+## English · v3.5.1
 
 Use `twig team import` to copy an existing feature (`checkout`) or workflow spec (`workflow`) into team project `atlas`. Each command handles one item, keeps local files intact and refuses to overwrite existing team records. Each import takes effect independently. Later edits do not sync automatically.
 
-**Only the importing client needs the v3.5.0 CLI.** It works with team servers v3.4.0 and v3.5.0. The v3.4.0 CLI lacks this command. Import uses the existing set of 45 team MCP tools and requires no database migration. If you also upgrade the team server, [stop and back up first](TEAM.en.md#upgrade).
+**These examples use the v3.5.1 CLI and team server.** The v3.5.0 CLI introduced imports and can import to a v3.4.0 server. Import uses the existing set of 45 team MCP tools and requires no database migration. If you also upgrade the team server, [stop and back up first](TEAM.en.md#upgrade).
 
-Use the same Bash session throughout. For a source build, [check out v3.5.0](../README.en.md#install) and run the following commands from the twig source root with Node.js 22 or later. With the [macOS app](../README.en.md#macos), skip the build, start at step 1 and replace `node "$cli"` below with `/Applications/twig.app/Contents/Resources/twig-cli`.
+Use the same Bash session throughout. For a source build, [check out v3.5.1](../README.en.md#install) and run the following commands from the twig source root with Node.js 22 or later. With the [macOS app](../README.en.md#macos), skip the build, start at step 1 and replace `node "$cli"` below with `/Applications/twig.app/Contents/Resources/twig-cli`.
 
 ```sh
 npm ci

@@ -2,7 +2,7 @@
 
 [English](#english)
 
-自 v2.9.0 起，管理员可以在已有项目角色内按成员收紧权限。v3.5.0 保留这些限制。**升级前请停服，备份数据库和配套档案，替换所有旧服务和主机工具。** v2.9.0 之前的服务不会执行这些限制。团队库结构沿用 SQLite 7、外部库 2。打开更早的 SQLite 库可能触发原有迁移。未配置限制的项目沿用原角色行为。
+自 v2.9.0 起，管理员可以在已有项目角色内按成员收紧权限。v3.5.1 保留这些限制。**升级前请停服，备份数据库和配套档案，替换所有旧服务和主机工具。** v2.9.0 之前的服务不会执行这些限制。团队库结构沿用 SQLite 7、外部库 2。打开更早的 SQLite 库可能触发原有迁移。未配置限制的项目沿用原角色行为。
 
 管理员登录 `/admin`，在项目授权列表点「操作权限」，取消勾选并保存。管理台会核对读取时的角色、授权版本和权限版本，冲突时需刷新。以下是服务主机上的等价操作，假设 `atlas` 的编辑者 `alice` 尚无限制。示例使用默认团队目录，也可以在 `team` 后指定 `--data-dir`。每次写入前重新查询，用返回的 `revision`、`grantVersion` 和 `role` 替换示例值。重新授权时即使角色相同，`grantVersion` 也会变化。
 
@@ -30,7 +30,7 @@ twig team permissions atlas alice --revision 1 --grant-version 8 --role editor -
 <a id="english"></a>
 ## Project permissions
 
-Stop all writers, back up the database and matching archives, and replace every server and host tool before enabling restrictions. Servers before v2.9.0 ignore these restrictions. v3.5.0 keeps SQLite schema 7 and external schema 2. Opening earlier SQLite databases may run existing migrations. Without restrictions, current role defaults apply.
+Stop all writers, back up the database and matching archives, and replace every server and host tool before enabling restrictions. Servers before v2.9.0 ignore these restrictions. v3.5.1 keeps SQLite schema 7 and external schema 2. Opening earlier SQLite databases may run existing migrations. Without restrictions, current role defaults apply.
 
 In `/admin`, open the project grant’s 操作权限 dialog, clear actions and save. Refresh on a stale role or revision. The host example above uses an unrestricted editor. Before each write, substitute the returned `revision`, `grantVersion` and `role` for the sample values. Even a new grant of the same role changes `grantVersion`. `--deny` replaces the entire list. `--reset` restores the current role defaults. Restrictions survive role changes and regranting.
 
