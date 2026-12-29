@@ -3,11 +3,13 @@
 [中文](#zh) · [English](#en) · [README](../README.md) · [English README](../README.en.md)
 
 <a id="zh"></a>
-## 中文 · v3.5.0 开发中
+## 中文 · v3.5.0
 
 用 `twig team import` 把已有的 `checkout` 功能或 `workflow` 项目规范复制到团队项目 `atlas`。每次只处理一项，保留本机原件，拒绝覆盖服务器已有内容。两次操作各自生效，后续修改不会自动同步。
 
-**v3.4.0 安装包不含此命令。** 请在新检出的、包含此功能的 twig 源码根目录用 Node.js 22 或更高版本构建开发版 CLI。示例沿用同一个 Bash 终端和 v3.4.0 团队服务。团队 MCP 仍有 45 个工具，无需为导入迁移数据库。
+**只需在导入端使用 v3.5.0 CLI。** 可连接 v3.4.0 或 v3.5.0 团队服务。v3.4.0 CLI 没有导入命令。导入沿用现有的 45 个团队 MCP 工具，无需迁移数据库。若同时升级团队服务，请先[停服备份](TEAM.md#upgrade)。
+
+在同一个 Bash 终端完成各步。从源码运行时，请[检出 v3.5.0](../README.md#install)，在 twig 源码根目录用 Node.js 22 或更高版本执行下列命令。使用 [macOS 应用](../README.md#macos)时可跳过构建，从第 1 步开始，将后文的 `node "$cli"` 换成 `/Applications/twig.app/Contents/Resources/twig-cli`。
 
 ```sh
 npm ci
@@ -19,8 +21,11 @@ node "$cli" team import --help
 ### 1. 选择本机来源
 
 - **已有 Git 仓库**可直接设置 `source_dir=/你的/项目根目录`，跳过下方模板。默认读取工作区的 `doc/development/`，包括尚未提交的修改。可用 `.twig.json` 的 `archiveRoot` 指定其他目录。目录结构符合示例即可，无需 `twig init`。
+- **项目边界。** 仓库内的档案必须属于 `--root` 指向的项目。若路径经过另一个本机已登记的项目根目录，或中途遇到 `.git`、`.twig.json`、`.devguard.json`，CLI 会拒绝跨项目读取。请直接指定档案所属项目的根目录。
 - **本机 twig 托管**也传原项目根目录，CLI 根据本机登记读取 `~/.twig/archives/` 下的档案。使用原来的 `TWIG_HOME`。导入自定义文件名的规范也需要本机登记。项目配置须与登记一致。
 - `--spec` 只需规范文件。`--key checkout` 要求开发索引中有唯一的对应行，六份 UTF-8 文档齐全且非空。索引、当前进度页首的唯一状态和已有本机登记状态应一致。使用普通文件，避免符号链接或硬链接。
+
+**如何识别 Markdown 中的实际记录？** 开发索引中，围栏代码块内的示例和缩进四个空格的表格行不算记录。在 `当前进度.md` 的可选一级标题后，将 `- 当前状态：开发中` 写在开头的第一组元数据列表中。正文示例或历史记录里的状态不能代替页首状态。
 
 **可选演练模板**会新建一个临时 Git 仓库，包含两项独立的示例数据。
 
@@ -56,9 +61,9 @@ node "$cli" team import --root "$source_dir" --project atlas --key checkout
 node "$cli" team import --root "$source_dir" --project atlas --spec
 ```
 
-每条命令返回独立的 JSON。检查 `action` 为 `preview`，核对 `url`、`project`、`kind`、`key`、`files` 中的文档名和字节数，功能还应显示 `status` 为「开发中」。各自保留 `planHash`。根目录、导入内容或目标改变时请重新预览。
+每条命令返回独立的 JSON。检查 `action` 为 `preview`，核对 `url`、`project`、`kind`、`key`、`files` 中的文档字段名（如 `progress`）和 UTF-8 字节数，功能还应显示 `status` 为「开发中」。各自保留 `planHash`。根目录、导入内容或目标改变时请重新预览。
 
-**逐份打开本机原文，确认获准共享。** 预览不显示正文。功能导入包含标题、状态及全部六份正文，尤其要检查会话记录、决策和进度。自动检查可能漏掉私聊、凭据、个人信息和敏感源码。有疑问时停止导入。单份文档上限为 32,768 个 UTF-16 代码单元，规范为 16,384 个。HTTP 请求上限为 128 KiB，CLI 为协议和租约预留空间，六份档案编码后的参数合计最多 127 KiB。超限时整项停止，不截断或拆分。
+**逐份打开本机原文，确认获准共享。** 预览不显示标题和正文。请核对开发索引中的功能标题。功能导入包含标题、状态及全部六份正文，尤其要检查会话记录、决策和进度。自动检查可能漏掉私聊、凭据、个人信息和敏感源码。有疑问时停止导入。单份文档上限为 32,768 个 UTF-16 代码单元，规范为 16,384 个。HTTP 请求上限为 128 KiB，CLI 为协议和租约预留空间，六份档案编码后的参数合计最多 127 KiB。超限时整项停止，不截断或拆分。
 
 ### 3. 逐项确认
 
@@ -72,7 +77,7 @@ node "$cli" team import --root "$source_dir" --project atlas --key checkout --ap
 
 成功时 `action` 为 `created`，`revision` 为 1。CLI 用 `team_archive_write` 一次写入全部六份原文。服务器自动更新开发索引，无需上传本地索引文件。
 
-**导入规范。** 仅当团队尚未发布 `workflow` 时可用。先确认允许直接发布，或项目已启用审核。将 `SPEC_PLAN_HASH` 换为 `--spec` 返回的摘要。
+**导入规范。** 仅当团队尚未发布 `workflow` 时可用。`planHash` 不包含成员身份或项目审核策略。CLI 按确认时查询到的策略决定是否送审。若只获准送审，请先与管理员确认审核仍开启。将 `SPEC_PLAN_HASH` 换为 `--spec` 返回的摘要。
 
 ```sh
 node "$cli" team import --root "$source_dir" --project atlas --spec --apply 'SPEC_PLAN_HASH'
@@ -100,11 +105,13 @@ team_archive_read({"project":"atlas","key":"checkout","revision":1})
 ---
 
 <a id="en"></a>
-## English · v3.5.0 in development
+## English · v3.5.0
 
 Use `twig team import` to copy an existing feature (`checkout`) or workflow spec (`workflow`) into team project `atlas`. Each command handles one item, keeps local files intact and refuses to overwrite existing team records. Each import takes effect independently. Later edits do not sync automatically.
 
-**The v3.4.0 packages lack this command.** Build the development CLI from the root of a fresh twig checkout containing this feature with Node.js 22 or later. Use the same Bash session throughout. The example uses a v3.4.0 team server. The team server still exposes 45 MCP tools. Import requires no database migration.
+**Only the importing client needs the v3.5.0 CLI.** It works with team servers v3.4.0 and v3.5.0. The v3.4.0 CLI lacks this command. Import uses the existing set of 45 team MCP tools and requires no database migration. If you also upgrade the team server, [stop and back up first](TEAM.en.md#upgrade).
+
+Use the same Bash session throughout. For a source build, [check out v3.5.0](../README.en.md#install) and run the following commands from the twig source root with Node.js 22 or later. With the [macOS app](../README.en.md#macos), skip the build, start at step 1 and replace `node "$cli"` below with `/Applications/twig.app/Contents/Resources/twig-cli`.
 
 ```sh
 npm ci
@@ -116,8 +123,11 @@ node "$cli" team import --help
 ### 1. Choose the source
 
 - **Existing Git checkout.** Set `source_dir=/path/to/project/root` and skip the template. By default the CLI reads `doc/development/` in the working tree, including uncommitted changes. Set `archiveRoot` in `.twig.json` for a different directory. A checkout matching the layout below needs no `twig init`.
+- **Project boundaries.** In-repository archives must belong to the project at `--root`. The CLI stops if the path crosses another locally registered project root or a nested directory containing `.git`, `.twig.json` or `.devguard.json`. Point `--root` directly at the project that owns the archive.
 - **Local twig storage.** Pass the original project root. The CLI uses the local registration to find the archive under `~/.twig/archives/`. Keep the original `TWIG_HOME`. Importing a spec with a custom filename also requires registration. The configuration and registration must agree.
 - `--spec` needs only the spec file. `--key checkout` requires one matching index row and six nonempty UTF-8 documents. The index status must match the single status in the progress header and any registered local status. Use regular files and avoid symbolic or hard links.
+
+**How does the CLI read Markdown?** It ignores index rows inside fenced code blocks and rows indented by four spaces. Put `- 当前状态：开发中` in the first list of metadata fields at the start of `当前进度.md`, after the optional level-one heading. Examples or historical entries in the body cannot supply the header status.
 
 **Optional test fixture.** This creates a temporary Git repository with both sample items.
 
@@ -153,9 +163,9 @@ node "$cli" team import --root "$source_dir" --project atlas --key checkout
 node "$cli" team import --root "$source_dir" --project atlas --spec
 ```
 
-Each command returns a separate JSON object. Expect `action` to be `preview`. Check `url`, `project`, `kind`, `key` and the document names and byte counts in `files`. The example feature should show `status` of `开发中` (in development). Keep each `planHash` separate. Repeat the preview if the root, content or destination changes.
+Each command returns a separate JSON object. Expect `action` to be `preview`. Check `url`, `project`, `kind`, `key` and the document fields (such as `progress`) and UTF-8 byte counts in `files`. The example feature should show `status` of `开发中` (in development). Keep each `planHash` separate. Repeat the preview if the root, content or destination changes.
 
-**Read each source file locally and confirm permission to share it.** Preview omits document bodies. Feature import sends the title, status and all six documents, including session notes, decisions and progress. Automated checks may miss private conversations, credentials, personal data or sensitive source code. Stop if unsure. Each document can contain up to 32,768 UTF-16 code units and the spec up to 16,384. The HTTP request limit is 128 KiB. The CLI limits encoded archive arguments to 127 KiB to leave room for the protocol and lease. Oversized imports stop without truncation or splitting.
+**Read each source file locally and confirm permission to share it.** Preview omits the title and document bodies. Check the feature title in the development index. Feature import sends the title, status and all six documents, including session notes, decisions and progress. Automated checks may miss private conversations, credentials, personal data or sensitive source code. Stop if unsure. Each document can contain up to 32,768 UTF-16 code units and the spec up to 16,384. The HTTP request limit is 128 KiB. The CLI limits encoded archive arguments to 127 KiB to leave room for the protocol and lease. Oversized imports stop without truncation or splitting.
 
 ### 3. Confirm each item separately
 
@@ -169,7 +179,7 @@ node "$cli" team import --root "$source_dir" --project atlas --key checkout --ap
 
 The CLI saves all six documents in one `team_archive_write` call. On success, the CLI returns `"action":"created"` and `"revision":1`. The server updates the development index automatically. The local index stays on your machine.
 
-**Import the spec.** Only proceed if the team has no published `workflow` spec. Confirm that direct publication is authorized or review is enabled. Replace `SPEC_PLAN_HASH` with the hash from `--spec`.
+**Import the spec.** Only proceed if the team has no published `workflow` spec. The `planHash` excludes member identity and review policy. The CLI checks policy when you apply. If you only have approval to submit a draft, confirm with the administrator that review is still enabled. Replace `SPEC_PLAN_HASH` with the hash from `--spec`.
 
 ```sh
 node "$cli" team import --root "$source_dir" --project atlas --spec --apply 'SPEC_PLAN_HASH'
