@@ -20,6 +20,8 @@ twig helps developers and AI agents pick up work from project records. Work offl
 
 **Team archives · [Set up server hosting in v3.4.0](docs/TEAM-ARCHIVES.md#en)** · Deploy twig on your company server without cloning application repositories there. Agents read the project spec and development index and update the six Markdown documents over remote MCP. Members can skip local `twig init` and keep archives out of Git. Existing local archives stay on the original machine or in Git.
 
+**[v3.5.0 in development · Import existing archives](docs/TEAM-IMPORT.md#en)** · Use the development CLI to preview an import offline. Choose one workflow spec or all six documents for one feature. Review the files for sharing, then confirm with the returned `planHash`. The original files and existing team archives stay intact.
+
 **[v3.4.0 · Team Archive Center](docs/TEAM-ARCHIVE-CENTER.md#en)** · In `/admin`, select a project and open **团队档案** to read the current workflow spec, search the feature index and compare two revisions. This view is read-only. Members save changes over remote MCP.
 
 **[v3.2.0 · Resume a feature](docs/TEAM-RESUME.md#en)** · Use a project ID and feature key to read the spec, archive, task and handoff in one call. See who changed which documents and patch just the relevant text. An agent must explicitly save updates. These three tools require server v3.2.0 or later. On v3.1.0, use the [original archive tools](docs/TEAM-ARCHIVES.md#en).
@@ -297,6 +299,7 @@ This replay shows selected v3.0.0 terminal output with English captions. Both se
 | Run status (v3.3.0) | [Run a local command, monitor heartbeats and investigate stale runs](docs/TEAM-RUNS.md#en) |
 | Remote handoff (v3.2.0) | [One-line prompt, two editors and conflict recovery](docs/TEAM-RESUME.md#en) |
 | Team archives | [Host records, resume work and resolve conflicts](docs/TEAM-ARCHIVES.md#en) |
+| Import archives (in development) | [Preview, confirm and verify an import from Git or local twig storage](docs/TEAM-IMPORT.md#en) |
 | Team platform | [Workbench and delivery](docs/DELIVERY.md#en) · [Deployment, diagnostics and recovery](docs/DEPLOYMENT.md#en) |
 | Team governance | [Member permissions](docs/TEAM-PERMISSIONS.md#english) · [Audit and reports](docs/TEAM-REPORTS.md#english) · [Backup and recovery](docs/TEAM-BACKUP.md#en) |
 | Agent collaboration | [Planning, scheduling and handoffs](docs/AUTOMATION.md#en) · [Disposable project](docs/AUTOMATION.md#demo) · [Remote MCP](docs/AUTOMATION.md#mcp) |
@@ -462,6 +465,7 @@ Layering discipline: `mcp/` and `web/` are protocol-only, business logic lives i
 
 | Version | Status | Focus |
 | --- | --- | --- |
+| v3.5.0 | In development | [Import existing specs and archives](docs/TEAM-IMPORT.md#en) · Preview one item at a time, then create a feature archive or publish a spec subject to project review rules |
 | v3.4.0 | Released | [Team Archive Center](docs/TEAM-ARCHIVE-CENTER.md#en) · Search by key or title, filter by status, read all six documents and compare revisions in Admin |
 | v3.3.0 | Released | [Automatic status reporting and monitoring](docs/TEAM-RUNS.md#en) · Opt in per command and inspect the latest run per task |
 | v3.2.0 | Released | [Resume work over remote MCP](docs/TEAM-RESUME.md#en) · Read feature context, browse revision summaries and patch documents |

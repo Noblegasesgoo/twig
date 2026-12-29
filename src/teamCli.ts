@@ -9,6 +9,7 @@ import { registerBrief } from "./briefCli.js";
 import { registerTeamScan } from "./teamScanCli.js";
 import { registerTeamWatch } from "./teamWatchCli.js";
 import { registerTeamGit } from "./teamGitCli.js";
+import { registerTeamImport } from "./teamImportCli.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -24,6 +25,7 @@ export function registerTeamCommands(program: Command): void {
   registerBrief(program, team);
   registerTeamScan(team);
   registerTeamGit(team);
+  registerTeamImport(team);
   registerTeamWatch(team);
   registerTeamMessages(team);
   registerTeamWork(team);
