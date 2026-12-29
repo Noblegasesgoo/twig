@@ -12,6 +12,8 @@
 
 **v3.5.0**　[个人离线使用](#quick-start) · [部署团队服务](docs/TEAM.md#deploy) · [Agent 接入团队档案](docs/TEAM-ARCHIVES.md#zh) · [导入已有档案](docs/TEAM-IMPORT.md#zh) · [接手一个功能](docs/TEAM-RESUME.md#zh) · [查看运行状态](docs/TEAM-RUNS.md#zh) · [对比团队档案](docs/TEAM-ARCHIVE-CENTER.md#zh)
 
+> **v3.5.1 开发版** · [升级前请核对档案、授权与扫描缓存](docs/STABILITY-3.5.1.md#zh)。本页下载仍为已发布的 v3.5.0。
+
 twig（树枝）让开发者和 AI Agent 通过项目档案接续工作。个人可以离线维护规范、跟踪任务依赖并检查交接质量。团队可以在自己的服务器上按项目共享规范、决策、进度和交接。
 
 **默认在本机运行。** 本地状态存放在 `~/.twig/twig.db`，不需要连接服务器。CLI、stdio MCP、Web 看板和桌面应用共用本地工作流。

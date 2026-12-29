@@ -419,7 +419,7 @@ it("手改位置后直接 --all，规范从原位置迁移且只升级新位置"
   const p = register("project");
   mkdirSync(join(root, p.archiveRoot), { recursive: true });
   writeFileSync(join(root, p.specFile), "old\n");
-  repos.saveSpec(p.id, "1.0.0", "old\n");
+  repos.saveSpec(p.id, "1.0.0", "old\n", "old\n"); // 已知干净模板，验证位置切换后的替换
   writeFileSync(join(root, ".twig.json"), JSON.stringify({ archiveLocation: "twig" }));
   const r = new SpecService(repos).upgradeAll({ template: "next\n" });
   expect(r[0].result?.upgraded).toBe(true);

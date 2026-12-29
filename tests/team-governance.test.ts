@@ -254,3 +254,27 @@ it("收回记忆写权限后不可审核发布旧草稿，任务持有人仍可�
   expect(service.taskWrite(a, { project, key: input.task, expectedRevision: 2, lease: input.lease,
     action: "complete" }).state).toBe("done");
 });
+
+it.each(["progress", "renew", "release", "complete"] as const)("已验收经验随任务 %s 复核门禁分值", action => {
+  policy();
+  const input = claim();
+  const task = { project, key: input.task, lease: input.lease };
+  service.taskWrite(a, { ...task, action: "progress", progress: "通过", expectedRevision: 2 });
+  service.adminLibrary(admin, { project, action: "gate", key: input.task, approve: true,
+    expectedRevision: 0, taskRevision: 3, policyRevision: 0, evidence: "CI" });
+  const { key } = service.capture(a, { ...input, expectedRevision: 3, draft });
+  review(key, 1);
+  expect(published()[0].score).toBe(90);
+  service.taskWrite(a, { ...task, action, expectedRevision: 3, ...(action === "progress" && { progress: "失败" }) });
+  const expected = action === "complete" ? 90 : 60;
+  expect(published()[0].score).toBe(expected);
+  expect(list()[0].score).toBe(expected);
+});
+
+it("实例与项目审计均保留默认设置的修订号 0", () => {
+  expect(manage({ action: "policy", enabled: false, ttlDays: 90, expectedRevision: 0 }).revision).toBe(0);
+  const first = service.adminOverview(admin, {}).audit.items[0];
+  expect(first.revision).toBe(0);
+  expect(service.hostReports({ project }).audit.items[0]).toEqual(first);
+  expect(files("audit")).toContainEqual(first);
+});

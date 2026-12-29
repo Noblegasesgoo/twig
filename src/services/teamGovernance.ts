@@ -1,6 +1,6 @@
 import { permitted, requirePermission } from "./teamPermissions.js";
 import { z } from "zod";
-import type { TeamExperience, TeamExperiencePage, TeamRole, TeamStoredRecord, TeamTaskWriteInput } from "../domain/types.js";
+import type { TeamDeliveryRow, TeamDeliveryTask, TeamExperience, TeamExperiencePage, TeamRole, TeamStoredRecord, TeamTaskWriteInput } from "../domain/types.js";
 import { TeamError, digest, id, key, parse, safe } from "./teamAdmin.js";
 import { TeamLibrary, libraryText } from "./teamLibrary.js";
 import { currentTask } from "./teamTasks.js";
@@ -59,8 +59,9 @@ export abstract class TeamGovernance extends TeamLibrary {
       : { enabled: false, ttlDays: 90, revision: 0 };
   }
 
-  private stamp(project: string) {
-    return digest(JSON.stringify([this.specStamp(project), this.policy(project).revision]));
+  private rules(project: string) {
+    const spec = this.specStamp(project), policyRevision = this.policy(project).revision;
+    return { spec, policyRevision, stamp: digest(JSON.stringify([spec, policyRevision])) };
   }
 
   private sourceRevision(project: string, key: string) {
@@ -79,19 +80,46 @@ export abstract class TeamGovernance extends TeamLibrary {
       (!!data.knowledge && (currentKnowledgeRevision ?? this.sourceRevision(project, data.knowledge.key)) !== data.knowledge.revision);
   }
 
-  private score(project: string, data: Entry, stale: boolean) {
-    const verified = !stale && data.gateRevision > 0 &&
-      this.repos.revision(project, "gate", data.task) === data.gateRevision;
+  // A completion consumes the reviewed active revision. Renewals, edits or a different
+  // completion message must not inherit an approval for another version.
+  protected deliveryReview(row: TeamDeliveryRow, state: TeamDeliveryTask["state"], policyRevision: number,
+    stamp: string | null, admin: boolean) {
+    const { event, previous, reviewRevision, reviewContent } = row;
+    if (!reviewContent) return { reviewRevision, review: "none" as const };
+    const gate = this.readGate({ revision: reviewRevision, content: reviewContent }, stamp);
+    const reviewed = state === "done" ? previous : state === "active" ? event : undefined;
+    const stale = !reviewed || reviewed.revision !== gate.taskRevision || event.progress !== reviewed.progress ||
+      gate.policyRevision !== policyRevision || gate.stale;
+    const review: TeamDeliveryTask["review"] = stale ? "stale" : gate.approve ? "approved" : "rejected";
+    return { review, reviewRevision, ...(admin && { evidence: gate.evidence }) };
+  }
+
+  // Fetch reviewed task heads once per page, including the version consumed by a completed task.
+  private verifiedTasks(project: string, rows: TeamStoredRecord[], now: string, rules: ReturnType<TeamGovernance["rules"]>) {
+    const keys = [...new Set(rows.map(entry).filter(data => data.gateRevision > 0).map(data => data.task))];
+    const verified = new Map<string, number>();
+    for (const row of this.repos.deliveryRows(project, keys)) {
+      const { state } = currentTask({ event: row.event, assigned: row.assigned, blockers: [] }, now);
+      if (this.deliveryReview(row, state, rules.policyRevision, rules.spec, false).review === "approved")
+        verified.set(row.event.key, row.reviewRevision);
+    }
+    return verified;
+  }
+
+  private score(data: Entry, stale: boolean, approvals: Map<string, number>) {
+    const verified = !stale && data.gateRevision > 0 && approvals.get(data.task) === data.gateRevision;
     return experienceScore({ reviewed: data.status === "published", verified, current: !stale,
       corroborations: data.supporters.length });
   }
 
   protected published(input: z.infer<typeof search>, now: string): TeamExperiencePage {
     const { project, limit = 10, offset = 0, task, query } = input;
-    const stamp = this.stamp(project);
+    const rules = this.rules(project);
+    const { stamp } = rules;
     const items: TeamExperience[] = [];
     // Bound work even if most of the library has expired. nextOffset counts examined rows.
     const rows = this.repos.library(project, "experience", { contains: ['"status":"published"'], offset, limit: 65 });
+    const approvals = this.verifiedTasks(project, rows, now, rules);
     for (const [i, row] of rows.entries()) {
       if (i === 64) return { items, nextOffset: offset + i };
       const data = entry(row);
@@ -101,7 +129,7 @@ export abstract class TeamGovernance extends TeamLibrary {
       if (this.stale(project, data, stamp, now)) continue;
       if (items.length === limit) return { items, nextOffset: offset + i };
       items.push({ key: row.key, revision: row.revision, task: data.task, taskRevision, category, title, content,
-        source, author, expiresAt, ...this.score(project, data, false) });
+        source, author, expiresAt, ...this.score(data, false, approvals) });
     }
     return { items, nextOffset: null };
   }
@@ -169,7 +197,7 @@ export abstract class TeamGovernance extends TeamLibrary {
         const key = experienceFingerprint(draft);
         const [row] = this.repos.library(project, "experience", { key });
         const old = row && entry(row);
-        const stamp = this.stamp(project);
+        const stamp = this.rules(project).stamp;
         let revision = row?.revision ?? 0;
         if (!old || old.status === "rejected" || (old.status === "pending" && this.stale(project, old, stamp, now))) {
           const gate = this.taskGate(project, task);
@@ -207,7 +235,9 @@ export abstract class TeamGovernance extends TeamLibrary {
       const rows = cmd.action === "history" ? this.repos.experienceHistory(project, cmd.key, offset, 11) :
         this.repos.library(project, "experience", { contains: cmd.status ? ['"status":' + JSON.stringify(cmd.status)] : [],
           offset, limit: 11 });
-      const stamp = this.stamp(project), now = new Date().toISOString();
+      const rules = this.rules(project);
+      const { stamp } = rules, now = new Date().toISOString();
+      const approvals = this.verifiedTasks(project, rows, now, rules);
       const recent = cmd.action === "list" && rows.some(row => entry(row).status === "pending")
         ? this.repos.library(project, "experience", { limit: 60 }).map(row => ({ ...row, data: entry(row) })) : [];
       const items = rows.slice(0, 10).map(row => {
@@ -227,7 +257,7 @@ export abstract class TeamGovernance extends TeamLibrary {
         return { ...data, key: row.key, revision: row.revision, createdAt: row.createdAt, stale,
           ...(data.status === "pending" && { authorEligible: permitted(this.repos, project, data.author, "memory") }),
           ...context,
-          ...this.score(project, data, stale), matches: matches.slice(0, 5) };
+          ...this.score(data, stale, approvals), matches: matches.slice(0, 5) };
       });
       return { policy, items, nextOffset: rows.length > 10 ? offset + 10 : null };
     }));
@@ -247,7 +277,7 @@ export abstract class TeamGovernance extends TeamLibrary {
       const [row] = this.repos.library(project, "experience", { key });
       if (!row || row.revision !== expectedRevision) throw new TeamError("conflict");
       const data = entry(row);
-      const now = new Date().toISOString(), stamp = this.stamp(project);
+      const now = new Date().toISOString(), stamp = this.rules(project).stamp;
       const stale = this.stale(project, data, stamp, now);
       const next: Entry = { ...data, reason };
       if (decision === "rollback") {

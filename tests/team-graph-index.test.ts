@@ -164,3 +164,69 @@ it("aligns TypeScript and Vue request syntax with route lines without guessing d
   expect(hot).toEqual(direct);
   expect(index?.parsed).toBe(0);
 });
+
+it("resolves dotted basenames without guessing between implementations", () => {
+  writeFileSync(join(dir, "app/order.service.ts"), "export function load() {}");
+  writeFileSync(join(dir, "app/read.ts"), "import { load } from './order.service'; export function read(){ load() }");
+  const args = { repos, query: "read" };
+  const cold = codeGraph(args);
+  expect(cold.edges.map(e => e.kind).sort()).toEqual(["calls", "imports"]);
+  codeGraph(args, true);
+  const { index, ...hot } = codeGraph({ ...args, indexed: true });
+  expect(index?.parsed).toBe(0);
+  expect(hot).toEqual(cold);
+  writeFileSync(join(dir, "app/order.service.js"), "export function load() {}");
+  expect(codeGraph({ ...args, indexed: true }).edges).toEqual([]);
+});
+
+it("keeps inline Vue requests, wrapped fetch methods and scoped path constants across index modes", () => {
+  writeFileSync(join(dir, "app/page.vue"), "<template>fetch('/manual')</template><script>function submit(){return fetch('/real')}</script>");
+  writeFileSync(join(dir, "app/api.ts"), [
+    "const BASE = '/public';",
+    "function admin(){ const BASE = '/admin'; return fetch(`${BASE}/list`) }",
+    "function list(){ return fetch(`${BASE}/list`) }",
+    "function unknown(BASE: string){ return fetch(`${BASE}/list`) }",
+    "function post(){ return fetch(encodeURI('/orders'), { method: 'POST' }) }",
+  ].join("\n"));
+  writeFileSync(join(dir, "api/routes.ts"), [
+    "app.get('/manual', manual)", "app.get('/real', real)", "app.get('/admin/list', admin)",
+    "app.get('/public/list', list)", "app.get('/orders', read)", "app.post('/orders', create)",
+  ].join("\n"));
+  const cold = codeGraph({ repos });
+  expect(cold.edges.filter(e => e.kind === "requests" && !e.from.includes("http.ts"))
+    .map(e => [e.from.split("#")[1], e.to.split("#")[1]])).toEqual([
+      ["admin", "GET /admin/list"], ["list", "GET /public/list"], ["post", "POST /orders"], ["submit", "GET /real"],
+    ]);
+  expect(codeGraph({ repos }, true).index?.stored).toBe(true);
+  const { index, ...hot } = codeGraph({ repos, indexed: true });
+  expect(index?.parsed).toBe(0);
+  expect(hot).toEqual(cold);
+});
+
+it("binds private, final and static methods to their declaring class and keeps overload IDs stable", () => {
+  writeFileSync(join(dir, "api/Dispatch.java"), [
+    "class Base {",
+    " private void helper() {} static void check() {} final void finish() {}",
+    " void run(){ helper(); Base.check(); finish(); }",
+    " void load(){ helper(); } void load(int i){ check(); }",
+    "}",
+    "class Sub extends Base { private void helper() {} static void check() {} }",
+  ].join("\n"));
+  const graph = codeGraph({ repos }, true);
+  const edges = graph.edges.filter(e => e.from.endsWith("#Base.run"));
+  expect(edges.map(e => [e.to.split("#")[1], e.evidence])).toEqual([
+    ["Base.check", "type"], ["Base.finish", "type"], ["Base.helper", "type"],
+  ]);
+  const ids = graph.nodes.filter(n => n.name === "Base.load").map(n => n.id);
+  expect(new Set(ids).size).toBe(2);
+  const reverse = [...repos].reverse();
+  const indexed = codeGraph({ repos: reverse, indexed: true });
+  expect(indexed.index?.parsed).toBe(0);
+  expect(indexed.edges.filter(e => e.from.endsWith("#Base.run"))).toEqual(edges);
+  expect(indexed.nodes.filter(n => n.name === "Base.load").map(n => n.id)).toEqual(ids);
+  for (const focus of ids) {
+    const expected = codeGraph({ repos, focus, direction: "downstream" });
+    const { index, ...hot } = codeGraph({ repos: reverse, focus, direction: "downstream", indexed: true });
+    expect(hot.edges).toEqual(expected.edges);
+  }
+});

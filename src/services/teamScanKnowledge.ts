@@ -1,6 +1,9 @@
 import { posix } from "node:path";
 import { hash } from "node:crypto";
 import type { Endpoint, ScanItem, ScanKind } from "../domain/teamScan.js";
+import type { GraphSymbol, GraphUnit } from "../domain/teamGraph.js";
+import { javaFacts } from "./teamGraphJava.js";
+import { webGraphInput } from "./teamGraphWeb.js";
 import { tableFacts } from "./teamScanTables.js";
 import type { IndexBudget } from "./teamScanBudget.js";
 
@@ -21,7 +24,6 @@ export interface LinkSource {
 
 // Comments or masked literals can separate these names from the opening parenthesis.
 const requestName = /\b(?:(\w+)\.(get|post|put|patch|delete)|fetch)\b/i;
-const requestCall = new RegExp(requestName.source + "\\s*\\(", "i");
 
 function format(loc: Location) { return loc.repo + "/" + loc.source; }
 export function apiKey(method: string, path: string) {
@@ -32,31 +34,10 @@ function joinPath(base: string, path: string) {
   return ("/" + base + "/" + path).replace(/\/+/g, "/").replace(/\/$/, "") || "/";
 }
 
-// Only top-level fetch options describe the request. Ignore nested body fields.
-function fetchMethod(tail: string): string | undefined {
-  if (tail.startsWith(")")) return "GET";
-  if (!/^,\s*\{/.test(tail)) return;
-  let depth = 0;
-  let method: string | undefined;
-  for (const { 0: token, index } of tail.matchAll(/(["'`])(?:\\.|(?!\1)[^\\])*\1|[{}()[\]]|\.\.\.|\bmethod\b/g)) {
-    if ("({[".includes(token)) depth++;
-    else if (")}]".includes(token)) {
-      if (--depth === 0) return method ?? "GET";
-    } else if (depth === 1) {
-      if (token === "...") return;
-      if (token !== "method" && token !== '"method"' && token !== "'method'") continue;
-      const value = /^\s*:\s*(["'`])(GET|POST|PUT|PATCH|DELETE)\1\s*[,}]/i.exec(tail.slice(index + token.length));
-      if (!value) return;
-      method = value[2].toUpperCase();
-    }
-  }
-  // A long body can extend past the lookahead even when method is explicit.
-  return method;
-}
-
 // Preserve line numbers. Strip comments and SQL values before looking for facts,
 // including when a comment or literal crosses into a later line.
 function codeLines(source: string, body: string, rule: (line: number, text: string) => void) {
+  const java = /\.java$/i.test(source);
   const sql = /\.(?:sql|xml)$/i.test(source);
   const xml = /\.(?:xml|vue)$/i.test(source);
   // 普通文本整段复制，只在可能改变注释或引号状态的位置逐个判断。
@@ -92,6 +73,13 @@ function codeLines(source: string, body: string, rule: (line: number, text: stri
         j = end + block.length;
         block = "";
         code += " ";
+      } else if (java && (!quote && line.startsWith('"""', j) || quote === '"""')) {
+        if (!quote) { quote = '"""'; j += 3; }
+        while (j < line.length) {
+          if (line.startsWith('"""', j)) { quote = ""; j += 3; break; }
+          j += line[j] === "\\" ? 2 : 1;
+        }
+        code += " ";
       } else if (quote || /['"`]/.test(line[j])) {
         const start = j;
         const continued = !!quote;
@@ -116,7 +104,7 @@ function codeLines(source: string, body: string, rule: (line: number, text: stri
       } else if (line.startsWith(sql ? "--" : "//", j)) break;
       else code += line[j++];
     }
-    if (!sql && quote !== "`") quote = "";
+    if (!sql && quote !== '"""' && quote !== "`") quote = "";
     return line.length > 4096 ? "" : code.trim();
   });
 }
@@ -133,7 +121,7 @@ export class KnowledgeIndex {
     private readonly wants: (kind: ScanKind) => boolean,
   ) {}
 
-  *inspect(repo: string, source: string, body: string, selected: boolean, mappingBases?: ReadonlyMap<number, number>): Generator<void, boolean> {
+  *inspect(repo: string, source: string, body: string, selected: boolean, parsed?: ReturnType<typeof webGraphInput>): Generator<void, boolean> {
     // Comments and masked literals never join tokens. A missing required token
     // rules out the fact, but any possible match still needs full parsing.
     // Relative imports alone may contribute upstream calls to a different file.
@@ -146,20 +134,29 @@ export class KnowledgeIndex {
     const tables = selected && ((this.wants("table") && /\.sql$/i.test(source)) ||
       (this.wants("impact") && (java ? /@table/i.test(body) : /\.xml$/i.test(source))));
     const rules = selected && this.wants("rule");
-    if (!spring && !web && !tables && (!rules || !/@rule|业务规则|business rule/i.test(body))) return true;
+    const hasRules = rules && /@rule|业务规则|business rule/i.test(body);
+    if (!spring && !web && !tables && !hasRules) return true;
     // codeLines reports at most twelve rule comments, before any routes.
     const comments: ScanItem[] = [];
-    const lines = codeLines(source, body, (line, summary) => {
+    const lines = spring || tables || hasRules ? codeLines(source, body, (line, summary) => {
       if (!rules) return;
       if (summary.length > 180 || !this.safe(summary) || /[<>{}\[\]=\\]|[\w-]{24,}|\d(?:[ -]?\d){6}/.test(summary)) return;
       comments.push({ kind: "rule", repo, source: source + ":" + line, title: "业务规则", summary });
-    });
+    }) : [];
     for (const comment of comments) {
       if (!(yield* this.budget.take())) return false;
       this.emit(comment);
     }
-    if (spring && !(yield* this.spring(repo, source, lines, mappingBases))) return false;
-    if (web && !(yield* this.web(repo, source, lines, selected))) return false;
+    if (spring) {
+      const downstream = new Map<GraphSymbol, string>();
+      const facts = parsed?.facts ?? javaFacts(source, body, downstream);
+      if (!(yield* this.spring(repo, source, lines, facts, downstream))) return false;
+    }
+    if (web) {
+      // Legacy scans also accept script-only Vue fragments without a wrapper.
+      const name = /\.vue$/i.test(source) && !/<(?:template|script|style)\b/i.test(body) ? "fragment.ts" : source;
+      if (!(yield* this.web(repo, source, parsed ?? webGraphInput(name, body), selected))) return false;
+    }
     if (tables) {
       for (const item of tableFacts(repo, source, lines)) {
         if (!(yield* this.budget.take())) return false;
@@ -174,7 +171,7 @@ export class KnowledgeIndex {
     if (path.length > 142 || !this.safe(path)
       || !/^\/(?:[\w.:-]|\{\w+\}|\/)*$/.test(path) || path.includes("..")) return true;
     if (!(yield* this.budget.take())) return false;
-    if (route.symbol && !this.safe(route.symbol)) delete route.symbol;
+    if (route.symbol && (route.symbol.length > 80 || !this.safe(route.symbol))) delete route.symbol;
     if (route.downstream && !this.safe(route.downstream)) delete route.downstream;
     const key = apiKey(method, path);
     const endpoints = server ? (this.servers.get(key) ?? []) : this.clients;
@@ -186,13 +183,9 @@ export class KnowledgeIndex {
     return true;
   }
 
-  private *spring(repo: string, file: string, lines: string[], mappingBases?: ReadonlyMap<number, number>) {
-    // Graph callers supply Java declaration locations. Plain scan keeps its existing extraction.
+  private *spring(repo: string, file: string, lines: string[], facts: GraphUnit, downstreams: Map<GraphSymbol, string>) {
     const prefixes = new Map<number, string | undefined>();
-    let base: string | undefined = "";
-    let inClass = false;
     for (const [i, line] of lines.entries()) {
-      if (/\b(?:class|interface)\s+\w+/.test(line)) inClass = true;
       const mapping = /^@(Request|Get|Post|Delete|Put|Patch)Mapping\b/.exec(line);
       if (!mapping) continue;
       const rest = lines.slice(i, i + 5).join(" ").slice(mapping[0].length).trimStart();
@@ -200,81 +193,42 @@ export class KnowledgeIndex {
       const literal = /(?:^\(|\b(?:value|path)\s*=)\s*"([^"]*)"\s*(?=,|$)/.exec(annotation)?.[1];
       const dynamic = literal === undefined && /\(\s*\S/.test(annotation) &&
         (/\b(?:value|path)\s*=/.test(annotation) || !/^\(\s*\w+\s*=/.test(annotation));
-      if (mappingBases) {
-        const prefix = mappingBases.get(i + 1);
-        if (prefix === undefined) continue;
-        if (prefix === i + 1) {
-          prefixes.set(prefix, dynamic ? undefined : literal ?? "");
-          continue;
-        }
-        base = prefix ? prefixes.get(prefix) : "";
-      } else if (!inClass) { base = dynamic ? undefined : literal ?? ""; continue; }
+      const prefix = facts.mappingBases?.get(i + 1);
+      if (prefix === undefined) continue;
+      if (prefix === i + 1) {
+        prefixes.set(prefix, dynamic ? undefined : literal ?? "");
+        continue;
+      }
+      const base = prefix ? prefixes.get(prefix) : "";
       if (base === undefined || dynamic) continue;
       const method = mapping[1] === "Request" ? /RequestMethod\.(GET|POST|DELETE|PUT|PATCH)/.exec(annotation)?.[1]
         : mapping[1].toUpperCase();
       if (!method) continue;
-      const next: string[] = [];
-      for (const part of lines.slice(i + 1, i + 26)) {
-        if (/^@\w+Mapping\b/.test(part) || part === "}") break;
-        next.push(part);
-      }
-      const code = next.join(" ");
-      const symbol = /\bpublic\s+[\w.,<>? [\]]{1,180}\s+(\w{1,80})\s*\(/.exec(code)?.[1];
-      const downstream = /\b(\w{1,60}(?:Service|Strategy|Mapper|Repository|Dao|Client)\.\w{1,60})\s*\(/i.exec(code)?.[1];
+      const handler = facts.httpSites?.get(i + 1)?.handler;
+      const symbol = handler?.name;
+      const downstream = handler && downstreams.get(handler);
       if (!(yield* this.endpoint({ repo, source: file + ":" + (i + 1), server: true, method,
         path: joinPath(base, literal ?? ""), symbol, downstream }))) return false;
     }
     return true;
   }
 
-  private *web(repo: string, file: string, lines: string[], selected: boolean) {
-    const constants = new Map<string, string>();
-    const imports = new Map<string, string>();
-    let symbol: string | undefined;
-    for (const [i, line] of lines.entries()) {
-      if (!line) continue;
-      const binding = /\bconst\s+(\w+)\s*=\s*["'`](\/[\w./-]*)["'`]\s*;?$/.exec(line);
-      if (binding) constants.set(binding[1], binding[2]);
-      if (selected && this.wants("impact") && line.startsWith("import")) {
-        const from = /^import\s*\{([^}]+)\}\s*from\s*["'](\.\.?\/[\w./-]+)["']/.exec(lines.slice(i, i + 40).join(" "));
-        if (from) {
-          const module = posix.join(posix.dirname(file), from[2]).replace(/\.[jt]sx?$/, "");
-          for (const name of from[1].split(",")) {
-            const [original, local = original] = name.trim().split(/\s+as\s+/);
-            if (/^\w{1,80}$/.test(local)) imports.set(local, repo + "/" + module + "#" + original);
-          }
-        }
+  private *web(repo: string, file: string, input: ReturnType<typeof webGraphInput>, selected: boolean) {
+    if (selected && this.wants("impact")) {
+      for (const call of input.facts.calls) {
+        if (!call.module) continue;
+        const module = posix.join(posix.dirname(file), call.module).replace(/\.[jt]sx?$/, "");
+        const key = repo + "/" + module + "#" + call.name;
+        const uses = this.usages.get(key) ?? [];
+        if (uses.length >= 3) continue;
+        if (!(yield* this.budget.take())) return false;
+        uses.push({ repo, source: file + ":" + call.line });
+        this.usages.set(key, uses);
       }
-      const fn = /^(?:export\s+)?(?:async\s+)?(?:function\s+(\w{1,80})|const\s+(\w{1,80})\s*=\s*(?:async\s+)?\()/.exec(line);
-      if (fn) symbol = fn[1] ?? fn[2];
-      else if (/^};?$/.test(line)) symbol = undefined;
-      if (!line.includes("(")) continue;
-      const code = line.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, value => " ".repeat(value.length));
-      if (imports.size) {
-        for (const call of code.matchAll(/\b(\w{1,80})\s*\(/g)) {
-          const key = imports.get(call[1]);
-          if (!key) continue;
-          const uses = this.usages.get(key) ?? [];
-          if (uses.length < 3) {
-            if (!(yield* this.budget.take())) return false;
-            uses.push({ repo, source: file + ":" + (i + 1) });
-            this.usages.set(key, uses);
-          }
-        }
-      }
-      const request = requestCall.exec(code);
-      if (!request) continue;
-      const args = lines.slice(i, i + 5).join(" ").slice(request.index + request[0].length);
-      const literal = /^\s*(?:\w+\(\s*)?(["'`])([^"'`\s]{1,200})\1\s*(?=[,)])/.exec(args);
-      if (!literal) continue;
-      const raw = literal[2].split(/[?#]/, 1)[0];
-      if (!raw.startsWith("/") && !raw.startsWith("${")) continue;
-      if (raw.startsWith("//") || (raw.startsWith("${") && !constants.has(raw.split("}", 1)[0].slice(2)))) continue;
-      const path = raw.replace(/\$\{(\w+)\}/g, (_, name) => constants.get(name) ?? "{id}");
-      const method = request[2]?.toUpperCase() ?? fetchMethod(args.slice(literal[0].length));
-      const server = /^(?:app|router|server)$/i.test(request[1]);
-      if (!method || (!selected && !server)) continue;
-      if (!(yield* this.endpoint({ repo, source: file + ":" + (i + 1), server, method, path: joinPath("", path), symbol }))) return false;
+    }
+    for (const { line, method, path, server, symbol } of input.requests) {
+      if (!selected && !server) continue;
+      if (!(yield* this.endpoint({ repo, source: file + ":" + line, server, method, path: joinPath("", path), symbol }))) return false;
     }
     return true;
   }

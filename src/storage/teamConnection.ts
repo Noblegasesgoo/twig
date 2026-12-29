@@ -95,6 +95,9 @@ export class TeamConnection {
       }
     }
     const response = receiveMessageOnPort(this.channel.port1)?.message;
+    if (response?.requiresVerifiedTls) {
+      throw new Error("MySQL 完整认证失败，请使用与证书匹配的主机名并设置 sslmode=verify-full，参阅 docs/DATA-SOURCES.md");
+    }
     if (!response?.result) throw new Error("团队数据库操作失败" + (response?.code ? " (" + response.code + ")" : ""));
     return response.result;
   }

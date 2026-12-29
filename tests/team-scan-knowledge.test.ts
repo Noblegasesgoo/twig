@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, afterEach, expect, it } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { scanTeam } from "../src/services/teamScan.js";
 
 let root: string, repos: string[];
@@ -191,4 +191,60 @@ it("limits each decode to its current file, including after invalid UTF-8 and bi
   const report = scanTeam(repos, { kind: "api" });
   expect(report.repositories[1]).toMatchObject({ files: 2, skipped: 2 });
   expect(report.items).toMatchObject([{ source: "d.ts:1", title: "GET /ok" }]);
+});
+
+it("keeps Java text block examples out of rules, entities and sibling controller mappings in every mode", () => {
+  vi.stubEnv("TWIG_HOME", join(root, "home"));
+  try {
+    writeFileSync(join(root, "server/Many.java"), [
+      '@RequestMapping("/v1")', 'class First {',
+      '  String doc = """', '    // @rule: Draft only', '    @TableName("draft")', '    @GetMapping("/draft")', '    """;',
+      '  // @rule: Review changes',
+      '  @GetMapping("/first") public Item read(){ return svc.read(); }',
+      '  public Item other(){ return otherService.read(); }', '}',
+      '@RequestMapping("/v2")', 'class Second {', '  @GetMapping("/second") public Item load(){ return itemService.load(); }', '}',
+      '@TableName("items")', 'class Third {', '  @GetMapping("/third") public Item third(){ return null; }', '}',
+    ].join("\n"));
+    const kind = "rule,api,impact";
+    const expected = scanTeam(repos, { kind }).items;
+    expect(expected.map(i => [i.source, i.title, i.summary])).toEqual([
+      ["Many.java:8", "业务规则", "Review changes"],
+      ["Many.java:9", "GET /v1/first", "服务端声明 · read → svc.read"],
+      ["Many.java:14", "GET /v2/second", "服务端声明 · load → itemService.load"],
+      ["Many.java:18", "GET /third", "服务端声明 · third"],
+      ["Many.java:16", "items", "实体映射 → items"],
+    ]);
+    for (const mode of [{ full: true }, { incremental: true }, { incremental: true }]) {
+      expect(scanTeam(repos, { kind, ...mode }).items).toEqual(expected);
+    }
+    expect(scanTeam(repos, { kind, incremental: true }).scan?.reused).toBe(1);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it("ties each route to its lexical caller, constants and fetch options without borrowing an upstream", () => {
+  vi.stubEnv("TWIG_HOME", join(root, "home"));
+  try {
+    writeFileSync(join(root, "web/api.ts"), [
+      "const BASE = '/a';",
+      "export function admin(){ const BASE = '/b'; return fetch(`${BASE}/posts`) }",
+      "fetch(encodeURI('/orders'), { method: 'POST' });",
+      "export function list(){ return fetch(`${BASE}/posts`) }",
+      "export function unknown(BASE: string){ return fetch(`${BASE}/posts`) }",
+      "fetch(encodeURI('/orders'), opts)",
+    ].join("\n"));
+    writeFileSync(join(root, "web/page.vue"), "<template>fetch('/fake')</template><script>function show(){return fetch('/real')}</script>");
+    writeFileSync(join(root, "web/caller.ts"), "import { admin } from './api'; admin()");
+    writeFileSync(join(root, "server/router.ts"), [
+      "app.get('/a/posts', list)", "app.get('/b/posts', admin)", "app.get('/orders', read)",
+      "app.post('/orders', post)", "app.get('/fake', fake)", "app.get('/real', real)",
+    ].join("\n"));
+    const kind = "impact";
+    const expected = scanTeam(repos, { kind }).items;
+    expect(expected.map(i => i.title)).toEqual(["GET /b/posts", "POST /orders", "GET /a/posts", "GET /real"]);
+    expect(expected[0].summary).toContain("web/caller.ts:1");
+    expect(expected[1].summary).not.toMatch(/admin|caller/);
+    for (const mode of [{ full: true }, { incremental: true }, { incremental: true }]) {
+      expect(scanTeam(repos, { kind, ...mode }).items).toEqual(expected);
+    }
+  } finally { vi.unstubAllEnvs(); }
 });

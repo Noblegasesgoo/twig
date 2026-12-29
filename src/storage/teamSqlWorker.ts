@@ -54,6 +54,10 @@ port.on("message", async ({ sql, values }) => {
     // Driver exceptions can include passwords, SQL or bound values. Only send a numeric
     // MySQL errno or a PostgreSQL SQLSTATE to the caller.
     const { code, errno } = error as { code?: string; errno?: number };
+    if (code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED") {
+      port.postMessage({ requiresVerifiedTls: true });
+      return;
+    }
     port.postMessage({ code: Number.isInteger(errno) ? errno : /^[0-9A-Z]{5}$/.test(code ?? "") ? code : undefined });
   } finally {
     Atomics.store(ready, 0, 1);

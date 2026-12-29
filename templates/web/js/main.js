@@ -1,6 +1,6 @@
 import { fetchOverview, inspect, operate, runHandoff, runSync, startFeature } from "./api.js";
 import { loadHistory, runUpgradeSpecAction } from "./board.js";
-import { bindFilesView, initFilesView, saveFile, selectedFileProject } from "./files.js";
+import { bindFilesView, leaveFilesView, initFilesView, saveFile, selectedFileProject } from "./files.js";
 import { dependencyDetails, featureAction, featureList, featureRow } from "./featureList.js";
 import { initTheme } from "./theme.js";
 import { cssId, esc, formatAge, icon, STATUS_ORDER, TASK_TYPES, statusCell } from "./ui.js";
@@ -39,7 +39,7 @@ async function load(name = boardName, key = name === project?.name ? feature?.ke
   } catch (error) {
     if (token !== request) return;
     main.textContent = "读取失败，确认数据库状态后刷新。";
-    notice.textContent = error.message;
+    notice.textContent = message ? message + "。概览刷新失败，请勿重复提交。" + error.message : error.message;
   } finally {
     if (token === request) {
       main.inert = false;
@@ -347,6 +347,10 @@ twig restore --input /安全目录/新备份.json --root /目标项目 --dry-run
 function switchView(view) {
   if (currentView === view) return;
   const returning = currentView === "files";
+  if (returning && !leaveFilesView()) {
+    history.replaceState(null, "", "#files");
+    return;
+  }
   currentView = view;
   const files = view === "files";
   for (const id of ["board","files"]) {

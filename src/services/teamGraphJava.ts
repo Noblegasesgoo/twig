@@ -52,7 +52,7 @@ function tokenize(body: string) {
   return { words, lines, close, mappings, truncated: false as const };
 }
 
-export function javaFacts(_source: string, body: string): GraphUnit {
+export function javaFacts(_source: string, body: string, downstream?: Map<GraphSymbol, string>): GraphUnit {
   const types: NonNullable<GraphUnit["types"]> = [];
   const unit: GraphUnit = { symbols: [], calls: [], imports: [], types };
   // Java expands Unicode escapes before tokenization. Escaped delimiters can
@@ -137,6 +137,8 @@ export function javaFacts(_source: string, body: string): GraphUnit {
       let owner = from.owner;
       if (prev === ".") {
         const receiver = w[before - 1];
+        if (downstream && !downstream.has(from) && /^(?:svc|\w{1,60}(?:Service|Strategy|Mapper|Repository|Dao|Client))$/i.test(receiver)
+          && /^\w{1,60}$/.test(name)) downstream.set(from, receiver + "." + name);
         if (w[before - 2] === ".") {
           if (w[before - 3] !== "this" || w[before - 4] === ".") continue;
           owner = fields.get(receiver);
@@ -165,7 +167,10 @@ export function javaFacts(_source: string, body: string): GraphUnit {
       const end = close[i] ?? i;
       if (args > first && w[args - 2] !== "record" && id(args - 1) && (args > first + 1 || w[first] === owner)) {
         if (unit.symbols.length >= 2000) { unit.truncated = true; break; }
-        const from = { owner, name: w[args - 1], line: lines[args - 1], end: lines[end] };
+        const from: GraphSymbol = { owner, name: w[args - 1], line: lines[args - 1], end: lines[end] };
+        if (w.slice(first, args - 1).some(token => ["private", "static", "final"].includes(token))) {
+          from.nonVirtual = true;
+        }
         unit.symbols.push(from);
         const mapping = mappingAt.get(first);
         if (mapping) {
@@ -179,6 +184,9 @@ export function javaFacts(_source: string, body: string): GraphUnit {
       }
       i = end + 1;
     }
+    // A bare mapping at the end of a partial class has no handler evidence.
+    const dangling = mappingAt.get(close[open]);
+    if (downstream && dangling) basesByLine.set(dangling, prefix);
     // Fields may be declared below their users, including Lombok-injected fields.
     for (const { from, args, start } of methods) calls(from, args, start, fields);
   }

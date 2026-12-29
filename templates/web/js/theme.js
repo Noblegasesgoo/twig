@@ -2,13 +2,17 @@
 
 const STORAGE_KEY = "twig-theme";
 
+let active;
 export function currentTheme() {
-  return localStorage.getItem(STORAGE_KEY) ?? "dark";
+  if (active) return active;
+  try { return localStorage.getItem(STORAGE_KEY) === "light" ? "light" : "dark"; }
+  catch { return "dark"; }
 }
 
 export function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  localStorage.setItem(STORAGE_KEY, theme);
+  active = theme;
+  try { localStorage.setItem(STORAGE_KEY, theme); } catch { /* 仅在当前页面保存 */ }
   const btn = document.getElementById("theme-toggle");
   if (btn) {
     btn.dataset.theme = theme;

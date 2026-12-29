@@ -15,6 +15,8 @@ export const editInputs = {
   }),
   autoClaim: z.strictObject({
     project: id, session, optIn: z.literal(true).describe("仅在明确同意自动领取时传 true"),
+    plan: z.strictObject({ key, planHash: z.string().regex(/^[a-f0-9]{64}$/) }).optional()
+      .describe("仅按调度自动领取时传回计划标识和摘要，写入前复核暂停条件"),
     candidates: z.array(candidate).min(1).max(20)
       .refine(items => new Set(items.map(item => item.key)).size === items.length)
       .describe("按优先顺序提供 1–20 个不同的已有任务，可只指定一个"),

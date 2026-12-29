@@ -2,11 +2,21 @@ import {
   chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GraphFacts } from "../src/domain/teamGraph.js";
 import { clearGraphCache, GraphCache } from "../src/services/teamGraphCache.js";
+
+const beforePublish = vi.hoisted(() => vi.fn());
+vi.mock("node:fs", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, renameSync(...args: Parameters<typeof fs.renameSync>) {
+    beforePublish();
+    return fs.renameSync(...args);
+  } };
+});
 
 let tmp: string, root: string, other: string, home: string, dir: string, repos: string[];
 const source = "src/item.ts";
@@ -241,3 +251,22 @@ it("does not report a full hit as stored after a concurrent clear or replacement
     if (!replace) create();
   }
 });
+
+it("excludes a competing process clearing the index between the final check and rename", () => {
+  const file = create();
+  const update = new GraphCache(repos);
+  get(update, source, "changed");
+  let result = "";
+  beforePublish.mockImplementationOnce(() => {
+    result = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", [
+      'import { clearGraphCache } from "./src/services/teamGraphCache.ts";',
+      'try { console.log(clearGraphCache(JSON.parse(process.argv[1]))) }',
+      'catch (error) { console.log(error.message) }',
+    ].join("\n"), JSON.stringify(repos)], { encoding: "utf8", timeout: 10000 });
+  });
+  expect(update.finish().stored).toBe(true);
+  expect(result).toMatch(/索引被占用/);
+  expect(existsSync(file)).toBe(true);
+  expect(clearGraphCache(repos)).toBe(true);
+  expect(readdirSync(dir)).toEqual([]);
+}, 15000);

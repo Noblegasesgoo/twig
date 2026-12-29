@@ -13,15 +13,21 @@ import { registerTeamImport } from "./teamImportCli.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Command } from "commander";
+import { Command } from "commander";
 import type { TeamService } from "./services/teamService.js";
 
 /** Only the host can issue admin credentials. No admin methods are exposed over MCP. */
 export function registerTeamCommands(program: Command): void {
-  const team = program.command("team")
+  // 独立输出配置由所有团队子命令继承，在 preAction 之前同样避免错误回显凭据。
+  const team = new Command("team").configureOutput({
+    outputError: (message, write) => write(message.includes("=")
+      ? "参数有误，请通过 --help 检查选项，勿在命令行传递令牌或租约。\n"
+      : message.replace(/[a-zA-Z0-9_-]{43,}/g, "[redacted]")),
+  })
     .description("管理独立的团队数据库与远程 MCP 服务")
     .option("--data-dir <dir>", "团队数据目录（TWIG_TEAM_HOME，默认 ~/.twig-team）");
 
+  program.addCommand(team);
   registerBrief(program, team);
   registerTeamScan(team);
   registerTeamGit(team);
@@ -158,10 +164,12 @@ export function registerTeamCommands(program: Command): void {
     .option("--public-url <url>", "HTTPS 反向代理公开地址，例如 https://twig.example.com")
     .action(async opts => {
       if (!/^\d{1,5}$/.test(opts.port) || Number(opts.port) > 65535) throw new Error("端口须为 0 到 65535 的整数");
-      const { startTeamServer } = await import("./mcp/teamServer.js");
+      const { startTeamServer, validateTeamServer } = await import("./mcp/teamServer.js");
       const publicUrl = opts.publicUrl ?? (process.env.TWIG_TEAM_PUBLIC_URL || undefined);
+      const options = { host: opts.host, port: Number(opts.port), publicUrl };
+      validateTeamServer(options);
       await withTeam(async service => {
-        const server = await startTeamServer(service, { host: opts.host, port: Number(opts.port), publicUrl });
+        const server = await startTeamServer(service, options);
         console.error(`twig team · ${server.host} · port ${server.port} · /mcp`);
         await new Promise<void>(done => {
           const stop = () => {

@@ -1,3 +1,4 @@
+import { FEATURE_STATUSES } from "../domain/types.js";
 import { KnowledgeIndex } from "./teamScanKnowledge.js";
 import { IndexBudget, scanLimits } from "./teamScanBudget.js";
 import { paused, ScanBatches } from "./teamScanBatches.js";
@@ -60,6 +61,7 @@ function markdown(repo: string, source: string, body: string): ScanItem[] {
   const rules: ScanItem[] = [];
   const headings: string[] = [];
   const statuses: string[] = [];
+  let header = true;
   let fence = "";
   let comment = false;
   for (const [i, raw] of body.split(/\r?\n/).entries()) {
@@ -67,7 +69,7 @@ function markdown(repo: string, source: string, body: string): ScanItem[] {
     const marker = line.match(/^(?:`{3,}|~{3,})/)?.[0];
     if (marker) {
       if (!fence) fence = marker;
-      else if (marker.startsWith(fence)) fence = "";
+      else if (marker.startsWith(fence) && line === marker) fence = "";
       continue;
     }
     if (fence) continue;
@@ -79,9 +81,10 @@ function markdown(repo: string, source: string, body: string): ScanItem[] {
     const plain = line.replace(/^[#>*+\d.\s-]+/, "").replace(/[*_`]/g, "").trim();
     if (plain.length < 2 || sensitive.test(plain)) continue;
     if (/^#{1,3}\s/.test(line) && plain.length <= 92 && headings.length < 5) headings.push(plain);
-    if (/^(?:当前)?状态[：: ]/.test(plain) && statuses.length === 0) {
-      const status = /待澄清|待确认|开发中|验证中|已完成|阻塞/.exec(plain);
-      if (status) statuses.push(status[0]);
+    if (/^#{2,}\s/.test(line)) header = false;
+    if (header && statuses.length === 0) {
+      const status = /^(?:当前)?状态[：: ]\s*(.+)$/.exec(plain)?.[1];
+      if (status && FEATURE_STATUSES.some(value => value === status)) statuses.push(status);
     }
     if (rules.length < 8 && /必须|禁止|不得|严禁|应该|只允许|仅允许|不允许|不可|应当|\b(?:must|shall|never|required|do not|always)\b/i.test(plain)) {
       rules.push({ kind: "rule", repo, source: source + ":" + (i + 1),

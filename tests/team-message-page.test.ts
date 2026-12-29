@@ -75,7 +75,7 @@ it("登录失败不保留令牌或部分登录的身份", async () => {
 
 it("降权后确认已读收起回复，切换订阅时断线不保留写消息入口", async () => {
   const { get, tab, replies, submit } = page();
-  replies.push(editor, { items: [message] }, { ...message, readAt: "2026-01-02" }, reader);
+  replies.push(editor, { effective: ["messages"] }, { items: [message] }, { ...message, readAt: "2026-01-02" }, reader);
   await submit("login");
   expect(get("detail").text).toContain("回复");
   await get("detail").children.at(-1)!.children[0].onclick();
@@ -92,7 +92,7 @@ it("降权后确认已读收起回复，切换订阅时断线不保留写消息�
 
 it("发送丢响应可原样重试，已发送页清除旧筛选并按回执选中本次消息", async () => {
   const { get, tab, data, replies, requests, submit } = page();
-  replies.push(editor, { items: [] }, editor, { items: [] }, editor, { items: [] });
+  replies.push(editor, { effective: ["messages"] }, { items: [] }, editor, { effective: ["messages"] }, { items: [] }, editor, { effective: ["messages"] }, { items: [] });
   await submit("login");
   tab.dataset.tab = "sent";
   await tab.onclick();
@@ -106,7 +106,7 @@ it("发送丢响应可原样重试，已发送页清除旧筛选并按回执选�
   expect(get("error").text).toContain("重试");
   expect(get("editor").open).toBe(true);
   const sent = { ...message, id: "sent", content: "本次发送" };
-  replies.push(sent, editor, { items: [message, sent] });
+  replies.push(sent, editor, { effective: ["messages"] }, { items: [message, sent] });
   await submit("compose");
   const sends = requests.filter(r => r.name === "team_message_send");
   expect(sends).toHaveLength(2);
@@ -119,6 +119,27 @@ it("发送丢响应可原样重试，已发送页清除旧筛选并按回执选�
   await submit("compose");
   expect(get("notice").text).toContain("消息已发送");
   expect(get("editor").open).toBe(false);
+});
+
+it("编辑者失去独立发信权限时不显示写信及回复入口", async () => {
+  const { get, replies, requests, submit } = page();
+  replies.push(editor, { effective: ["records"] }, { items: [message] });
+  await submit("login");
+  expect(requests[1].name).toBe("team_permissions");
+  expect(get("create").hidden).toBe(true);
+  expect(get("detail").text).not.toContain("回复");
+  expect(get("detail").text).toContain(message.content);
+});
+
+it("重试回执已不在第一页时不打开其他消息", async () => {
+  const { get, replies, submit } = page();
+  replies.push(editor, { effective: ["messages"] }, { items: [] });
+  await submit("login");
+  get("create").onclick();
+  replies.push({ id:"old-receipt" }, editor, { effective: ["messages"] }, { items: [message] });
+  await submit("compose");
+  expect(get("detail").text).toContain("old-receipt");
+  expect(get("detail").text).not.toContain(message.content);
 });
 
 it("订阅详情同时标明上游任务与已解除依赖的目标任务", async () => {

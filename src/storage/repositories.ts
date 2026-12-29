@@ -4,11 +4,16 @@ import { TeamConnection, teamDatabaseConfig, type Parameter, type TeamSqlConfig 
 import Database from "better-sqlite3";
 import type { ProjectRecords, ArchiveLocation, DecisionEntry, Feature, Project, SessionEntry, SpecVersion } from "../domain/types.js";
 import type {
-  TeamAdminProject, TeamAdminQuery, TeamArchiveEntry, TeamAuditData, TeamAuditEntry, TeamReportQuery,
+  TeamAdminOverview, TeamAdminProject, TeamAdminQuery, TeamArchiveEntry, TeamAuditData, TeamAuditEntry, TeamReportQuery,
   TeamAccess, TeamChange, TeamContextInput, TeamMemoryEvent, TeamMemoryHistoryInput, TeamMemorySearchInput,
   TeamDeliveryRow, TeamDeliveryDetail, TeamHandoffRequestRow, TeamInvitation, TeamInvitationEvent, TeamInvitationState,
   TeamLibraryKind, TeamMessage, TeamStoredRecord, TeamProject, TeamRecord, TeamRole, TeamTaskDependency, TeamTaskEvent, TeamTaskHead, TeamTaskListInput,
 } from "../domain/types.js";
+
+// Explicit domain projections keep backup/export queries free to use the raw SQLite columns.
+const sessionColumns = "id, project_id AS projectId, feature_key AS featureKey, seq, title, content, started_at AS startedAt, ended_at AS endedAt";
+const decisionColumns = "id, project_id AS projectId, feature_key AS featureKey, seq, title, body, created_at AS createdAt";
+const specColumns = "id, project_id AS projectId, version, content, created_at AS createdAt, template_content AS template";
 
 // v6：历史物化快照保持不变，升级基线与位置切换时的共同副本独立保存。
 export const BASELINE_MIGRATION = `
@@ -142,6 +147,11 @@ export class Repositories {
 
   // ---- features ----
 
+  insertMissingFeature(projectId: number, key: string, title: string, status: string): boolean {
+    return this.db.prepare(`INSERT INTO features (project_id, key, title, status) VALUES (?, ?, ?, ?)
+      ON CONFLICT(project_id, key) DO NOTHING`).run(projectId, key, title, status).changes === 1;
+  }
+
   upsertFeature(
     projectId: number,
     key: string,
@@ -222,7 +232,7 @@ export class Repositories {
       if (!Number.isSafeInteger(next)) throw new Error("会话序号超出范围");
       if (insert.run(projectId, featureKey, next, title, content, startedAt, endedAt).changes > 0) {
         return this.db
-          .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
+          .prepare(`SELECT ${sessionColumns} FROM sessions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
           .get(projectId, featureKey, next) as unknown as SessionEntry;
       }
     }
@@ -231,7 +241,7 @@ export class Repositories {
 
   listSessions(projectId: number, featureKey: string): SessionEntry[] {
     return this.db
-      .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? ORDER BY seq`)
+      .prepare(`SELECT ${sessionColumns} FROM sessions WHERE project_id = ? AND feature_key = ? ORDER BY seq`)
       .all(projectId, featureKey) as unknown as SessionEntry[];
   }
 
@@ -243,7 +253,7 @@ export class Repositories {
 
   latestSession(projectId: number, featureKey: string): SessionEntry | undefined {
     return this.db
-      .prepare(`SELECT * FROM sessions WHERE project_id = ? AND feature_key = ? ORDER BY seq DESC LIMIT 1`)
+      .prepare(`SELECT ${sessionColumns} FROM sessions WHERE project_id = ? AND feature_key = ? ORDER BY seq DESC LIMIT 1`)
       .get(projectId, featureKey) as unknown as SessionEntry | undefined;
   }
 
@@ -264,7 +274,7 @@ export class Repositories {
       if (!Number.isSafeInteger(next)) throw new Error("决策序号超出范围");
       if (insert.run(projectId, featureKey, next, title, body).changes > 0) {
         return this.db
-          .prepare(`SELECT * FROM decisions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
+          .prepare(`SELECT ${decisionColumns} FROM decisions WHERE project_id = ? AND feature_key = ? AND seq = ?`)
           .get(projectId, featureKey, next) as unknown as DecisionEntry;
       }
     }
@@ -273,7 +283,7 @@ export class Repositories {
 
   listDecisions(projectId: number, featureKey: string): DecisionEntry[] {
     return this.db
-      .prepare(`SELECT * FROM decisions WHERE project_id = ? AND feature_key = ? ORDER BY seq`)
+      .prepare(`SELECT ${decisionColumns} FROM decisions WHERE project_id = ? AND feature_key = ? ORDER BY seq`)
       .all(projectId, featureKey) as unknown as DecisionEntry[];
   }
 
@@ -307,13 +317,13 @@ export class Repositories {
 
   latestSpec(projectId: number): SpecVersion | undefined {
     return this.db
-      .prepare(`SELECT *, template_content AS template FROM spec_versions WHERE project_id = ? ORDER BY id DESC LIMIT 1`)
+      .prepare(`SELECT ${specColumns} FROM spec_versions WHERE project_id = ? ORDER BY id DESC LIMIT 1`)
       .get(projectId) as unknown as SpecVersion | undefined;
   }
 
   getSpecVersion(projectId: number, version: string): SpecVersion | undefined {
     return this.db
-      .prepare(`SELECT *, template_content AS template FROM spec_versions WHERE project_id = ? AND version = ?`)
+      .prepare(`SELECT ${specColumns} FROM spec_versions WHERE project_id = ? AND version = ?`)
       .get(projectId, version) as unknown as SpecVersion | undefined;
   }
 
@@ -491,6 +501,9 @@ export class TeamUpgradeRequired extends Error {
   constructor() { super("外部团队库仍为 v1，请停服备份后运行 twig team db upgrade"); }
 }
 
+/** The server may already have committed even if the client did not receive its reply. */
+export class TeamCommitUnknown extends Error {}
+
 class SqlTeamDatabase {
   private connection?: TeamConnection;
   private searchCollation?: string;
@@ -605,7 +618,11 @@ class SqlTeamDatabase {
       }
       if (write) this.checkVersion(true);
       const result = fn();
-      this.execute("COMMIT");
+      try { this.execute("COMMIT"); }
+      catch (error) {
+        if (write) throw new TeamCommitUnknown("团队数据库提交结果待核对", { cause: error });
+        throw error;
+      }
       return result;
     } catch (error) {
       if (this.connection) this.execute("ROLLBACK");
@@ -674,7 +691,7 @@ export class TeamRepositories {
             id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision>0)
           );
         `);
-        if (version >= 6) {
+        const checkSchema = () => {
           // SQLite 依靠触发器维护变更流。缺少触发器时写入仍能成功，却不会通知其他成员。
           const schema = new Set(db.prepare("SELECT type || ':' || name FROM sqlite_schema").pluck().all());
           if (teamTables.some(name => name !== "team_meta" && !schema.has("table:" + name)) ||
@@ -682,6 +699,9 @@ export class TeamRepositories {
             throw new Error("团队数据库结构不完整，请检查备份");
           }
           db.prepare("SELECT project FROM team_projects LIMIT 0").all();
+        };
+        if (version >= 6) {
+          checkSchema();
           if (version === 6) db.pragma("user_version = 7");
           return;
         }
@@ -800,8 +820,9 @@ export class TeamRepositories {
           CREATE TRIGGER team_task_change AFTER INSERT ON team_task_events BEGIN
             INSERT INTO team_changes(project,task_cursor) VALUES (NEW.project,NEW.cursor);
           END;
-          PRAGMA user_version = 7;
         `);
+        checkSchema();
+        db.pragma("user_version = 7");
       });
     } catch (error) {
       this.close();
@@ -823,6 +844,30 @@ export class TeamRepositories {
 
   storageKind(): "sqlite" | "mysql" | "postgresql" {
     return this.db instanceof SqlTeamDatabase ? this.db.config.kind : "sqlite";
+  }
+
+  // 不含凭据，防止配置更换后用其他外部库的查询结果撤回原库文件。
+  journalPrefix() {
+    if (!(this.db instanceof SqlTeamDatabase)) return;
+    const { kind, host, port, database } = this.db.config;
+    return ".twig-commit-" + hash("sha256", JSON.stringify([kind, host, port, database])) + "-";
+  }
+
+  // 新连接取得同一 team_meta 写锁后才能判断原事务是否已提交。所有文件在同一事务内写入。
+  committedFiles(files: { folder: string; id: string }[]) {
+    const tables = { records: "team_records", memories: "team_memories", tasks: "team_task_events",
+      invitations: "team_invitation_events", audit: "team_audit" };
+    let found = 0;
+    for (const [folder, table] of Object.entries(tables)) {
+      const ids = files.filter(file => file.folder === folder).map(file => file.id);
+      for (let i = 0; i < ids.length; i += 256) {
+        const batch = ids.slice(i, i + 256);
+        found += Number(this.db.prepare(`SELECT COUNT(*) FROM ${table} WHERE file_id IN (${batch.map(() => "?").join(",")})`)
+          .pluck().get(...batch));
+      }
+    }
+    if (found && found !== files.length) throw new Error("团队档案与提交结果不一致");
+    return found > 0;
   }
 
   /** One bounded read. Probe every team table, including empty ones, without fetching any contents. */
@@ -903,13 +948,19 @@ export class TeamRepositories {
     return this.db.prepare("DELETE FROM team_grants WHERE project=? AND member=?").run(project, member).changes;
   }
 
-  access(): TeamAccess {
+  access(versioned: true): Omit<TeamAccess, "grants"> & Pick<TeamAdminOverview, "grants">;
+  access(): TeamAccess;
+  access(versioned = false): TeamAccess {
+    const version = versioned ? `, COALESCE((SELECT MAX(a.id) FROM team_audit a WHERE a.project=g.project
+      AND a.target=g.member AND a.action IN ('grant','ungrant','invite.redeem')),0) AS grant_version` : "";
     const members = this.db.prepare("SELECT member, token_hash IS NOT NULL AS active FROM team_members WHERE member<>'@admin' ORDER BY member")
       .all() as { member: string; active: number }[];
     return {
       members: members.map(({ member, active }) => ({ member, active: !!active })),
       projects: this.db.prepare("SELECT project,name FROM team_projects ORDER BY project").all() as TeamProject[],
-      grants: this.db.prepare("SELECT project,member,role FROM team_grants ORDER BY project,member").all() as TeamAccess["grants"],
+      grants: (this.db.prepare(`SELECT project,member,role${version} FROM team_grants g ORDER BY project,member`).all() as
+        (TeamAccess["grants"][number] & { grant_version?: number })[]).map(({ grant_version, ...row }) =>
+        versioned ? { ...row, grantVersion: Number(grant_version) } : row),
     };
   }
 
@@ -1276,6 +1327,13 @@ export class TeamRepositories {
       filters.push("m.key=@key", "m.feature=@feature", "m.owner=@owner");
     } else {
       if (feature !== undefined) filters.push("m.feature=@feature");
+      // Anchor to the immutable event, even when it has since expired or been superseded.
+      if (input.before) {
+        Object.assign(params, { beforeKey: input.before.key, beforeRevision: input.before.revision });
+        filters.push(`m.id < (SELECT anchor.id FROM team_memories anchor
+          WHERE anchor.project=@project AND anchor.scope=@scope AND anchor.feature=@feature
+            AND anchor.owner='' AND anchor.key=@beforeKey AND anchor.revision=@beforeRevision)`);
+      }
       // 先确定可见的最新版本。即使它已失效或不匹配关键词，也不能回退到旧版本。
       filters.push("m.owner IN ('',@member)", `NOT EXISTS (SELECT 1 FROM team_memories n
         WHERE n.project=m.project AND n.scope=m.scope AND n.feature=m.feature
@@ -1348,12 +1406,36 @@ export class TeamRepositories {
   }
 
   // 写锁内先取当前指派，再清除所有匹配的凭据（包括已过期的租约）。
-  clearAssignments(member: string, project?: string): TeamTaskEvent[] {
+  clearAssignments(member: string, project?: string) {
     const filter = `assignee=@member ${project === undefined ? "" : "AND project=@project"}`;
-    const rows = this.db.prepare(`SELECT e.event FROM team_tasks t JOIN team_task_events e USING(project,cursor)
-      WHERE ${filter} ORDER BY t.project,t.cursor`).pluck().all({ member, project }) as string[];
+    const rows = this.db.prepare(`SELECT e.event, (SELECT MAX(x.cursor) FROM team_task_events x
+      WHERE x.project=t.project) AS last_cursor FROM team_tasks t JOIN team_task_events e USING(project,cursor)
+      WHERE ${filter} ORDER BY t.project,t.cursor`).all({ member, project }) as { event: string; last_cursor: number }[];
     this.db.prepare(`UPDATE team_tasks SET assignee=NULL, lease_hash=NULL WHERE ${filter}`).run({ member, project });
-    return rows.map(event => JSON.parse(event));
+    return rows.map(({ event, last_cursor }) => ({ event: JSON.parse(event) as TeamTaskEvent, lastCursor: Number(last_cursor) }));
+  }
+
+  // clearAssignments 已清空匹配任务的租约。按批追加事件和审计，ID 以 file_id 反查，不能假定自增步长。
+  appendReleases(batch: { event: TeamTaskEvent; file: string; auditFile: string }[]) {
+    const rows = (pattern: string) => batch.map(() => pattern).join(",");
+    this.db.prepare(`INSERT INTO team_task_events(project,key,revision,cursor,file_id,event) VALUES ${rows("(?,?,?,?,?,?)")}`)
+      .run(...batch.flatMap(({ event: e, file }) => [e.project, e.key, e.revision, e.cursor, file, JSON.stringify(e)]));
+    if (this.storageKind() !== "sqlite") {
+      this.db.prepare(`INSERT INTO team_changes(project,cursor,task_cursor) VALUES ${rows("(?,?,?)")}`)
+        .run(...batch.flatMap(({ event: e }) => [e.project, randomBytes(16).toString("hex"), e.cursor]));
+    }
+    const upsert = this.storageKind() === "mysql" ? "ON DUPLICATE KEY UPDATE cursor=VALUES(cursor)"
+      : "ON CONFLICT(project,key) DO UPDATE SET cursor=excluded.cursor";
+    this.db.prepare(`INSERT INTO team_tasks(project,key,cursor,done) VALUES ${rows("(?,?,?,0)")} ${upsert}`)
+      .run(...batch.flatMap(({ event: e }) => [e.project, e.key, e.cursor]));
+    this.db.prepare(`INSERT INTO team_audit(file_id,createdAt,actor,action,project,target,revision)
+      VALUES ${rows("(?,?,?,'task.release',?,?,?)")}`)
+      .run(...batch.flatMap(({ event: e, auditFile }) => [auditFile, e.createdAt, e.author, e.project, e.key, e.revision]));
+    const receipts = this.db.prepare(`SELECT file_id,id,createdAt,actor,action,project,target,revision
+      FROM team_audit WHERE file_id IN (${rows("?")})`)
+      .all(...batch.map(row => row.auditFile)) as (TeamAuditEntry & { file_id: string })[];
+    if (receipts.length !== batch.length) throw new Error("团队撤权审计不完整");
+    return receipts;
   }
 
   matchesLease(project: string, key: string, hash: string) {
@@ -1609,7 +1691,7 @@ export class TeamRepositories {
     const rows = this.db.prepare(`SELECT id,createdAt,actor,action,project,target,role,revision FROM team_audit
       ${where} ORDER BY id DESC LIMIT @limit`).all({ project, actor, before, limit }) as TeamAuditEntry[];
     return rows.map(({ project, target, role, revision, ...row }) => ({
-      ...row, ...(project && { project }), ...(target && { target }), ...(role && { role }), ...(revision && { revision }),
+      ...row, ...(project && { project }), ...(target && { target }), ...(role && { role }), ...(revision != null && { revision }),
     }));
   }
 
@@ -1877,6 +1959,13 @@ export function withTeamBackup<T>(source: string | Buffer, inspect: (
           hash("sha256", JSON.stringify(schema)) !== "3c3a54a955c2bc25569a39c9c5e36176ca991cb2eb7a492dab106aad176fe57d" ||
           db.pragma("integrity_check", { simple: true }) !== "ok" ||
           db.prepare("PRAGMA foreign_key_check").get() ||
+          db.prepare(`SELECT 1 FROM team_changes c JOIN team_records r ON c.record_id=r.id
+            WHERE r.project<>c.project OR r.kind NOT IN
+              ('spec','decision','progress','handoff','knowledge','policy','proposal','gate','archive') LIMIT 1`).get() ||
+          db.prepare(`SELECT 1 FROM team_changes c JOIN team_memories m ON c.memory_id=m.id
+            WHERE m.project<>c.project OR m.scope NOT IN ('project','feature') LIMIT 1`).get() ||
+          db.prepare(`SELECT 1 FROM team_invitations i LEFT JOIN team_invitation_events e
+            ON i.id=e.invitation AND e.action='create' GROUP BY i.id HAVING COUNT(e.file_id)<>1 LIMIT 1`).get() ||
           db.prepare(`SELECT 1 FROM team_tasks t JOIN team_task_events e USING(project,cursor)
             WHERE t.key<>e.key LIMIT 1`).get()) throw new Error("团队库校验失败");
       const integrations = db.prepare<[], { id: string; payload: string; revision: number }>(

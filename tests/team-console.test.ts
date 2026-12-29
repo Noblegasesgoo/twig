@@ -74,9 +74,9 @@ it("管理员创建项目与邀请，指定公开域名签发私密链接，授�
   const code = url.hash.slice(1);
   const { token } = service.inviteRedeem(code);
   expect(service.start(token, { project }).role).toBe("reader");
-  expect((await act({ action: "grant", member, project, role: "editor" })).status).toBe(200);
+  expect((await act({ action: "grant", member, project, role: "editor", expectedRole: "reader", expectedGrant: service.adminOverview(key, {}).grants[0].grantVersion })).status).toBe(200);
   expect(service.start(token, { project }).role).toBe("editor");
-  expect((await act({ action: "ungrant", member, project })).status).toBe(200);
+  expect((await act({ action: "ungrant", member, project, expectedRole: "editor", expectedGrant: service.adminOverview(key, {}).grants[0].grantVersion })).status).toBe(200);
   expect(service.projects(token)).toEqual([]);
   const state = await (await request(key, { project, actor: "@admin" })).json();
   expect(state.audit.items.map((item: {action: string}) => item.action)).toEqual([
@@ -127,4 +127,27 @@ it("治理操作校验管理员和来源，策略按项目重新读取并拒绝�
   const record = JSON.parse(readFileSync(join(dir, "records", files[0]), "utf8"));
   expect(record).toMatchObject({ project: "atlas", revision: 1 });
   expect(JSON.parse(record.content)).toMatchObject({ enabled: true, ttlDays: 45 });
+});
+
+it("管理台旧表单不得恢复授权、覆盖重授或释放新指派", async () => {
+  const admin = service.adminRotate(), member = "mei", project = "p";
+  const token = service.addMember(member);
+  service.addProject(project, project);
+  const act = (data: object) => request(admin, { member, project, ...data }, "/admin/action");
+  const grant = { action: "grant", role: "editor", expectedGrant: null, expectedRole: null };
+  expect((await act(grant)).status).toBe(200);
+  const [{ role, grantVersion }] = (await (await request(admin)).json()).grants;
+  const old = { expectedRole: role, expectedGrant: grantVersion };
+  expect((await act({ action: "ungrant", ...old })).status).toBe(200);
+  expect((await act({ action: "grant", role: "reader", ...old })).status).toBe(409);
+  expect((await act({ action: "grant", role: "reader" })).status).toBe(409);
+  expect(service.projects(token)).toEqual([]);
+  expect((await act(grant)).status).toBe(200);
+  service.taskWrite(token, { project, key: "t", action: "create", title: "task", expectedRevision: 0 });
+  service.taskWrite(token, { project, key: "t", action: "claim", session: "run", expectedRevision: 1 });
+  const before = readdirSync(dir, { recursive: true }).sort();
+  for (const action of [{ action: "ungrant" }, { action: "grant", role: "reader" }])
+    expect((await act({ ...action, ...old })).status).toBe(409);
+  expect(service.taskList(token, { project }).items[0]).toMatchObject({ owner: member, revision: 2 });
+  expect(readdirSync(dir, { recursive: true }).sort()).toEqual(before);
 });

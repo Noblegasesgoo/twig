@@ -89,3 +89,13 @@ it("规范、开发索引或六份档案仍有冲突标记时，离线预览拒�
   writeFileSync(archive.indexFile, conflict);
   await expect(feature()).rejects.toThrow(/冲突/);
 });
+
+it("规范和六件套预览拦截 Git 自定义长度的行首冲突标记", async () => {
+  const marker = "<<<<<<<<< HEAD\nours\n=========\ntheirs\n>>>>>>>>> topic";
+  writeFileSync(archive.specPath, "\uFEFF" + marker);
+  writeFileSync(join(archive.featureDir(key), "会话记录.md"), "正文\r\n" + marker);
+  await expect(spec()).rejects.toThrow(/冲突/);
+  await expect(feature()).rejects.toThrow(/冲突/);
+  writeFileSync(archive.specPath, "普通行内 <<<<<<<<< HEAD");
+  expect(await spec()).toHaveProperty("planHash");
+});

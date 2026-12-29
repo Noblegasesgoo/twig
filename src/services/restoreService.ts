@@ -29,7 +29,7 @@ function prepare(data: Manifest, rootPath: string, repos?: Repositories) {
   let registration = project;
   if (existsSync(target)) {
     const existing = JSON.parse(readText(target));
-    if (!existing || existing.name !== name || existing.archiveLocation !== archiveLocation ||
+    if (!existing || existing.name !== name || (existing.archiveLocation === undefined ? "project" : existing.archiveLocation) !== archiveLocation ||
         configuredPath(existing.archiveRoot, "archiveRoot") !== archiveRoot ||
         configuredPath(existing.specFile, "specFile") !== specFile) conflict(target);
     // 保留克隆中的等价写法，使登记与配置逐字一致，包和同步基线仍用规范路径。

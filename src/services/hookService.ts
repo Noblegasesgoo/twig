@@ -24,13 +24,14 @@ export interface HookUninstallResult {
 }
 
 /** 同一 Git 仓库的工作树共享默认 hooks，提交时才确定目标。 */
-export function buildHookScript(withBackup = false): string {
+export function buildHookScript(withBackup = false, prefix = ""): string {
+  const suffix = prefix ? "ROOT=\"$ROOT/\"'" + prefix.replaceAll("'", "'\\''") + "'\n" : "";
   return `#!/bin/sh
 ${HOOK_MARKER_BEGIN}
 # 由 "twig hook install" 生成、"twig hook uninstall" 卸载（带标记段，勿手改）。
 # 每次 commit 后对档案做反向同步（重建漂移检测基线）；失败不影响提交本身。
 ROOT="$(git rev-parse --show-toplevel)" || exit 0
-${withBackup ? `PREVIOUS="$(dirname "$0")/${BACKUP_NAME}"
+${suffix}${withBackup ? `PREVIOUS="$(dirname "$0")/${BACKUP_NAME}"
 if [ -x "$PREVIOUS" ]; then "$PREVIOUS" "$@"; fi
 ` : ""}TWIG="\${TWIG_BIN:-\${DEVGUARD_BIN:-}}"
 if [ -z "$TWIG" ] && command -v twig >/dev/null 2>&1; then TWIG="$(command -v twig)"; fi
@@ -38,8 +39,8 @@ if [ -z "$TWIG" ] && [ -f "$HOME/projects/twig/dist/cli.js" ]; then TWIG="$HOME/
 if [ -z "$TWIG" ] && [ -x "/Applications/twig.app/Contents/Resources/twig-cli" ]; then TWIG="/Applications/twig.app/Contents/Resources/twig-cli"; fi
 if [ -n "$TWIG" ]; then
   case "$TWIG" in
-    *.js) node "$TWIG" sync --root "$ROOT" >/dev/null 2>&1 ;;
-    *) "$TWIG" sync --root "$ROOT" >/dev/null 2>&1 ;;
+    *.js) node "$TWIG" sync --root "$ROOT" --committed >/dev/null 2>&1 ;;
+    *) "$TWIG" sync --root "$ROOT" --committed >/dev/null 2>&1 ;;
   esac
 fi
 ${HOOK_MARKER_END}
@@ -108,7 +109,7 @@ export class HookService {
       renameSync(hookPath, backup);
       backupPath = backup;
     }
-    const content = buildHookScript(existsSync(backup));
+    const content = buildHookScript(existsSync(backup), this.git("rev-parse", "--show-prefix").replace(/\/$/, ""));
     const installed = existing !== content;
     if (installed) {
       try {

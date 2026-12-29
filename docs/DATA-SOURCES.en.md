@@ -196,6 +196,8 @@ The list exposes only granted source IDs, names and table/column lists. Preview 
 
 Stop the server and all admin writes. For SQLite, follow the [team backup procedure](TEAM.en.md#upgrade). For external SQL, back up the database, the entire team directory or `team-data` volume and deployment settings during the same pause. JSON records still live in the directory. Recovery needs both copies. Encrypt backups and protect the master key and database credentials separately. Personal `twig backup` excludes team data. For external databases, follow the [native dump, archive and restore example](TEAM-BACKUP.md#external).
 
+**If an external SQL connection drops during commit**, the service reconnects to the original database and checks archive IDs under the write lock. If the result remains uncertain, keep the hidden `.twig-commit-*` manifests and matching JSON files. Restore the original volume and database connection, then restart the service. Startup repeats the checks and removes files only when the transaction did not commit and file identities still match. Check records, audits or the inbox before retrying a write.
+
 <a id="upgrade"></a>
 ### Upgrade an existing MySQL or PostgreSQL team database
 

@@ -26,8 +26,8 @@ export function snapshot(project: Project, config: string) {
     const include = (name: string) => {
       const path = resolve(cwd, name);
       if (name === ".twig.json" || name === ".devguard.json") return false;
-      if (path === spec) return false;
-      if (path.startsWith(archive + sep) && name.endsWith(".md")) return false;
+      if (project.archiveLocation === "project" && (path === spec ||
+          (path.startsWith(archive + sep) && name.endsWith(".md")))) return false;
       if (localHome && path.startsWith(home + sep)) return false;
       return true;
     };

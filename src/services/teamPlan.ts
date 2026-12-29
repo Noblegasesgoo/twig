@@ -2,7 +2,7 @@ import { permitted, requirePermission } from "./teamPermissions.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
-import type { TeamScopeConflict } from "../domain/types.js";
+import type { TeamAutoClaimInput, TeamScopeConflict } from "../domain/types.js";
 import { TeamError, digest, id, key, nonblank, parse, safe } from "./teamAdmin.js";
 import { TeamHandoffRequests } from "./teamHandoffRequests.js";
 import { checkPrivateText } from "./teamMessages.js";
@@ -124,6 +124,19 @@ export abstract class TeamPlanning extends TeamHandoffRequests {
       this.appendLibrary(staged, project, "plan", plan.key, 0, plan, actor);
       return plan;
     });
+  }
+
+  // 由调度发起时，读取与领取可能跨请求。必须在与任务写入相同的写锁下重新检查计划。
+  protected checkScheduledClaim({ project, plan, candidates }: TeamAutoClaimInput, policyRevision: number) {
+    if (!plan) return;
+    const [record] = this.repos.library(project, "plan", { key: plan.key });
+    if (!record) throw new TeamError("conflict");
+    const current: Plan = JSON.parse(record.content);
+    if (plan.planHash !== current.planHash || current.policyRevision !== policyRevision ||
+        current.specStamp !== this.specStamp(project) ||
+        !this.repos.activeLeases(project, new Date().toISOString(), false).next().done ||
+        candidates.some(item => !current.steps.some(step => step.key === item.key &&
+          JSON.stringify(step.scope) === JSON.stringify(item.scope)))) throw new TeamError("conflict");
   }
 
   schedule(token: string, input: unknown) {

@@ -1,5 +1,7 @@
 import type { Endpoint } from "./teamScan.js";
 
+export type WebRequest = Pick<Endpoint, "method" | "path" | "server" | "symbol"> & { line: number };
+
 // Per-file facts only. Cross-file links are resolved against the current scan.
 export interface GraphFacts {
   facts: GraphUnit;
@@ -14,6 +16,7 @@ export interface GraphSymbol {
   end: number;
   exported?: string[];
   owner?: string;
+  nonVirtual?: boolean;
 }
 export interface GraphCall {
   from: GraphSymbol;

@@ -423,3 +423,16 @@ it("切换顶层清单时保留列表内代码、子项及内联示例，不将 
   expect(JSON.parse(row.content).documents.checklist).toBe(second.documents.checklist);
   expect(files("records").filter(r => r.revision === 2)).toEqual([row]);
 });
+
+it.each(["<!--\r\n- [ ] 隐藏\r\n- [ ] 同名\r\n-->", "\uFEFF~~~\r\n- [ ] 隐藏\r\n- [ ] 同名\r\n~~~",
+  "<pre>\r\n- [ ] 隐藏\r\n- [ ] 同名\r\n</pre>"])("清单忽略隐藏示例并保留原文偏移 %s", async hidden => {
+  const checklist = hidden + "\r\n* [ ] 同名";
+  await call(alice, write, { ...create, documents: { checklist } });
+  const check = { op: "check", label: "隐藏", checked: true };
+  await call(bob, patch, { ...update, operations: [check] }, "conflict");
+  const second = await call(bob, patch, { ...update, operations: [{ ...check, label: "同名" }] });
+  expect(second.documents.checklist).toBe(hidden + "\r\n* [x] 同名");
+  const row = db.archiveRecord(project, key, 2)!;
+  expect(JSON.parse(row.content).documents.checklist).toBe(second.documents.checklist);
+  expect(files("records")).toContainEqual(row);
+});

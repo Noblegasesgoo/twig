@@ -30,9 +30,9 @@ export function parseDecisions(text: string) {
   return entries;
 }
 
-export function maxDecision(path: string) {
-  if (!existsSync(path)) return 0;
-  return parseDecisions(readText(path)).reduce((max, d) => Math.max(max, d.seq), 0);
+export function maxDecision(path: string, content?: string) {
+  if (content === undefined && !existsSync(path)) return 0;
+  return parseDecisions(content ?? readText(path)).reduce((max, d) => Math.max(max, d.seq), 0);
 }
 
 export function traceDecisions(root: string | undefined, query: DecisionQuery, active?: Repositories) {

@@ -12,6 +12,8 @@
 
 **v3.5.0** · [Personal offline use](#quick-start) · [Deploy the team server](docs/TEAM.en.md#deploy) · [Set up team archives](docs/TEAM-ARCHIVES.md#en) · [Import archives](docs/TEAM-IMPORT.md#en) · [Resume a feature](docs/TEAM-RESUME.md#en) · [Monitor a command](docs/TEAM-RUNS.md#en) · [Compare archives](docs/TEAM-ARCHIVE-CENTER.md#en)
 
+> **v3.5.1 in development** · [Review archive, permission and scan cache changes before upgrading](docs/STABILITY-3.5.1.md#en). Downloads on this page still point to the published v3.5.0.
+
 twig helps developers and AI agents pick up work from project records. Work offline to manage specs, track dependencies and check handoffs. Teams can share specs, decisions, progress and handoffs by project on their own server.
 
 **Local by default.** The CLI, stdio MCP server, dashboard and desktop app share a local SQLite database (`~/.twig/twig.db`). They work offline.

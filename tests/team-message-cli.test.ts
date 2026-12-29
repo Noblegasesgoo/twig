@@ -153,6 +153,19 @@ describe("followSubscription", () => {
   const acknowledged = { name, revision: 2, after: nextCursor, removed: false };
   const ack = { name, action: "ack", after: null, expectedRevision: 1, cursor: nextCursor };
 
+  it("缺少功能定位和交接目标的页面不输出也不确认", async () => {
+    for (const item of [{ type: "memory", action: "write", scope: "feature" },
+      { type: "task", action: "handoff", taskCursor: 1, unblocked: [] }]) {
+      const call = vi.fn().mockResolvedValueOnce({ ...page, items: [
+        { ...item, key: "id", cursor: nextCursor, author: "alice", revision: 1, createdAt: new Date().toISOString() },
+      ] });
+      const emit = vi.fn();
+      await expect(followSubscription(call, name, 1, emit, new AbortController().signal)).rejects.toThrow(/无效/);
+      expect(emit).not.toHaveBeenCalled();
+      expect(call).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("写入失败不确认，写入中止后不再发请求", async () => {
     const controller = new AbortController();
     const call = vi.fn().mockResolvedValue(page);

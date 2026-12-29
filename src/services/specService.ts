@@ -1,6 +1,8 @@
 import { maxDecision } from "./decisionService.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { archiveTransaction, readOptional, type ArchiveWrites } from "./archiveTransaction.js";
+import { readText } from "./dataPaths.js";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repositories } from "../storage/repositories.js";
@@ -42,32 +44,46 @@ export function render(content: string, vars: Record<string, string>): string {
 const normalize = (text: string) => text.replace(/\r\n/g, "\n");
 
 // v5 及更早的快照可能包含冲突块。仅还原明确标为 twig 模板的一侧，绝不修改历史行。
-function legacyBase(snapshot: string, target: string): string {
+function legacyBase(snapshot: string, target: string, local: string | null): string {
   const base = normalize(snapshot).replace(
     /^<<<<<<< 本地修改（基于 v[^\n]*\n[\s\S]*?^=======\n([\s\S]*?)^>>>>>>> twig 模板 v[^\n]*(?:\n|$)/gm, "$1",
   );
   if (pendingConflicts(base)) throw new Error("旧版冲突基线无法安全还原，请备份人工裁决结果并检查历史版本");
-  if (base === normalize(snapshot)) return base;
-  // 旧冲突快照还可能混有本地增补。仅在旧侧出现的行无法证明是模板删除，
+  // 无冲突的旧快照也可能混有本地增补。仅在旧侧出现的行无法证明是模板删除，
   // 从共同祖先剔除，让本地侧继续保留这些行。
   const lines = base.split("\n");
-  for (const h of diffHunks(lines, target.split("\n")).reverse()) {
-    if (!h.lines.length) lines.splice(h.baseStart, h.baseEnd - h.baseStart);
+  // 快照后用户已改动的行仍作为比较点，使同处改写产生显式冲突。
+  // 未改动而只在快照出现的行一律视作本地增补，即使新模板刚好在同处插入新条款。
+  const edited = new Set<number>();
+  if (local !== null && normalize(local) !== base) {
+    for (const h of diffHunks(lines, normalize(local).split("\n"))) {
+      for (let i = h.baseStart; i < h.baseEnd; i++) edited.add(i);
+    }
   }
-  return lines.join("\n");
+  const unproven = new Set<number>();
+  for (const h of diffHunks(lines, target.split("\n"))) {
+    for (let i = h.baseStart; i < h.baseEnd; i++) if (!edited.has(i)) unproven.add(i);
+  }
+  return lines.filter((_, i) => !unproven.has(i)).join("\n");
+}
+
+function seedSnapshot(project: Project, disk?: string) {
+  const template = render(loadTemplate("spec/通用开发工作流规范.md"), { archive_root: project.archiveRoot });
+  const content = disk ?? template;
+  const version = content.match(/^(?:>\s*)?规范版本[:：]\s*(\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.+-]+)?)(?=[（\s]|$)/m)?.[1] ?? INITIAL_SPEC_VERSION;
+  return { content, version, template: normalize(content) === normalize(template) ? template : null };
 }
 
 export class SpecService {
   constructor(private repos: Repositories) {}
 
-  /** 项目首次登记时，从内置模板播种一版"已通用化"的规范。 */
+  /** 接入已有文件时只保存可核实的快照和版本，完整匹配内置模板才登记干净基线。 */
   seedFor(project: Project): string {
     const existing = this.repos.latestSpec(project.id);
     if (existing) return existing.version;
-    const template = loadTemplate("spec/通用开发工作流规范.md");
-    const content = render(template, { archive_root: project.archiveRoot });
-    const version = INITIAL_SPEC_VERSION;
-    this.repos.saveSpec(project.id, version, content, content);
+    const path = new ArchiveService(project).existingSpecPath(true);
+    const { version, content, template } = seedSnapshot(project, path && readText(path));
+    this.repos.saveSpec(project.id, version, content, template);
     return version;
   }
 
@@ -75,9 +91,9 @@ export class SpecService {
     const spec = this.repos.latestSpec(project.id);
     // 文件是实际生效的规范，历史快照和三方合并基线不随本地编辑而变。
     const path = new ArchiveService(project).existingSpecPath();
-    const content = path ? readFileSync(path, "utf8")
+    const content = path ? readText(path)
       : spec?.content ?? render(loadTemplate("spec/通用开发工作流规范.md"), { archive_root: project.archiveRoot });
-    return { version: spec?.version ?? INITIAL_SPEC_VERSION, content };
+    return { version: spec?.version ?? seedSnapshot(project, content).version, content };
   }
 
   /** 把指定版本规范写回仓库 specFile（档案载体保持文件形态）。 */
@@ -97,43 +113,53 @@ export class SpecService {
   /** 行级 diff（LCS），返回统一差异文本（- 旧 / + 新）。 */
   diffVersions(project: Project, fromVersion?: string, toVersion?: string): string {
     const versions = this.repos.listSpecVersions(project.id);
+    for (const version of [fromVersion, toVersion]) {
+      if (version !== undefined && !versions.some(v => v.version === version)) throw new Error(`规范版本不存在：${version}`);
+    }
     if (versions.length === 0) return "（该项目尚无规范版本）";
     const from = fromVersion ?? versions[0].version;
     const to = toVersion ?? versions[versions.length - 1].version;
-    const a = (this.repos.getSpecVersion(project.id, from)?.content ?? "").split("\n");
-    const b = (this.repos.getSpecVersion(project.id, to)?.content ?? "").split("\n");
+    const a = this.repos.getSpecVersion(project.id, from)!.content.split("\n");
+    const b = this.repos.getSpecVersion(project.id, to)!.content.split("\n");
     const header = `--- ${from}\n+++ ${to}\n`;
     return header + diffLines(a, b);
   }
 
   /** 物化快照用于历史与 diff，只有干净模板参与下一次三方合并。 */
   upgrade(project: Project, opts: UpgradeOptions = {}): SpecUpgradeResult {
+    if (opts.dryRun) return this.applyUpgrade(project, opts);
+    const { result, paths } = archiveTransaction(this.repos, writes => this.applyUpgrade(project, opts, writes));
+    if (paths.length) new ArchiveService(project).gitAdd(paths);
+    return result;
+  }
+
+  private applyUpgrade(project: Project, opts: UpgradeOptions, writes?: ArchiveWrites): SpecUpgradeResult {
     // M3：项目目录已被删除/移走时绝不重建目录树（upgrade --all 批量场景的红线）
     if (!existsSync(project.rootPath)) {
       throw new Error(`目录不存在：${project.rootPath}（项目可能已删除或移走，跳过升级，未做任何写入）`);
     }
     const previous = this.repos.latestSpec(project.id);
-    const seed = () => render(loadTemplate("spec/通用开发工作流规范.md"), { archive_root: project.archiveRoot });
-    const current = previous ?? { version: INITIAL_SPEC_VERSION, content: seed(), template: null };
     const rendered = render(opts.template ?? loadTemplate("spec/通用开发工作流规范.md"), {
       archive_root: project.archiveRoot,
     });
     const archive = new ArchiveService(project);
     const specPath = archive.specPath;
     const sync = new SyncService(this.repos, project);
-    const diskExists = existsSync(specPath);
-    const onDisk = diskExists ? readFileSync(specPath, "utf8") : null;
+    const diskExists = archive.existingSpecPath(true) !== undefined;
+    const onDisk = diskExists ? readText(specPath) : null;
+    const current = previous ?? seedSnapshot(project, onDisk ?? undefined);
     const baseline = this.repos.getFileHash(project.id, archiveRel(project, specPath));
     const deadFile = !diskExists && baseline !== undefined;
     const decisionFile = join(archive.featureDir(SPEC_UPGRADE_FEATURE_KEY), "决策记录.md");
+    const decisionBefore = readOptional(decisionFile);
     const plan = opts.dryRun || opts.plan !== undefined ? createHash("sha256").update(JSON.stringify([
       project, previous, rendered, opts.to, !!opts.force, specPath, onDisk, baseline,
-      existsSync(decisionFile) ? readFileSync(decisionFile, "utf8") : null,
+      decisionBefore ?? null,
       this.repos.getFileHash(project.id, archiveRel(project, decisionFile)),
       this.repos.listDecisions(project.id, SPEC_UPGRADE_FEATURE_KEY),
       ...[".twig.json", ".devguard.json"].map(name => {
         const path = join(project.rootPath, name);
-        return existsSync(path) ? readFileSync(path, "utf8") : null;
+        return readOptional(path) ?? null;
       }),
     ])).digest("hex") : undefined;
     const preview = opts.dryRun ? { dryRun: true, wouldUpgrade: false, wouldSeed: !previous, plan, specPath } : {};
@@ -141,7 +167,7 @@ export class SpecService {
       return { upgraded: false, fromVersion: current.version, version: current.version,
         status: "输入已变化，已跳过，请重新预演（--dry-run）" };
     }
-    if (!previous && !opts.dryRun) this.seedFor(project);
+    if (!previous && writes) this.repos.saveSpec(project.id, current.version, current.content, current.template);
     const revive = deadFile && opts.force === true;
     const pending = pendingConflicts(normalize(onDisk ?? ""));
     const unchanged = { ...preview, upgraded: false, fromVersion: current.version, version: current.version };
@@ -149,7 +175,7 @@ export class SpecService {
       return { ...unchanged, status: "待人工裁决", conflictCount: pending, specPath };
     }
     const target = normalize(stampSpecVersion(rendered, current.version));
-    const base = normalize(current.template ?? legacyBase(current.content, target));
+    const base = normalize(current.template ?? legacyBase(current.content, target, onDisk));
     if (base === target && !revive && !(opts.force && onDisk !== null && normalize(onDisk) !== target)) {
       return { ...unchanged, status: deadFile ? "已跳过" : "已是最新", deadFileSkipped: deadFile };
     }
@@ -172,7 +198,7 @@ export class SpecService {
       conflictCount = merged.conflicts.length;
     }
     const summary = summarizeSpecDiff(current.content, content);
-    if (opts.dryRun) {
+    if (!writes) {
       const existing = this.repos.getSpecVersion(project.id, version);
       if (existing && existing.content !== content) throw new Error(`规范版本 ${version} 已存在，拒绝覆盖历史`);
       return {
@@ -184,9 +210,7 @@ export class SpecService {
 
     // 物化到仓库文件（死文件不复活：仅库内版本递增；--force 显式恢复），并刷新同步基线避免漂移误报
     if (!deadFile || revive) {
-      mkdirSync(dirname(specPath), { recursive: true });
-      writeFileSync(specPath, content, "utf8");
-      archive.gitAdd([specPath]);
+      writes.write(specPath, onDisk ?? undefined, content);
       sync.recordFile(specPath);
     }
 
@@ -221,12 +245,12 @@ export class SpecService {
       `完整行级 diff：twig diff-spec --from ${current.version} --to ${version}`,
     ].join("\n");
     const title = `规范升级至 v${version}`;
-    const decisionEntry = this.repos.appendDecision(project.id, SPEC_UPGRADE_FEATURE_KEY, title, body, maxDecision(decisionFile));
+    const decisionEntry = this.repos.appendDecision(project.id, SPEC_UPGRADE_FEATURE_KEY, title, body, maxDecision(decisionFile, decisionBefore ?? ""));
     const decisionSeq = decisionEntry.seq;
     const decisionPath = archive.appendToFile(
       SPEC_UPGRADE_FEATURE_KEY,
       "决策记录.md",
-      [`## D-${decisionSeq}：${title}`, ``, body, ``].join("\n"),
+      [`## D-${decisionSeq}：${title}`, ``, body, ``].join("\n"), writes, decisionBefore ?? null,
     );
     sync.recordFile(decisionPath);
     return {

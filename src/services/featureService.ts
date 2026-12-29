@@ -1,19 +1,21 @@
 import { readText } from "./dataPaths.js";
 import { maxDecision } from "./decisionService.js";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { archiveTransaction, type ArchiveWrites } from "./archiveTransaction.js";
+import { join, relative } from "node:path";
 import type { Feature, Project } from "../domain/types.js";
-import { assertFeatureKey, assertFeatureStatus, FEATURE_STATUSES, resolveStaleLockHours, SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
+import { assertWorkKey, assertFeatureStatus, FEATURE_STATUSES, resolveStaleLockHours, SPEC_UPGRADE_FEATURE_KEY } from "../domain/types.js";
 import type { Repositories } from "../storage/repositories.js";
 import { ArchiveService } from "./archiveService.js";
 import { SyncService } from "./syncService.js";
 import { BranchService, unreadyDependencies } from "./branchService.js";
 
+export { ArchiveConflictError } from "./archiveTransaction.js";
+
 /** 只计数字会话标题，不把日期式会话 ID 或代码示例当作序号。 */
-export function maxSession(path: string) {
+export function maxSession(path: string, content = readText(path)) {
   let max = 0;
   let fence = "";
-  for (const line of readText(path).split(/\r?\n/)) {
+  for (const line of content.split(/\r?\n/)) {
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
     if (fence) {
       if (marker?.startsWith(fence) && line.trim() === marker) fence = "";
@@ -79,18 +81,18 @@ export class FeatureService {
   }
 
   /** 列队时只读状态，不加载会话、决策或验收清单正文。每个项目只扫描一次功能目录。 */
-  listSummaries(rows = this.repos.listFeatures(this.project.id)) {
+  listSummaries(rows = this.repos.listFeatures(this.project.id), index = new ArchiveService(this.project).indexRows()) {
     const archive = new ArchiveService(this.project);
     const onDisk = new Set(archive.listFeatureKeysOnDisk());
     const locks = new Map(this.repos.listLocks(this.project.id).map(l => [l.featureKey, l]));
     const features = new Map(rows.map(f => [f.key, f]));
     const unready = unreadyDependencies(rows.flatMap(f => f.dependsOn), key => features.get(key));
     const keys = [
-      ...new Set([...onDisk, ...archive.listFeatureKeysInIndex(), ...features.keys(), ...locks.keys()]),
+      ...new Set([...onDisk, ...index.keys(), ...features.keys(), ...locks.keys()]),
     ]
       .filter((key) => key !== SPEC_UPGRADE_FEATURE_KEY) // 保留 key：规范升级决策记录载体，不是真实功能
       .sort();
-    return keys.map(key => this.summary(key, features.get(key), onDisk.has(key), locks.get(key), archive, unready));
+    return keys.map(key => this.summary(key, features.get(key), onDisk.has(key), locks.get(key), index, unready));
   }
 
   getState(key: string, unready?: ReadonlySet<string>) {
@@ -98,13 +100,13 @@ export class FeatureService {
     const meta = this.repos.getFeature(this.project.id, key);
     const onDisk = archive.listFeatureKeysOnDisk().includes(key);
     const lock = this.repos.getLock(this.project.id, key);
-    return this.withDetails(this.summary(key, meta, onDisk, lock, archive, unready));
+    return this.withDetails(this.summary(key, meta, onDisk, lock, archive.indexRows(), unready));
   }
 
   private summary(key: string, meta: Feature | undefined, onDisk: boolean, lock: ReturnType<Repositories["getLock"]>,
-    archive: ArchiveService, unready?: ReadonlySet<string>) {
+    index: ReturnType<ArchiveService["indexRows"]>, unready?: ReadonlySet<string>) {
     const blockedBy = new BranchService(this.repos, this.project).blockedBy(key, meta?.dependsOn ?? [], unready);
-    const fallback = meta ? undefined : archive.indexRow(key);
+    const fallback = meta ? undefined : index.get(key);
     const heldMs = lock ? lockHeldMs(lock.acquiredAt) : 0;
     const status =
       blockedBy.length > 0 ? "排队中" : (meta?.status ?? fallback?.status ?? (onDisk ? "待澄清" : "未建档"));
@@ -142,43 +144,70 @@ export class FeatureService {
     };
   }
 
+  /** 看板提交时重新核验项目、读取同一版本并写入。成功提交后才触碰 Git 索引。 */
+  saveArchiveFile(rel: string, content: string, previous?: string, verifyTarget?: () => void) {
+    const archive = new ArchiveService(this.project);
+    const { result: path } = archiveTransaction(this.repos, writes => {
+      verifyTarget?.();
+      const path = archive.writeArchiveFile(rel, content, writes, previous);
+      this.sync.recordFile(path);
+      return path;
+    });
+    return { path, staged: archive.gitAdd([path]) };
+  }
+
+  private editFeature<T>(key: string, title: string, edit: (archive: ArchiveService, writes: ArchiveWrites, feature?: Feature) => T) {
+    const archive = new ArchiveService(this.project);
+    const { result, paths } = archiveTransaction(this.repos, writes => {
+      archive.assertFeatureDir(key);
+      const dirty = archive.unstagedMarkdown();
+      const feature = this.repos.getFeature(this.project.id, key);
+      archive.initFeature(key, feature?.title ?? title, { state: feature, seedOnly: true, stage: false, writes });
+      const value = edit(archive, writes, feature);
+      for (const path of writes.paths()) this.sync.recordFile(path);
+      return { value, dirty };
+    });
+    archive.gitAdd(paths.filter(path => !result.dirty.includes(relative(archive.root, path))));
+    return result.value;
+  }
+
   /** 写入穿透：追加会话记录（文件 + db + 同步基线）。seq 由库原子分配，返回文件路径。 */
   appendSession(key: string, title: string, content: string, startedAt: string, endedAt: string | null): { path: string; seq: number } {
-    const archive = new ArchiveService(this.project);
-    const feature = this.repos.getFeature(this.project.id, key);
-    archive.initFeature(key, feature?.title ?? title, { state: feature, seedOnly: true });
-    const entry = this.repos.appendSession(this.project.id, key, title, content, startedAt, endedAt,
-      maxSession(join(archive.featureDir(key), "会话记录.md")));
-    const seq = entry.seq;
-    const heading = `## S-${seq}：${title}`;
-    const body = [`${heading}`, ``, `- 功能标识：${key}`, `- 开始时间：${startedAt}`, ``, content, ``].join("\n");
-    const path = archive.appendToFile(key, "会话记录.md", body);
-    this.repos.upsertFeature(this.project.id, key, feature ? {} : { title });
-    this.sync.recordFile(path);
-    return { path, seq };
+    return this.editFeature(key, title, (archive, writes, feature) => {
+      const file = join(archive.featureDir(key), "会话记录.md");
+      const before = readText(file);
+      const entry = this.repos.appendSession(this.project.id, key, title, content, startedAt, endedAt,
+        maxSession(file, before));
+      const seq = entry.seq;
+      const heading = `## S-${seq}：${title}`;
+      const body = [`${heading}`, ``, `- 功能标识：${key}`, `- 开始时间：${startedAt}`, ``, content, ``].join("\n");
+      const path = archive.appendToFile(key, "会话记录.md", body, writes, before);
+      this.repos.upsertFeature(this.project.id, key, feature ? {} : { title });
+      return { path, seq };
+    });
   }
 
   /** 写入穿透：追加决策记录（文件 + db + 同步基线）。seq 由库原子分配。 */
   appendDecision(key: string, title: string, body: string): { path: string; seq: number } {
-    const archive = new ArchiveService(this.project);
-    const feature = this.repos.getFeature(this.project.id, key);
-    archive.initFeature(key, feature?.title ?? key, { state: feature, seedOnly: true });
-    const seq = this.repos.appendDecision(this.project.id, key, title, body,
-      maxDecision(join(archive.featureDir(key), "决策记录.md"))).seq;
-    const text = [`## D-${seq}：${title}`, ``, body, ``].join("\n");
-    const path = archive.appendToFile(key, "决策记录.md", text);
-    this.sync.recordFile(path);
-    return { path, seq };
+    return this.editFeature(key, key, (archive, writes) => {
+      const file = join(archive.featureDir(key), "决策记录.md");
+      const before = readText(file);
+      const seq = this.repos.appendDecision(this.project.id, key, title, body,
+        maxDecision(file, before)).seq;
+      const text = [`## D-${seq}：${title}`, ``, body, ``].join("\n");
+      const path = archive.appendToFile(key, "决策记录.md", text, writes, before);
+      return { path, seq };
+    });
   }
 
   /** 更新功能状态：枚举校验（错字直接报错，首尾空白宽容剔除），防笔误使依赖队列永久排队 */
   updateStatus(key: string, status: string, mainSession?: string, title?: string) {
     const s = status.trim();
     assertFeatureStatus(s);
-    assertFeatureKey(key);
+    assertWorkKey(key);
     return this.repos.transaction(() => {
       const feature = this.repos.upsertFeature(this.project.id, key, { status: s, mainSession, title });
-      this.sync.writeFeature(feature);
+      this.sync.writeFeature(feature, true, title !== undefined);
       return feature;
     });
   }
@@ -186,6 +215,7 @@ export class FeatureService {
   /** 获取主处理锁：同一功能同一时刻只允许一个 Session。持有者重入返回 acquired=true。 */
   acquireLock(key: string, sessionId: string) {
     return this.repos.transaction(() => {
+      new ArchiveService(this.project).assertFeatureDir(key);
       const id = this.project.id;
       // 只限制新锁。依赖变化后，已有锁仍按原规则处理重入和冲突。
       if (!this.repos.getLock(id, key)) {
@@ -220,13 +250,22 @@ export class FeatureService {
   } {
     const archive = new ArchiveService(this.project);
     const rows = archive.indexRows();
-    const keys = [...new Set([...archive.listFeatureKeysOnDisk(), ...rows.keys()])].sort();
+    const disk = new Set(archive.listFeatureKeysOnDisk());
+    const keys = [...new Set([...disk, ...rows.keys()])].sort();
     const restored: { key: string; title: string; status: string }[] = [];
     const skipped: string[] = [];
     const notes: string[] = [];
     for (const key of keys) {
       if (key === SPEC_UPGRADE_FEATURE_KEY) {
         // 保留 key 兜底：升级决策记录载体（含存量六件套目录），一律不回写为功能
+        skipped.push(key);
+        continue;
+      }
+      try {
+        if (disk.has(key)) assertWorkKey(key);
+        else archive.assertFeatureDir(key);
+      } catch (err) {
+        notes.push(`跳过非法功能键或目录 ${key}：${err}`);
         skipped.push(key);
         continue;
       }
@@ -241,7 +280,10 @@ export class FeatureService {
         notes.push(`${key}：索引状态「${row.status}」非法，回落为「待澄清」`);
       }
       if (!row) notes.push(`${key}：开发索引无该行，按默认标题/待澄清 回写`);
-      this.repos.upsertFeature(this.project.id, key, { title: row?.title ?? key, status });
+      if (!this.repos.insertMissingFeature(this.project.id, key, row?.title ?? key, status)) {
+        skipped.push(key);
+        continue;
+      }
       restored.push({ key, title: row?.title ?? key, status });
     }
     if (restored.length > 0) {
@@ -259,28 +301,27 @@ export class FeatureService {
     key: string,
     ops: { check?: string[]; uncheck?: string[]; append?: string[] },
   ): { path: string; updated: number; appended: number; items: ReturnType<ArchiveService["checklistItems"]> } {
-    const archive = new ArchiveService(this.project);
-    const feature = this.repos.getFeature(this.project.id, key);
-    archive.initFeature(key, feature?.title ?? key, { state: feature, seedOnly: true }); // 确保六件套与清单文件存在（幂等，已有文件保留）
-    const target = join(archive.featureDir(key), "验收清单.md");
-    const lines = readFileSync(target, "utf8").split("\n");
-    const items = archive.checklistItems(key);
-    const apply = (spec: string, checked: boolean) => {
-      const item = this.resolveChecklistItem(items, spec);
-      lines[item.lineIndex] = lines[item.lineIndex].replace(/- \[[ xX]\]/, checked ? "- [x]" : "- [ ]");
-      item.checked = checked;
-    };
-    for (const s of ops.check ?? []) apply(s, true);
-    for (const s of ops.uncheck ?? []) apply(s, false);
-    const appended = (ops.append ?? []).map((t) => t.trim()).filter(Boolean);
-    let content = lines.join("\n");
-    for (const text of appended) {
-      content += content.endsWith("\n") || content === "" ? `- [ ] ${text}\n` : `\n- [ ] ${text}\n`;
-    }
-    writeFileSync(target, content);
-    archive.gitAdd([target]);
-    this.sync.recordFile(target); // 经 twig 写入即刷新基线，不产生漂移
-    return { path: target, updated: (ops.check?.length ?? 0) + (ops.uncheck?.length ?? 0), appended: appended.length, items: archive.checklistItems(key) };
+    return this.editFeature(key, key, (archive, writes) => {
+      const target = join(archive.featureDir(key), "验收清单.md");
+      const before = readText(target);
+      const lines = before.split("\n");
+      const eol = before.includes("\r\n") ? "\r\n" : "\n";
+      const items = archive.checklistItems(key, before);
+      const apply = (spec: string, checked: boolean) => {
+        const item = this.resolveChecklistItem(items, spec);
+        lines[item.lineIndex] = lines[item.lineIndex].replace(/- \[[ xX]\]/, checked ? "- [x]" : "- [ ]");
+        item.checked = checked;
+      };
+      for (const s of ops.check ?? []) apply(s, true);
+      for (const s of ops.uncheck ?? []) apply(s, false);
+      const appended = (ops.append ?? []).map((t) => t.trim()).filter(Boolean);
+      let content = lines.join("\n");
+      for (const text of appended) {
+        content += content.endsWith("\n") || content === "" ? `- [ ] ${text}${eol}` : `${eol}- [ ] ${text}${eol}`;
+      }
+      writes.write(target, before, content);
+      return { path: target, updated: (ops.check?.length ?? 0) + (ops.uncheck?.length ?? 0), appended: appended.length, items: archive.checklistItems(key, content) };
+    });
   }
 
   private resolveChecklistItem(

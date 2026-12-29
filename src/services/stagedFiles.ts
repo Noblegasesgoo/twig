@@ -6,7 +6,7 @@ import { checkedPath } from "./dataPaths.js";
 /** 临时文件与目标同目录，link 原子发布且绝不替换已有文件。回滚只撤销自己的 inode。 */
 export class StagedFiles {
   private dirs: string[] = [];
-  private files: { temp: string; target: string; ino: bigint; linked: boolean }[] = [];
+  private files: { temp: string; target: string; dev: bigint; ino: bigint; linked: boolean }[] = [];
 
   private mkdir(dir: string) {
     if (existsSync(dir)) return;
@@ -15,17 +15,22 @@ export class StagedFiles {
     this.dirs.push(dir);
   }
 
-  add(target: string, data: Buffer | string) {
+  add(target: string, data: Buffer | string, flush = false) {
     target = checkedPath(target);
     this.mkdir(dirname(target));
     const temp = join(dirname(target), ".twig-" + randomUUID());
     try {
-      writeFileSync(temp, data, { flag: "wx", mode: 0o600 });
-      this.files.push({ temp, target, ino: lstatSync(temp, { bigint: true }).ino, linked: false });
+      writeFileSync(temp, data, { flag: "wx", mode: 0o600, flush });
+      const { dev, ino } = lstatSync(temp, { bigint: true });
+      this.files.push({ temp, target, dev, ino, linked: false });
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST" && existsSync(temp)) unlinkSync(temp);
       throw e;
     }
+  }
+
+  identities() {
+    return this.files.map(({ target, dev, ino }) => ({ target, dev, ino }));
   }
 
   publish() {
@@ -42,7 +47,7 @@ export class StagedFiles {
       for (const path of file.linked ? [file.target, file.temp] : [file.temp]) {
         try {
           const st = lstatSync(checkedPath(path), { bigint: true, throwIfNoEntry: false });
-          if (st?.ino === file.ino) unlinkSync(path);
+          if (st?.dev === file.dev && st.ino === file.ino) unlinkSync(path);
         } catch { failed.push(path); }
       }
     }

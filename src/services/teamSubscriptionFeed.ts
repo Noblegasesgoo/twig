@@ -13,10 +13,12 @@ const event = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("record"),
     kind: z.enum(["spec", "decision", "progress", "handoff", "knowledge", "policy", "proposal", "gate", "archive"]) }),
   z.strictObject({ ...base, type: z.literal("memory"), scope: z.enum(["project", "feature"]),
-    feature: z.string().optional(), action: z.enum(["write", "invalidate"]), expiresAt: z.string().optional() }),
+    feature: z.string().trim().min(1).optional(), action: z.enum(["write", "invalidate"]), expiresAt: z.string().optional() })
+    .refine(item => (item.scope === "feature") === (item.feature !== undefined)),
   z.strictObject({ ...base, type: z.literal("task"), taskCursor: z.int().positive(),
     action: z.enum(["create", "claim", "renew", "progress", "release", "handoff", "complete"]),
-    to: z.string().optional(), unblocked: z.array(z.string()) }),
+    to: z.string().trim().min(1).optional(), unblocked: z.array(z.string()) })
+    .refine(item => (item.action === "handoff") === (item.to !== undefined)),
 ]);
 const pageSchema: z.ZodType<TeamSubscriptionEvents> = z.strictObject({
   name: z.string(), revision: z.int().positive(), after: cursor, nextCursor: cursor,

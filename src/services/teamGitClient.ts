@@ -43,6 +43,9 @@ export async function withClient<T>(url: string, project: string, run: (call: Ca
     catch (e) {
       if (e instanceof AccessDenied || (e instanceof Error && "code" in e &&
         [400, 401, 403, 404].includes(Number(e.code)))) throw new AccessDenied();
+      if (e instanceof Error && "code" in e && [-32600, -32601, -32602].includes(Number(e.code))) {
+        throw new Error("团队 MCP 工具或参数不兼容，请核对服务版本");
+      }
       throw new Offline();
     }
   }
@@ -87,10 +90,11 @@ class AccessDenied extends Error {
   constructor() { super("团队地址或授权无效，请核对地址、令牌和项目权限"); }
 }
 
-export async function activeTask(call: CallTeam, key: string) {
+export async function activeTask(call: CallTeam, key: string, project: string) {
   const page = await call<TeamTaskPage>("team_task_list", { key, mine: true });
   const task: TeamTask | undefined = page.items[0];
-  if (!task || task.key !== key || task.state !== "active" || !task.expiresAt || !Number.isFinite(Date.parse(task.expiresAt))) {
+  if (!task || task.project !== project || task.key !== key || task.state !== "active" ||
+    !Number.isSafeInteger(task.revision) || task.revision < 1 || !task.expiresAt || !Number.isFinite(Date.parse(task.expiresAt))) {
     throw new Error("需要本人已领取且租约有效的任务");
   }
   return task;

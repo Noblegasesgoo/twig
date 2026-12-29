@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TeamRun } from "../src/domain/types.js";
 import { startTeamServer } from "../src/mcp/teamServer.js";
+import { writeTask } from "../src/services/teamTasks.js";
 import { TeamService } from "../src/services/teamService.js";
 import { TeamRepositories } from "../src/storage/repositories.js";
 
@@ -176,7 +177,11 @@ it("按各任务首次上报倒序分页，心跳和重跑不移动任务，精�
 
 it("不把旧任务会话里误填的成员凭据复制到运行记录和审计", () => {
   service.taskWrite(owner, { ...task, title: key, action: "create", expectedRevision: 0 });
-  const { lease } = service.taskWrite(owner, { ...task, action: "claim", session: "client-" + owner, expectedRevision: 1 });
+  // 旧版本允许污染的会话。绕过新入口构造历史夹具。
+  const legacy = db.write(() => writeTask(db, { ...task, action: "claim", session: "client-" + owner,
+    expectedRevision: 1 }, "alice", randomUUID()));
+  if (typeof legacy === "string") throw new Error(legacy);
+  const { lease } = legacy;
   const before = stored();
   expect(() => service.runReport(owner, { ...task, lease, action: "start", step: "test", expectedRevision: 0 }))
     .toThrow(expect.objectContaining({ code: "invalid" }));

@@ -103,9 +103,9 @@ it("审计区分主机、网页、受邀人，严格禁止网页签发令牌、�
   fails("invalid", () => service.inviteRedeem(first.code));
   const second = act(invite).invite!;
   const { token } = service.inviteRedeem(second.code);
-  act({ action: "grant", project, member, role: "reader" });
+  act({ action: "grant", project, member, role: "reader", expectedRole: "editor", expectedGrant: service.adminOverview(admin, {}).grants[0].grantVersion });
   expect(service.start(token, { project }).role).toBe("reader");
-  act({ action: "ungrant", project, member });
+  act({ action: "ungrant", project, member, expectedRole: "reader", expectedGrant: service.adminOverview(admin, {}).grants[0].grantVersion });
   act({ action: "member.revoke", member });
   expect(service.authenticate(token)).toBeNull();
   const state = service.adminOverview(admin, {});
@@ -214,7 +214,7 @@ it("审计发布失败回滚管理员和成员令牌、授权、邀请、业务�
   const taskFiles = readdirSync(join(dir, "tasks"));
   for (const write of [
     () => peer.adminRotate(), () => peer.adminRevoke(), () => peer.rotate(member),
-    () => peer.adminAction(admin, { action: "grant", project, member, role: "reader" }),
+    () => peer.adminAction(admin, { action: "grant", project, member, role: "reader", expectedRole: "editor", expectedGrant: service.adminOverview(admin, {}).grants[0].grantVersion }),
     () => peer.adminAction(admin, { ...invite, member: "bob" }),
     () => peer.publish(token, record),
     () => peer.taskWrite(token, { action: "complete", project, key: create.key, expectedRevision: 2, lease }),
@@ -230,4 +230,37 @@ it("审计发布失败回滚管理员和成员令牌、授权、邀请、业务�
   expect(readdirSync(dir).sort()).toEqual(["audit", "tasks", "team.db"]);
   expect(readdirSync(join(dir, "tasks"))).toEqual(taskFiles);
   expect(service.taskWrite(token, { action: "complete", project, key: create.key, expectedRevision: 2, lease }).state).toBe("done");
+});
+
+it("普通任务、共享记录、记忆和提案拒绝成员令牌与摘要，拒绝时不留事件、游标或文件", () => {
+  const { token } = setup();
+  const state = () => ({
+    tasks: peer.taskEvents(token, { project }), changes: peer.changes(token, { project }),
+    files: readdirSync(dir, { recursive: true }).sort(), audit: archives(),
+  });
+  service.taskWrite(token, create);
+  const before = state();
+  for (const secret of [token, createHash("sha256").update(token).digest("hex")]) {
+    for (const patch of [{ title: secret }, { key: secret }, { dependsOn: [secret] }])
+      fails("invalid", () => service.taskWrite(token, { ...create, ...patch }));
+    for (const patch of [{ session: "client-" + secret }, { scope: ["app/" + secret] }])
+      fails("invalid", () => service.taskWrite(token, { ...claim, ...patch }));
+    for (const patch of [{ content: "贴入" + secret }, { key: secret }]) {
+      fails("invalid", () => service.publish(token, { ...record, kind: "progress", ...patch }));
+      fails("invalid", () => service.propose(token, { project, key: "workflow", content: "规范", expectedRevision: 0, ...patch }));
+    }
+    for (const field of ["key", "feature", "content", "source", "reason"]) {
+      fails("invalid", () => service.memoryWrite(token, { project, key: "data", scope: "feature", feature: "cart",
+        content: "body", source: "docs", expectedRevision: 0, [field]: "prefix-" + secret }));
+    }
+  }
+  expect(state()).toEqual(before);
+  expect(service.context(token, { project }).items).toEqual([]);
+  expect(service.memorySearch(token, { project }).items).toEqual([]);
+  const { lease } = service.taskWrite(token, claim);
+  const held = state();
+  fails("invalid", () => service.taskWrite(token, { project, key: claim.key, action: "progress", expectedRevision: 2,
+    lease, progress: "value " + token }));
+  expect(state()).toEqual(held);
+  expect(peer.taskList(token, { project }).items[0].revision).toBe(2);
 });

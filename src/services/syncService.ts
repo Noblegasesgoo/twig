@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -33,6 +34,27 @@ export class SyncService {
     return files;
   }
 
+  /** 钩子只记录该提交相对第一父提交发生变化的档案对象，不读取未提交的工作区正文。 */
+  scanCommitted() {
+    const { rootPath, archiveRoot, specFile, archiveLocation, id } = this.project;
+    if (archiveLocation === "twig") return { scanned: 0, changed: 0, unchanged: 0 };
+    const git = (...args: string[]) => execFileSync("git", ["--literal-pathspecs", "-C", rootPath, ...args],
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+    return this.repos.transaction(() => {
+      const [head, parent] = git("rev-list", "--parents", "-1", "HEAD").trim().split(" ");
+      const files = git("diff-tree", "--root", "--no-commit-id", "--no-renames", "--relative", "-r", "-z",
+        "--diff-filter=AM", "--name-only", ...(parent ? [parent] : []), head, "--", archiveRoot, specFile)
+        .split("\0").filter(path => path && (path.endsWith(".md") || path === specFile));
+      let changed = 0;
+      for (const rel of files) {
+        const hash = sha1(git("cat-file", "blob", head + ":./" + rel));
+        if (this.repos.getFileHash(id, rel) !== hash) changed++;
+        this.repos.upsertFileHash(id, rel, hash);
+      }
+      return { scanned: files.length, changed, unchanged: files.length - changed };
+    });
+  }
+
   scan(): { scanned: number; changed: number; unchanged: number } {
     const files = this.files();
     let changed = 0;
@@ -51,12 +73,12 @@ export class SyncService {
   }
 
   /** 调用方持有写事务。已有的手工漂移必须留给用户核对，不能顺带确认。 */
-  writeFeature(feature: Feature, stage = true) {
+  writeFeature(feature: Feature, stage = true, updateTitle = false) {
     const archive = new ArchiveService(this.project);
     // 未开工的排队任务留在库内，避免在其他功能的工作分支上新建档案。
     if (!stage && !existsSync(archive.featureDir(feature.key))) return;
     archive.initFeature(feature.key, feature.title, {
-      state: feature, stage,
+      state: feature, stage, updateTitle,
       record: (path, before) => {
         const rel = relative(archive.baseDir, path);
         const hash = this.repos.getFileHash(this.project.id, rel);

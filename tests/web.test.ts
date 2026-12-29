@@ -11,7 +11,7 @@ import { QualityService } from "../src/services/qualityService.js";
 import { FeatureService } from "../src/services/featureService.js";
 import { sha1 } from "../src/services/syncService.js";
 import { HandoffService } from "../src/services/handoffService.js";
-import { startWebServer, type WebServerHandle } from "../src/web/server.js";
+import { isWriteOriginAllowed, startWebServer, type WebServerHandle } from "../src/web/server.js";
 
 let root: string;
 let realRoot: string;
@@ -424,6 +424,105 @@ describe("写路由 CSRF 防护（review M2）", () => {
   });
 });
 
+describe("编辑器保存与请求边界", () => {
+  const path = "doc/development/note.md";
+  const url = () => base + "/api/file/web-demo?path=" + path;
+  const read = async () => {
+    const result = await (await fetch(url())).json();
+    expect(result.target).toEqual(expect.any(String));
+    return { previous: result.content, target: result.target };
+  };
+  const save = (input: object) => fetch(url(), { method: "PUT", body: JSON.stringify(input) });
+  beforeEach(() => {
+    mkdirSync(join(root, "doc/development"), { recursive: true });
+    writeFileSync(join(root, path), "old");
+    repos.upsertFileHash(repos.getProjectByRoot(realRoot)!.id, path, sha1("old"));
+  });
+
+  it("同一快照只允许一次保存，Git 回执与基线均可核对", async () => {
+    gitInitWithCommit();
+    const opened = await read();
+    const results = await Promise.all(["a", "b"].map(content => save({ ...opened, content })));
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    const winner = results.findIndex(r => r.status === 200);
+    expect(await results[winner].json()).toMatchObject({ staged: true });
+    const text = ["a","b"][winner];
+    expect(readFileSync(join(root, path), "utf8")).toBe(text);
+    expect(repos.getFileHash(repos.getProjectByRoot(realRoot)!.id, path)).toBe(sha1(text));
+    expect(execFileSync("git", ["show", ":" + path], { cwd: root, encoding: "utf8" })).toBe(text);
+  });
+
+  it("写入基线失败，磁盘与暂存区保持原样", async () => {
+    gitInitWithCommit();
+    const opened = await read();
+    const index = () => execFileSync("git", ["ls-files","--stage"], { cwd: root, encoding: "utf8" });
+    const before = index();
+    vi.spyOn(repos, "upsertFileHash").mockImplementationOnce(() => { throw new Error("io failure"); });
+    expect((await save({ ...opened, content: "lost" })).status).toBe(400);
+    expect(readFileSync(join(root, path), "utf8")).toBe("old");
+    expect(repos.getFileHash(repos.getProjectByRoot(realRoot)!.id, path)).toBe(sha1("old"));
+    expect(index()).toBe(before);
+  });
+
+  it("打开后配置或项目身份变化时不迁移、不写入", async () => {
+    const opened = await read();
+    writeFileSync(join(root, ".twig.json"), '{"archiveLocation":"twig"}');
+    expect((await save({ ...opened, content: "changed" })).status).toBe(409);
+    expect(repos.getProjectByRoot(realRoot)!.archiveLocation).toBe("project");
+    rmSync(join(root, ".twig.json"));
+    repos.upsertProject("renamed", realRoot, "doc/development", "doc/development/spec.md");
+    const second = join(realRoot, "other");
+    mkdirSync(join(second, "doc/development"), { recursive: true });
+    writeFileSync(join(second, path), "old");
+    repos.upsertProject("web-demo", second, "doc/development", "doc/development/spec.md");
+    expect((await save({ ...opened, content: "changed" })).status).toBe(409);
+    for (const dir of [root,second]) expect(readFileSync(join(dir, path), "utf8")).toBe("old");
+  });
+
+  it("两份 JSON 转义后超过 2 MiB 的正文仍可往返，超限返回 413", async () => {
+    const content = "\n".repeat(1024 * 1024);
+    writeFileSync(join(root, path), content);
+    const opened = await read();
+    const saved = await save({ ...opened, content });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ staged: false });
+    expect((await save({ ...opened, content: content + "a" })).status).toBe(413);
+    expect(readFileSync(join(root, path), "utf8")).toBe(content);
+  });
+
+  it("拒绝有损解码档案", async () => {
+    const bad = Buffer.from([0xff,0xc0]);
+    writeFileSync(join(root, path), bad);
+    expect((await fetch(url())).status).toBe(400);
+    expect((await save({ content: "overwrite" })).status).toBe(400);
+    expect(readFileSync(join(root, path))).toEqual(bad);
+  });
+
+  it("单项与全量升级均拒绝损坏请求，不能播种或迁移", async () => {
+    const p = repos.getProjectByRoot(realRoot)!;
+    writeFileSync(join(root, ".twig.json"), '{"archiveLocation":"twig"}');
+    for (const suffix of ["/web-demo",""]) for (const body of ["{","null","[]",'{"force":"false"}']) {
+      expect((await fetch(base + "/api/upgrade-spec" + suffix, { method: "POST", body })).status).toBe(400);
+    }
+    expect(repos.latestSpec(p.id)).toBeUndefined();
+    expect(repos.getProjectByRoot(realRoot)).toEqual(p);
+    expect(readFileSync(join(root, path), "utf8")).toBe("old");
+  });
+
+  it("IPv6 首页、资源和读请求可用，默认端口规范化", async () => {
+    const ipv6 = await startWebServer(repos, 0, "::1");
+    try {
+      for (const route of ["/","/js/main.js","/api/projects"]) {
+        expect((await fetch("http://[::1]:" + ipv6.port + route)).status).toBe(200);
+      }
+    } finally { await ipv6.close(); }
+    const allowed = (origin: string) => isWriteOriginAllowed({ headers:{ origin } } as import("node:http").IncomingMessage, 80);
+    expect(allowed("http://localhost")).toBe(true);
+    expect(allowed("http://127.0.0.1:80")).toBe(true);
+    expect(allowed("http://localhost:81")).toBe(false);
+  });
+});
+
 describe("history limit 夹取（review L4）", () => {
   it("quality-history：负数不再变成不限条数，0 回退默认，超大奖上限 200", async () => {
     const p = repos.getProjectByRoot(realRoot)!;
@@ -432,6 +531,8 @@ describe("history limit 夹取（review L4）", () => {
       (await (await fetch(`${base}/api/quality-history/${encodeURIComponent("web-demo")}?limit=${limit}`)).json()).runs.length;
     expect(await count("-1")).toBe(1); // 夹到 1；修复前 LIMIT -1 = 不限，返回 3
     expect(await count("-999")).toBe(1);
+    expect(await count("1.5")).toBe(1);
+    expect(await count("2.8e0")).toBe(2);
     expect(await count("0")).toBe(3); // 0 回退默认 50，库内 3 条全返
     expect(await count("2")).toBe(2);
     expect(await count("99999")).toBe(3); // 上限 200，库内 3 条全返

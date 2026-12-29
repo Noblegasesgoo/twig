@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { TeamDeliveryDetail, TeamDeliveryRow, TeamDeliveryTask } from "../domain/types.js";
+import type { TeamDeliveryDetail, TeamDeliveryTask } from "../domain/types.js";
 import { TeamAccessControl } from "./teamAccess.js";
 import { digest, id, key, parse, safe, TeamError } from "./teamAdmin.js";
 import { libraryText } from "./teamLibrary.js";
@@ -15,20 +15,6 @@ const decision = deliveryQuery.extend({
 const historyLimit = 20;
 
 export abstract class TeamDelivery extends TeamAccessControl {
-  // A completion consumes the reviewed active revision. Renewals, edits or a different
-  // completion message must not inherit an approval for another version.
-  private deliveryReview(row: TeamDeliveryRow, state: TeamDeliveryTask["state"], policyRevision: number,
-    stamp: string | null, admin: boolean) {
-    const { event, previous, reviewRevision, reviewContent } = row;
-    if (!reviewContent) return { reviewRevision, review: "none" as const };
-    const gate = this.readGate({ revision: reviewRevision, content: reviewContent }, stamp);
-    const reviewed = state === "done" ? previous : state === "active" ? event : undefined;
-    const stale = !reviewed || reviewed.revision !== gate.taskRevision || event.progress !== reviewed.progress ||
-      gate.policyRevision !== policyRevision || gate.stale;
-    const review: TeamDeliveryTask["review"] = stale ? "stale" : gate.approve ? "approved" : "rejected";
-    return { review, reviewRevision, ...(admin && { evidence: gate.evidence }) };
-  }
-
   delivery(token: string, input: unknown): TeamDeliveryDetail {
     return safe(() => this.repos.read(() => {
       const member = this.member(token);

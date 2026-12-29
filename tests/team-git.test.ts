@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Command } from "commander";
@@ -73,7 +73,7 @@ it("CLI 经 HTTP MCP 显式关联一次，保留人工进度，双写归档，�
   try {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const invoke = (...args: string[]) => {
-      const team = new Command();
+      const team = new Command().exitOverride().configureOutput({ writeErr() {} });
       registerTeamGit(team);
       return team.parseAsync(["git", "--repo", dir, ...args], { from: "user" });
     };
@@ -103,6 +103,14 @@ it("CLI 经 HTTP MCP 显式关联一次，保留人工进度，双写归档，�
     const output = JSON.stringify([files, log.mock.calls]);
     for (const value of [token, lease!, "private", "hidden", dir]) expect(output).not.toContain(value);
     advance("next");
+    const sub = join(dir, "uninitialized");
+    mkdirSync(sub);
+    expect(() => gitPosition(sub)).toThrow(/仓库根/);
+    const args = ["--sync", "--project", task.project, "--task", task.key];
+    await expect(invoke(...args, "--repo", sub)).rejects.toThrow(/仓库根/);
+    await expect(invoke(...args, head)).rejects.toThrow(/too many arguments/);
+    expect(service.taskList(token, task).items[0]).toEqual(result);
+    expect(readdirSync(path)).toHaveLength(files.length);
     vi.stubEnv("TWIG_TEAM_LEASE", "x".repeat(43));
     await expect(sync()).rejects.toThrow(/租约/);
     service.revoke("a");
@@ -143,6 +151,17 @@ it("watch 逐个关联同分支新提交，经租约续期和中断重试后不�
     await watch();
     expect(output).toContainEqual({ type: "git-baseline", commit: head });
     const second = advance("next"), last = advance("last");
+    const stale = service.taskList(token, { project, key }).items[0];
+    const folder = join(dir, "client", "team-watch");
+    const saved = () => JSON.parse(readFileSync(join(folder, readdirSync(folder)[0]), "utf8")).git.commit;
+    const taskWrite = vi.spyOn(service, "taskWrite");
+    for (const response of [stale, { ...stale, revision: stale.revision + 1, progress: "unrelated" }]) {
+      taskWrite.mockReturnValueOnce(response);
+      await expect(watch()).rejects.toThrow(/回执/);
+      expect(saved()).toBe(head);
+      expect(output).not.toContainEqual(expect.objectContaining({ type: "git-linked" }));
+    }
+    taskWrite.mockRestore();
     fail = true;
     await expect(watch()).rejects.toThrow("中断");
     fail = false;

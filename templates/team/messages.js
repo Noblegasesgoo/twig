@@ -46,10 +46,10 @@ async function run(fn) {
     await fn(message => { confirmed = message; });
   } catch (e) {
     if (pending.signal.aborted) return;
-    if (e.code === "unauthorized" || e.code === "forbidden" || !$("login").hidden) logout();
+    if (e.code === "unauthorized" || (e.code === "forbidden" && !modal.open) || !$("login").hidden) logout();
     const errors = {
       unauthorized: "令牌无效或已撤销，请重新登录。",
-      forbidden: "当前操作没有权限，请确认成员角色和项目授权后重新登录。",
+      forbidden: "当前操作没有权限，请核对项目授权。若有草稿，请先复制内容再刷新。",
       invalid: "请核对项目、成员、功能标识及输入格式。消息和订阅中不能包含凭证。",
       conflict: "数据已变化或已达订阅上限。请刷新后核对版本、请求和订阅数量。",
     };
@@ -93,7 +93,12 @@ async function context() {
   member = start.member;
   $("identity").textContent = project + " / " + member;
   $("count").textContent = start.unread || "";
-  $("create").hidden = tab !== "subscriptions" && start.role !== "editor";
+  if (tab !== "subscriptions" && start.role !== "editor") return;
+  if (tab !== "subscriptions") {
+    const permissions = await call("team_permissions");
+    if (!permissions.effective.includes("messages")) return;
+  }
+  $("create").hidden = false;
 }
 $("login").onsubmit = e => {
   e.preventDefault();
@@ -173,7 +178,7 @@ async function rows(before, focus) {
   next = data.nextBefore;
   $("more").hidden = !next;
   const list = $("rows");
-  if (!before && !data.items.length) {
+  if (!before && !data.items.length && !focus) {
     list.append(el("p", sub ? "暂无订阅" : "没有匹配的消息", "empty"));
     $("detail").append(el("p", sub ? "新建订阅，按任务、记录或记忆跟进项目。" : "刷新信箱或调整筛选条件。", "empty"));
     return;
@@ -191,9 +196,11 @@ async function rows(before, focus) {
       row.append(title, el("p", [item.feature, item.content].filter(Boolean).join(" · ")));
     }
     list.append(row);
-    if (!initial || (sub ? item.name : item.id) === focus) initial = open;
+    if (focus ? (sub ? item.name : item.id) === focus : !initial) initial = open;
   }
-  if (!before) await initial?.();
+  if (!before && focus && !initial) {
+    $("detail").append(el("p", "已保存，回执 " + focus + " 不在当前页，请按编号核对。", "empty"));
+  } else if (!before) await initial?.();
 }
 async function load(box = tab, focus) {
   if (tab !== box || (box === "sent" && focus)) { filters = {}; $("filters").reset(); }

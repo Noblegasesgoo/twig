@@ -6,12 +6,42 @@ let generation = 0;
 let currentProject = null; // 当前选中的项目名
 let currentFile = null; // {project, path}
 
+const normalize = text => text.replace(/\r\n?/g, "\n");
+
+function dirty() {
+  return currentFile?.previous !== undefined &&
+    normalize(currentFile.previous) !== document.getElementById("editor").value;
+}
+
+export function canLeaveEditor() {
+  if (currentFile?.saving) return false;
+  return !dirty() || window.confirm("档案尚未保存。放弃编辑并离开？");
+}
+
+// Keep exact bytes for unchanged text and retain the original delimiters on edited lines.
+export function withLineEndings(previous, edited) {
+  if (normalize(previous) === edited) return previous;
+  const endings = previous.match(/\r\n?|\n/g);
+  if (!endings) return edited;
+  let i = 0;
+  return edited.replace(/\n/g, () => endings[i++] ?? endings[0]);
+}
+
 export function selectedFileProject() {
   return currentProject;
 }
 
+export function leaveFilesView() {
+  if (!canLeaveEditor()) return false;
+  ++generation;
+  currentFile = null;
+  resetEditor();
+  return true;
+}
+
 /** 进入文件视图时调用：加载项目列表并选中默认项目。 */
 export async function initFilesView(project) {
+  if (!canLeaveEditor()) return;
   const request = ++generation;
   currentFile = null;
   currentProject = project ?? currentProject;
@@ -107,7 +137,22 @@ function countFiles(node) {
 
 /** 事件绑定：项目切换、文件夹折叠、文件选择。 */
 export function bindFilesView() {
+  window.addEventListener("beforeunload", event => {
+    if (dirty() || currentFile?.saving) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
+  document.getElementById("editor").addEventListener("input", () => {
+    const status = document.getElementById("editor-status");
+    status.className = "";
+    status.textContent = dirty() ? "有未保存的编辑" : "";
+  });
   document.getElementById("file-project").addEventListener("change", async (e) => {
+    if (!canLeaveEditor()) {
+      e.target.value = currentProject;
+      return;
+    }
     currentProject = e.target.value;
     currentFile = null;
     resetEditor();
@@ -133,6 +178,7 @@ function resetEditor() {
 }
 
 async function selectFile(project, path) {
+  if (!canLeaveEditor()) return;
   resetEditor();
   const file = currentFile = { project, path };
   document.getElementById("editor-path").textContent = path;
@@ -143,6 +189,7 @@ async function selectFile(project, path) {
     const r = await fetchFile(project, path);
     if (file !== currentFile) return;
     file.previous = r.content;
+    file.target = r.target;
     document.getElementById("editor").value = r.content;
     document.getElementById("editor").style.display = "";
     document.getElementById("editor-placeholder").style.display = "none";
@@ -158,24 +205,28 @@ async function selectFile(project, path) {
 
 export async function saveFile() {
   const file = currentFile;
-  if (!file || file.previous === undefined) return;
+  if (!file || file.previous === undefined || file.saving) return;
+  file.saving = true;
   const status = document.getElementById("editor-status");
   const btn = document.getElementById("editor-save");
   btn.disabled = true;
   status.className = "";
   status.textContent = "保存中…";
   try {
-    const content = document.getElementById("editor").value;
-    await saveFileContent(file.project, file.path, content, file.previous);
+    const content = withLineEndings(file.previous, document.getElementById("editor").value);
+    const { staged } = await saveFileContent(file.project, file.path, content, file.previous, file.target);
     if (file !== currentFile) return;
     file.previous = content;
-    status.className = "saved";
-    status.textContent = "已保存并暂存（同步基线已刷新）";
+    status.className = dirty() ? "" : staged === false ? "error" : "saved";
+    status.textContent = dirty() ? "上次内容已保存，仍有未保存的编辑"
+      : staged === true ? "已保存并暂存" : staged === null ? "已保存到本机托管目录，无需暂存"
+      : "已保存，未能确认 Git 暂存，请检查暂存区";
   } catch (e) {
     if (file !== currentFile) return;
     status.className = "error";
     status.textContent = "保存失败：" + e.message;
   } finally {
+    file.saving = false;
     if (file === currentFile) btn.disabled = false;
   }
 }

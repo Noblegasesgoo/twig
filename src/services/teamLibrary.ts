@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { TeamAuditData, TeamKnowledge, TeamKnowledgePage, TeamPolicy, TeamStoredRecord,
   TeamTaskWriteInput } from "../domain/types.js";
 import type { StagedFiles } from "./stagedFiles.js";
-import { TeamError, digest, id, key, nonblank, parse, safe } from "./teamAdmin.js";
+import { TeamError, digest, id, key, nonblank, parse, safe, rejectCredential } from "./teamAdmin.js";
 import { TeamIntegrations } from "./teamIntegrations.js";
 import { currentTask } from "./teamTasks.js";
 
@@ -91,6 +91,7 @@ export abstract class TeamLibrary extends TeamIntegrations {
     return this.audited(staged => {
       const actor = this.member(token);
       const { project, ...draft } = parse(proposal, input);
+      rejectCredential(token, { project, ...draft });
       requirePermission(this.repos, project, actor, "records");
       if (this.repos.revision(project, "spec", draft.key) !== draft.expectedRevision) throw new TeamError("conflict");
       const target = randomUUID();

@@ -427,3 +427,72 @@ it("续租按服务端时间计入读取任务的等待时长", async () => {
   expect(list(token, { project, key }).items[0].revision).toBe(3);
   expect(readdirSync(join(dir, "server", "tasks"))).toHaveLength(3);
 });
+
+it("完整记忆按上一页末条事件续读，作废、到期和新写入均不跳过旧键", async () => {
+  const feature = "order";
+  const now = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(now);
+    const expired = new Date(now + 10_000).toISOString();
+    for (let n = 1; n <= 27; n++) {
+      service.memoryWrite(token, { project, key: "k" + n, scope: "project", expectedRevision: 0, content: "item", source: "note" });
+      service.memoryWrite(token, { project, key: "f" + n, scope: "feature", feature,
+        expectedRevision: 0, content: "item", source: "note", expiresAt: n === 27 || n === 3 ? expired : undefined });
+    }
+    const seen: string[] = [], events: string[] = [];
+    await watchTeam({ url, project, agent, feature, full: true, once: true }, async (msg: any) => {
+      if (msg.type === "context") {
+        vi.setSystemTime(now + 20_000);
+        service.memoryWrite(token, { project, key: "k23", scope: "project", expectedRevision: 1, invalidate: true, reason: "obsolete" });
+        service.memoryWrite(token, { project, key: "new", scope: "project", expectedRevision: 0, content: "added", source: "note" });
+      }
+      if (msg.type === "context-page") seen.push(...msg.items.map((i: any) => i.key));
+      if (msg.type === "change") events.push(msg.event.key);
+    }, new AbortController().signal);
+    const suffix = Array.from({ length: 22 }, (_, i) => 22 - i);
+    expect(seen).toEqual([...suffix.map(i => "k" + i), ...suffix.filter(i => i !== 3).map(i => "f" + i)]);
+    expect(events).toEqual(["k23", "new"]);
+    expect(readdirSync(join(dir, "server", "memories"))).toHaveLength(56);
+    expect((await poll({ feature }))).toHaveLength(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([-32601, -32602])("MCP 错误 %i 提示工具版本不兼容且不重连", async code => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const send = Client.prototype.callTool;
+  vi.spyOn(Client.prototype, "callTool").mockImplementation(function (this: InstanceType<typeof Client>, ...args) {
+    if (args[0].name === "team_inbox_status") throw Object.assign(new Error("private"), { code });
+    return send.apply(this, args);
+  });
+  const controller = new AbortController();
+  const seen: string[] = [];
+  await expect(watchTeam({ url, project, agent, inbox: true }, async (msg: any) => {
+    seen.push(msg.type);
+    if (msg.type === "offline") controller.abort();
+  }, controller.signal)).rejects.toThrow(/版本/);
+  expect(seen).toEqual(["context"]);
+});
+
+it("拒绝错误项目的续租回执，避免继续使用该任务关联提交", async () => {
+  const key = "job";
+  service.taskWrite(token, { project, key, action: "create", title: "test", expectedRevision: 0 });
+  const task = service.taskWrite(token, { project, key, action: "claim", session: "s", expectedRevision: 1, ttlSeconds: 30 });
+  vi.stubEnv("TWIG_TEAM_LEASE", task.lease);
+  vi.spyOn(service, "taskWrite").mockReturnValueOnce({ ...task, project: "other", revision: task.revision + 1 });
+  await expect(poll({ feature: key, renew: true })).rejects.toThrow(/续租回执/);
+  expect(service.taskList(token, { project, key }).items[0].revision).toBe(2);
+  expect(readdirSync(join(dir, "server", "tasks"))).toHaveLength(2);
+});
+
+it("记忆续读仅接受固定共享范围，不能与偏移量混用", () => {
+  const before = { key: "item", revision: 1 };
+  const entry = { project, key: "item", scope: "project" } as const;
+  service.memoryWrite(token, { ...entry, content: "active", source: "test", expectedRevision: 0 });
+  expect(service.memorySearch(token, { project, scope: "project", before }).items).toEqual([]);
+  for (const filter of [{}, { scope: "personal" }, { scope: "feature" }, { scope: "project", offset: 1 }] as const) {
+    expect(() => service.memorySearch(token, { project, ...filter, before })).toThrow();
+  }
+  service.ungrant(project, "user");
+  expect(() => service.memorySearch(token, { project, scope: "project", before })).toThrow();
+});

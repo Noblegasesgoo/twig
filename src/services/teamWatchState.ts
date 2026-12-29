@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { twigHomePath } from "../storage/db.js";
@@ -37,9 +37,14 @@ export function checkpoint(identity: string) {
       if (!schema.safeParse(next).success) throw new Error("服务返回了无效的同步位置");
       const json = JSON.stringify(next);
       if (json === previous) return;
-      try { writeFileSync(lock, json, { flag: "wx", mode: 0o600, flush: true }); }
+      let fd: number;
+      try { fd = openSync(lock, "wx", 0o600); }
       catch { throw new Error("无法独占写入，请检查并发进程与 " + lock); }
       try {
+        try {
+          writeFileSync(fd, json);
+          fsyncSync(fd);
+        } finally { closeSync(fd); }
         if (read() !== previous) throw new Error("同步位置已变化，请为各进程指定不同的 --agent");
         renameSync(lock, path);
         previous = json;
